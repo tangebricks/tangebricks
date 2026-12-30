@@ -9,6 +9,7 @@ import type { D1Like } from "@tangebricks/sdk";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller, studioAuditLogStatements } from "../auth.ts";
 import type { StudioCaller } from "../auth.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
+import { savedEnvironments, savedEnvironmentsStatement } from "../security/token-vault.ts";
 
 const ACTION = "environment.repair_organization";
 
@@ -31,13 +32,22 @@ const KEPT = [
   "Everything in Cloudflare. Studio deletes no app and no database, and an app that runs keeps running.",
 ];
 
+const misrecordedStatement = (db: D1Like, project: string, orgId: string) =>
+  db.prepare("SELECT env_name FROM project_environments WHERE project_id = ? AND org_id <> ? ORDER BY env_name").bind(project, orgId);
+
 /** The names of `project`'s environments that are recorded under another organization than the project's, `orgId`. */
 async function misrecorded(db: D1Like, project: string, orgId: string): Promise<string[]> {
-  const rows = await db
-    .prepare("SELECT env_name FROM project_environments WHERE project_id = ? AND org_id <> ? ORDER BY env_name")
-    .bind(project, orgId)
-    .all<{ env_name: string }>();
-  return (rows.results ?? []).map((row) => row.env_name);
+  return ((await misrecordedStatement(db, project, orgId).all<{ env_name: string }>()).results ?? []).map((row) => row.env_name);
+}
+
+/** The project's environments, and the names of those Studio does not use until they are repaired, in one round trip. */
+export async function readEnvironmentsAndRepair(db: D1Like, project: string, orgId: string) {
+  const [saved, other] = await db.batch([savedEnvironmentsStatement(db, { orgId, projectId: project }), misrecordedStatement(db, project, orgId)]);
+  const toRepair = ((other?.results ?? []) as Array<{ env_name: string }>).map((row) => row.env_name);
+  return {
+    environments: savedEnvironments((saved?.results ?? []) as Parameters<typeof savedEnvironments>[0]),
+    repair: toRepair.length > 0 ? { environmentsToRepair: toRepair } : {},
+  };
 }
 
 /** The signed-in owner of the project's own organization, or the refusal. A read, so a project that does not exist is a 404. */

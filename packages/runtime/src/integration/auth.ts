@@ -2,12 +2,13 @@ import type { IntegrationManifestFile, IntegrationOperation } from "@tangebricks
 import type { ExecutionContext } from "@tangebricks/sdk";
 import { IntegrationCallError } from "./errors.ts";
 import { collectConnectionSecretValues, isPlainObject } from "./redaction.ts";
-import { resolveParamValue } from "./request-build.ts";
+import { connectionChoice } from "./connection-name.ts";
 
 export async function resolveConnectionForOperation(
   ctx: ExecutionContext,
   manifest: IntegrationManifestFile,
   trackedSecrets: Set<string>,
+  operation?: IntegrationOperation,
 ): Promise<Record<string, unknown> | null> {
   if (manifest.auth.type === "none") {
     return null;
@@ -17,72 +18,46 @@ export async function resolveConnectionForOperation(
     throw new Error(`INTEGRATION_CONNECTION_MISSING: ExecutionContext does not provide ctx.connection() for integration "${manifest.app}"`);
   }
 
-  const rawRef = resolveParamValue(ctx, "connectionRef") ?? resolveParamValue(ctx, "connection") ?? manifest.app;
-
-  const candidateKeys: string[] = [];
-
-  if (typeof rawRef === "string" && rawRef.trim().length > 0) {
-    candidateKeys.push(rawRef.trim());
-    if (rawRef.trim() !== manifest.app) {
-      candidateKeys.push(manifest.app);
-    }
-  } else if (isPlainObject(rawRef)) {
-    const refApp = typeof rawRef.app === "string" ? rawRef.app.trim() : undefined;
-    if (refApp && refApp !== manifest.app) {
-      throw new Error(`INTEGRATION_CONNECTION_MISMATCH: Connection reference targets app "${refApp}", expected "${manifest.app}"`);
-    }
-    const scope = typeof rawRef.scope === "string" ? rawRef.scope : "project";
-    const refName = typeof rawRef.ref === "string" ? rawRef.ref.trim() : undefined;
-
-    if (scope === "workspace") {
-      const targetApp = refApp ?? manifest.app;
-      let resolvedWorkspaceConn: Record<string, unknown> | undefined;
-      try {
-        const candidate = await ctx.connection<Record<string, unknown>>({
-          scope: "workspace",
-          app: targetApp,
-          ...(typeof rawRef.workspaceId === "string" ? { workspaceId: rawRef.workspaceId } : {}),
-        });
-        if (isPlainObject(candidate)) {
-          resolvedWorkspaceConn = candidate;
-        }
-      } catch (err) {
-        if (
-          err instanceof Error &&
-          (err.message.startsWith("WORKSPACE_CONNECTION_NOT_FOUND:") ||
-            err.message.startsWith("WORKSPACE_CREDENTIAL_INTEGRITY_ERROR:") ||
-            err.message.startsWith("CONNECTION_EXPIRED:"))
-        ) {
-          throw err;
-        }
-        throw new Error(`WORKSPACE_CONNECTION_NOT_FOUND: ${err instanceof Error ? err.message : `No workspace connection found for "${targetApp}"`}`);
-      }
-
-      if (!resolvedWorkspaceConn) {
-        throw new Error(`WORKSPACE_CONNECTION_NOT_FOUND: No workspace connection found for "${targetApp}"`);
-      }
-
-      collectConnectionSecretValues(resolvedWorkspaceConn, trackedSecrets);
-      if (typeof resolvedWorkspaceConn.app === "string" && resolvedWorkspaceConn.app.trim().length > 0 && resolvedWorkspaceConn.app.trim() !== manifest.app) {
-        throw new Error(`INTEGRATION_CONNECTION_MISMATCH: Connection belongs to app "${resolvedWorkspaceConn.app}", expected "${manifest.app}"`);
-      }
-      return resolvedWorkspaceConn;
-    }
-
-    if (refName) {
-      candidateKeys.push(refName);
-      candidateKeys.push(`project:${refName}`);
-    }
-    candidateKeys.push(manifest.app);
-  } else {
-    candidateKeys.push(manifest.app);
+  const choice = connectionChoice(ctx, manifest, operation);
+  if (choice.kind === "empty") {
+    throw missingConnection(
+      `the connection step "${ctx.nodeId}" names came out empty or can't be read (its ${choice.field} setting), so it was given none. Nothing was sent. Name a saved connection there, or clear the setting to use the one saved for ${manifest.app}.`,
+      true,
+    );
   }
 
+  if (choice.kind === "workspace") {
+    let resolvedWorkspaceConn: Record<string, unknown> | undefined;
+    try {
+      const candidate = await ctx.connection<Record<string, unknown>>({
+        scope: "workspace",
+        app: choice.app,
+        ...(choice.name ? { ref: choice.name } : {}),
+        ...(choice.workspaceId !== undefined ? { workspaceId: choice.workspaceId } : {}),
+      });
+      if (isPlainObject(candidate)) {
+        resolvedWorkspaceConn = candidate;
+      }
+    } catch (err) {
+      if (err instanceof Error && KEPT_ERRORS.some((code) => err.message.startsWith(code))) throw err;
+      throw new Error(`WORKSPACE_CONNECTION_NOT_FOUND: ${err instanceof Error ? err.message : `No workspace connection found for "${choice.app}"`}`);
+    }
+
+    if (!resolvedWorkspaceConn) {
+      throw new Error(`WORKSPACE_CONNECTION_NOT_FOUND: No workspace connection found for "${choice.app}"`);
+    }
+    return checkedConnection(manifest, resolvedWorkspaceConn, trackedSecrets);
+  }
+
+  const names = choice.kind === "project" ? choice.names : [...(choice.given ? [choice.given] : []), manifest.app];
   let resolvedConn: Record<string, unknown> | undefined;
   let lastError: unknown;
-  for (const key of candidateKeys) {
+  for (const name of names) {
     try {
-      const candidate = await ctx.connection<Record<string, unknown>>(key);
+      const candidate = await ctx.connection<Record<string, unknown>>(
+        // Exactly that one, or the app's name below: the app's last saved account comes after both.
+        choice.kind === "app" && choice.own && name === choice.given ? { scope: "project", ref: name, app: manifest.app } : name,
+      );
       if (isPlainObject(candidate)) {
         resolvedConn = candidate;
         break;
@@ -90,31 +65,52 @@ export async function resolveConnectionForOperation(
     } catch (err) {
       if (
         err instanceof Error &&
-        (err.message.startsWith("CONNECTION_EXPIRED:") ||
-          err.message.startsWith("WORKSPACE_CONNECTION_NOT_FOUND:") ||
-          err.message.startsWith("WORKSPACE_CREDENTIAL_INTEGRITY_ERROR:") ||
+        (KEPT_ERRORS.some((code) => err.message.startsWith(code)) ||
           // The named connection exists and is kept for production: never another account of the same app in its place.
           err.message.includes("is saved for production only"))
       ) {
         throw err;
       }
       lastError = err;
+      // Saved under the app's name as the step spells it, and it can't be used: not another account in its place.
+      if (choice.kind === "app" && choice.own && !isNotFound(err)) break;
     }
   }
 
   if (!resolvedConn) {
     const detail = lastError instanceof Error ? lastError.message : `connection for "${manifest.app}" not found`;
-    throw new Error(`INTEGRATION_CONNECTION_MISSING: ${detail}`);
+    if (choice.kind === "app") throw missingConnection(detail);
+    const named = choice.names.map((n) => `"${n}"`).join(" or ");
+    const found = lastError !== undefined && !isNotFound(lastError);
+    throw missingConnection(
+      found
+        ? `step "${ctx.nodeId}" names the connection ${named}, which could not be used: ${detail}. Nothing was sent. Save the connection again, or name another one in the step's connectionRef setting.`
+        : `step "${ctx.nodeId}" names the connection ${named}, and there is no such connection for it to use. Nothing was sent. Add it under that name (in Studio: Connections), or name another one in the step's connectionRef setting.`,
+      !found,
+    );
   }
-
-  collectConnectionSecretValues(resolvedConn, trackedSecrets);
-
-  if (typeof resolvedConn.app === "string" && resolvedConn.app.trim().length > 0 && resolvedConn.app.trim() !== manifest.app) {
-    throw new Error(`INTEGRATION_CONNECTION_MISMATCH: Connection belongs to app "${resolvedConn.app}", expected "${manifest.app}"`);
-  }
-
-  return resolvedConn;
+  return checkedConnection(manifest, resolvedConn, trackedSecrets);
 }
+
+const isNotFound = (error: unknown) => error instanceof Error && /was not found in px_connections|was not provided$/.test(error.message);
+
+/** Lookup errors that say what is wrong with the connection itself: passed on as they are. */
+const KEPT_ERRORS = ["CONNECTION_EXPIRED:", "CONNECTION_NOT_CONFIRMED:", "WORKSPACE_CONNECTION_NOT_FOUND:", "WORKSPACE_CREDENTIAL_INTEGRITY_ERROR:"];
+
+/** `final`: the name is wrong or not saved, so trying the step again can't help. */
+const missingConnection = (detail: string, final = false) =>
+  new IntegrationCallError(`INTEGRATION_CONNECTION_MISSING: ${detail}`, { code: "INTEGRATION_CONNECTION_MISSING", ...(final ? { retryable: false } : {}) });
+
+function checkedConnection(manifest: IntegrationManifestFile, conn: Record<string, unknown>, trackedSecrets: Set<string>): Record<string, unknown> {
+  collectConnectionSecretValues(conn, trackedSecrets);
+  if (typeof conn.app === "string" && conn.app.trim().length > 0 && appOfConnection(conn.app) !== manifest.app) {
+    throw new Error(`INTEGRATION_CONNECTION_MISMATCH: Connection belongs to app "${conn.app}", expected "${manifest.app}"`);
+  }
+  return conn;
+}
+
+/** The app a connection is for. Studio's step settings save a key for a step's type (`int:slack.post_message`): that is slack. */
+const appOfConnection = (app: string): string => /^int:([^.]+)\./.exec(app.trim())?.[1] ?? app.trim();
 
 export function applyConnectionAuth(
   manifest: IntegrationManifestFile,
@@ -251,7 +247,7 @@ export function resolveOperationAuth(
     }
 
     if (connection) {
-      if (typeof connection.app === "string" && connection.app.trim() && connection.app.trim() !== manifest.app) {
+      if (typeof connection.app === "string" && connection.app.trim() && appOfConnection(connection.app) !== manifest.app) {
         throw new IntegrationCallError(`INTEGRATION_CONNECTION_MISMATCH: Connection belongs to app "${connection.app}", expected "${manifest.app}"`, {
           code: "INTEGRATION_CONNECTION_MISMATCH",
         });

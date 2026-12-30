@@ -43,8 +43,6 @@ import {
   summarizeProposalOps,
   toAssemblerBlueprint,
   toSdkEntity,
-  // AD-9: the one risk module, shared with the MCP server.
-  classifyApplyRisk,
 } from "@tangebricks/blueprint";
 import type { ProposalActor, ProposalRecord, ProposalSelectionEvaluation, ProposalStatus } from "@tangebricks/blueprint";
 import {
@@ -53,33 +51,22 @@ import {
   checkArguments,
   createDurableObjectBlueprintClient,
   pinBlueprintClient,
-  proposalRequiredError,
   revertToRevisionTool,
 } from "@tangebricks/mcp-server";
 import { studioMcpInitializeResult, studioMcpToolList } from "./mcp/connection.ts";
-import {
-  computePlanFingerprint,
-  decideApprovalRequest,
-  listApprovalRequests,
-  releaseApproval,
-  requireApproval,
-  summarizePlanMigrations,
-  sessionReviewerRefusal,
-} from "./approvals.ts";
-import type { ApprovalStatus } from "./approvals.ts";
-import { phoneAcceptRefusal, phoneApproveRefusal } from "./phone-decisions.ts";
+import { computePlanFingerprint, releaseApproval, requireApproval, summarizePlanMigrations } from "./approvals.ts";
 import { inboxTargetOf } from "./inbox-events.ts";
 import { authorizeOrgTokenCustody } from "./org-token-custody.ts";
 import { DEPLOYMENT_OF_PROJECT_ORG, refuseConnectingProject } from "./project-org.ts";
-import { refuseUnrecordedDeployment } from "./unrecorded-deployment.ts";
-import { createEnvironmentRepairRoutes } from "./routes/environment-repair.ts";
+import { findRestorePoint, recordRestorePoint } from "./restore-points.ts";
+import { environmentChangedMeanwhile, recordOnEnvironment, saveDeployedState, saveRevert } from "./unrecorded-deployment.ts";
+import { createEnvironmentRepairRoutes, readEnvironmentsAndRepair } from "./routes/environment-repair.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
 import { FIRST_WRITE_TOOLS, claimProject, projectRemoved, refusalAsIssues } from "./project-claim.ts";
 import { createApprovalReleaseMiddleware, currentBlueprintRevision, gateDestructiveAction, holdRevertTo, revertApprovalBinding } from "./approval-gate.ts";
-import { AuthorSchema, resolveEffectiveAuthor } from "./request-author.ts";
-import { resolveConnectionRequests } from "./connection-requests.ts";
+import { projectHasLiveProduction } from "./live-production.ts";
 import {
   projectWorkerSecretBindings,
   requireProjectSecret,
@@ -89,6 +76,9 @@ import {
 } from "./project-signing.ts";
 import { projectOwnsWorkspace, studioTelemetryScope } from "./telemetry-scope.ts";
 import { createConnectedProjectRoutes } from "./routes/connected-projects.ts";
+import { createChangeRoutes } from "./routes/changes.ts";
+import { createApprovalRoutes } from "./routes/approvals.ts";
+import { createActivityRoutes } from "./routes/activity.ts";
 import { createBuildRoutes } from "./routes/build.ts";
 import { createCloudflareTokenRoutes } from "./routes/cloudflare-tokens.ts";
 import { createOpenApiRoutes } from "./routes/openapi.ts";
@@ -98,8 +88,8 @@ import { createHealthRoutes } from "./routes/health.ts";
 import { createLogRoutes } from "./routes/logs.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
 import { createProjectListRoutes } from "./routes/project-list.ts";
-import { moveApprovalOf, moveDestination, plannedEnvironment, refuseChangedMove } from "./move-approval.ts";
-import { changeAuditStatus, recordedAfter } from "./recorded-after.ts";
+import { moveApprovalOf, moveDestination, plannedEnvironment, refuseChangedMove, stoppedAtProduction } from "./move-approval.ts";
+import { recordedAfter } from "./recorded-after.ts";
 import { createProjectHistoryRoutes } from "./routes/project-history.ts";
 import { createProjectSettingsRoutes } from "./routes/project-settings.ts";
 import { createPushRoutes } from "./routes/push.ts";
@@ -167,6 +157,7 @@ import {
 import { changedSinceListed, connectionStepsOf, invalidConnectionSteps, stepsInGraph, storedConnectionsFor } from "./run-connections.ts";
 import { saveBuild } from "./studio-builds.ts";
 import { secretUsesOf } from "./secret-uses.ts";
+import { stepsForRun } from "./step-connections.ts";
 import {
   auditOfWrite,
   changedMeanwhile,
@@ -382,16 +373,7 @@ import {
 } from "@tangebricks/runtime";
 import type { StepRehearsalResult, WorkflowRunResponse } from "@tangebricks/runtime";
 import { projectRuntime } from "./project-runtime.ts";
-import {
-  IMPORT_JSON_MAX_BYTES,
-  IMPORT_SPEC_MAX_BYTES,
-  IntegrationImportError,
-  auditSpecUrl,
-  buildIntegrationImportOp,
-  previewIntegrationImport,
-  readCappedText,
-} from "./integration-import.ts";
-import type { ImportPreview, ImportRequest, SpecFetchDeps } from "./integration-import.ts";
+import type { SpecFetchDeps } from "./integration-import.ts";
 import { SandboxDeployReporter, loadSandboxLastDeploy } from "./sandbox-deploy-steps.ts";
 
 /**
@@ -651,39 +633,7 @@ export type {
   HostedSandboxProvisioner,
   PlatformSandboxDeployTarget,
 };
-export interface ActivityFeedEventPayload {
-  id: string;
-  type: "revision" | "proposal" | "build" | "deploy" | "connection" | "run";
-  action: string;
-  project: string;
-  revision?: number | null;
-  proposalId?: string;
-  proposalStatus?: ProposalStatus;
-  runId?: string;
-  workflowId?: string;
-  timestamp: string;
-  actor: {
-    type: "human" | "agent";
-    id: string;
-    displayId: string;
-    client?: string;
-    onBehalfOf?: string;
-  };
-  summary: string;
-  details: Record<string, unknown>;
-}
-
-export interface ActivityFeedPayload {
-  project: string;
-  events: ActivityFeedEventPayload[];
-  total: number;
-  filters: {
-    author: string;
-    type: string;
-    window: string;
-  };
-}
-
+export type { ActivityFeedEventPayload, ActivityFeedPayload } from "./routes/activity.ts";
 export type {
   AcceptProposalInput,
   ArtifactHashes,
@@ -756,28 +706,6 @@ export type {
   StudioOrgRole,
   StudioOrgRoleInput,
 };
-
-const ApplyOpsBodySchema = z.strictObject({
-  baseRevision: z.number().int().min(0).optional(),
-  author: AuthorSchema.optional(),
-  summary: z.string().max(240).optional(),
-  mode: z.enum(["apply", "propose"]).optional(),
-  proposalId: z.string().min(1).max(120).optional(),
-  ops: z.array(z.unknown()).min(1).max(100),
-  orgId: z.string().min(1).max(128).optional(),
-});
-
-const AcceptProposalBodySchema = z.strictObject({
-  opIds: z.array(z.string().min(1)).optional(),
-  author: AuthorSchema.optional(),
-  orgId: z.string().min(1).max(128).optional(),
-});
-
-const RejectProposalBodySchema = z.strictObject({
-  reason: z.string().max(500).optional(),
-  author: AuthorSchema.optional(),
-  orgId: z.string().min(1).max(128).optional(),
-});
 
 const UpsertConnectionBodySchema = z.object({
   ref: z.string().min(1).max(128),
@@ -1152,29 +1080,6 @@ export function resetStudioDeployTestState(options?: { createSandboxD1?: (sandbo
   resetStudioFakeControlPlanes();
   studioProjectAssembleCounts.clear();
   studioMemorySandboxPlatform = new SandboxDispatchPlatform(options?.createSandboxD1 ? { createD1: options.createSandboxD1 } : undefined);
-}
-
-/** AD-V8 / AD-S10: true when the project has a live production deployment, so a direct edit would reach production. */
-/**
- * Story 8.2 (AD-9): whether production is live, for the risk shown on a proposal (display only; the AD-V8 gate calls
- * projectHasLiveProduction itself and is untouched). A failed lookup never fails the request: it is logged and answers
- * null, which a new proposal reads as live (over-marking risk is the safe side) and a read leaves unknown.
- */
-async function liveProductionForDescription(env: StudioApiEnv, orgId: string, project: string): Promise<boolean | null> {
-  try {
-    return await projectHasLiveProduction(env, orgId, project);
-  } catch (error) {
-    console.error("live production lookup failed; the proposal risk counts production as live:", error instanceof Error ? error.message : error);
-    return null;
-  }
-}
-
-async function projectHasLiveProduction(env: StudioApiEnv, orgId: string, project: string): Promise<boolean> {
-  const environments = await listProjectDeployEnvironments(env.STUDIO_DB, {
-    orgId,
-    projectId: project,
-  });
-  return environments.some((e) => e.envName === "production" && e.deployedRev !== null && e.deployedRev !== undefined);
 }
 
 function createOrgScopedBlueprintClient(env: StudioApiEnv, orgId: string, role: StudioOrgRole, create: boolean): BlueprintClient {
@@ -1782,1384 +1687,14 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   // Revisions, diff, revert, export, import, snapshots and the live socket: routes/project-history.ts
   app.route("/", createProjectHistoryRoutes({ catalog }));
 
-  app.post("/api/projects/:project/ops", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
+  // Ops, the import of your own API, and proposals with their accept and reject: routes/changes.ts
+  app.route("/", createChangeRoutes({ catalog, appOptions }));
 
-    const project = c.req.param("project");
-    if (!PROJECT_SLUG_PATTERN.test(project)) {
-      return c.json(
-        {
-          error: {
-            code: "VALIDATION_FAILED",
-            issues: [
-              {
-                code: "INVALID_PROJECT_SLUG",
-                path: "project",
-                message: `Invalid project slug "${project}"`,
-                suggestedFix: "Use a lowercase slug matching ^[a-z][a-z0-9-]{0,39}$",
-              },
-            ],
-          },
-        },
-        422,
-      );
-    }
+  // Approval requests: the list, approve and reject (routes/approvals.ts).
+  app.route("/", createApprovalRoutes());
 
-    const authz = await authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "create", c.req.header("x-org-id"));
-    if (!authz.ok) {
-      await recordStudioAuditLog(c.env.STUDIO_DB, {
-        orgId: authz.orgId,
-        projectId: project,
-        actorType: resolved.caller.author.type,
-        actorId: resolved.caller.author.id,
-        action: "project.ops",
-        status: "forbidden",
-        details: { code: authz.error.code, role: authz.role },
-      });
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    let rawJson: unknown;
-    try {
-      rawJson = await c.req.json();
-    } catch {
-      await recordStudioAuditLog(c.env.STUDIO_DB, {
-        orgId: authz.orgId,
-        projectId: project,
-        actorType: resolved.caller.author.type,
-        actorId: resolved.caller.author.id,
-        action: "project.ops",
-        status: "validation_failed",
-        details: { code: "INVALID_JSON" },
-      });
-      return c.json(
-        {
-          error: {
-            code: "VALIDATION_FAILED",
-            issues: [
-              {
-                code: "INVALID_JSON",
-                path: "body",
-                message: "Request body must be valid JSON",
-              },
-            ],
-          },
-        },
-        422,
-      );
-    }
-
-    const parsedBody = ApplyOpsBodySchema.safeParse(rawJson);
-    if (!parsedBody.success) {
-      await recordStudioAuditLog(c.env.STUDIO_DB, {
-        orgId: authz.orgId,
-        projectId: project,
-        actorType: resolved.caller.author.type,
-        actorId: resolved.caller.author.id,
-        action: "project.ops",
-        status: "validation_failed",
-        details: { code: "INVALID_REQUEST" },
-      });
-      return c.json(
-        {
-          error: {
-            code: "VALIDATION_FAILED",
-            issues: parsedBody.error.issues.map((issue) => ({
-              code: "INVALID_REQUEST",
-              path: issue.path.join(".") || "body",
-              message: issue.message,
-              suggestedFix: "Provide { author?: { type, id }, ops: [...] }",
-            })),
-          },
-        },
-        422,
-      );
-    }
-
-    const effectiveAuthor = resolveEffectiveAuthor(resolved.caller);
-    // AD-V8: an MCP token's edit is a proposal unless it asks to apply, and it may apply only preview-safe ops. The
-    // decision keys on the verified caller kind; a Studio session user applies as before.
-    const isAgentCaller = resolved.caller.kind === "mcp_token";
-    const effectiveMode: "apply" | "propose" = parsedBody.data.mode ?? (isAgentCaller ? "propose" : "apply");
-    if (isAgentCaller && effectiveMode === "apply") {
-      // The current blueprint: a `set_metadata` with replace drops its pinned catalogVersion (a brick upgrade), and an
-      // edit inside a workflow that holds a money node is a money change.
-      const currentState = (await createDurableObjectBlueprintClient(c.env.BLUEPRINT_DO).getProject(project))?.state ?? null;
-      const risk = classifyApplyRisk(
-        parsedBody.data.ops.filter((op): op is Record<string, unknown> => typeof op === "object" && op !== null),
-        {
-          liveProduction: await projectHasLiveProduction(c.env, authz.orgId, project),
-          currentCatalogVersion: currentState?.metadata?.catalogVersion ?? null,
-          currentState,
-        },
-      );
-      if (risk.risky) {
-        await recordStudioAuditLog(c.env.STUDIO_DB, {
-          orgId: authz.orgId,
-          projectId: project,
-          actorType: effectiveAuthor.type,
-          actorId: effectiveAuthor.id,
-          action: "project.ops",
-          status: "refused",
-          details: {
-            code: "PROPOSAL_REQUIRED",
-            reasons: risk.reasons,
-            ...(effectiveAuthor.client ? { client: effectiveAuthor.client } : {}),
-          },
-        });
-        return c.json(proposalRequiredError(project, risk.reasons), 403);
-      }
-    }
-    const stub = getBlueprintStub(c.env, project);
-    const payload: ApplyOpsInput = {
-      project,
-      orgId: authz.orgId,
-      callerRole: authz.role,
-      create: !authz.exists,
-      ...(parsedBody.data.baseRevision !== undefined ? { baseRevision: parsedBody.data.baseRevision } : {}),
-      author: effectiveAuthor,
-      ...(parsedBody.data.summary !== undefined ? { summary: parsedBody.data.summary } : {}),
-      ...(parsedBody.data.mode !== undefined || isAgentCaller ? { mode: effectiveMode } : {}),
-      ...(parsedBody.data.proposalId !== undefined ? { proposalId: parsedBody.data.proposalId } : {}),
-      ops: parsedBody.data.ops,
-      // AD-9: a proposal's stored risk counts a live production deployment, as the AD-V8 gate does.
-      ...(effectiveMode === "propose" && ((await liveProductionForDescription(c.env, authz.orgId, project)) ?? true) ? { liveProduction: true } : {}),
-    };
-
-    const response = await stub.fetch("http://blueprint-do/ops", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-studio-caller-role": authz.role,
-      },
-      body: JSON.stringify(payload),
-    });
-
-    const resultBody = (await response.json()) as Record<string, unknown>;
-    if (response.status === 200 && effectiveMode !== "propose") {
-      // A secret sealed create-only (story 10.4) resolves its app's pending connection requests when it is bound.
-      const boundRefs = parsedBody.data.ops.flatMap((op) => {
-        const o = op as { type?: unknown; ref?: unknown };
-        return o.type === "bind_secret_ref" && typeof o.ref === "string" ? [o.ref] : [];
-      });
-      if (boundRefs.length > 0) {
-        const apps = await c.env.STUDIO_DB.prepare(
-          `SELECT DISTINCT app_or_brick FROM studio_secret_vault WHERE project_id = ? AND ref IN (${boundRefs.map(() => "?").join(", ")})`,
-        )
-          .bind(project, ...boundRefs)
-          .all<{ app_or_brick: string }>();
-        await resolveConnectionRequests(
-          c.env.STUDIO_DB,
-          project,
-          (apps.results ?? []).map((r) => r.app_or_brick),
-          new Date().toISOString(),
-        );
-      }
-      await recordStudioOnboardingEvent(c.env.STUDIO_DB, {
-        orgId: authz.orgId,
-        projectId: project,
-        actorId: effectiveAuthor.id,
-        step: "first_blueprint_edit",
-        metadata: {
-          revision: (resultBody.revision as number | undefined) ?? null,
-          opCount: parsedBody.data.ops.length,
-        },
-        onlyOncePerProject: true,
-      });
-    }
-    await recordStudioAuditLog(c.env.STUDIO_DB, {
-      orgId: authz.orgId,
-      projectId: project,
-      actorType: effectiveAuthor.type,
-      actorId: effectiveAuthor.id,
-      action: effectiveMode === "propose" ? "project.proposal.create" : "project.ops",
-      status: changeAuditStatus(response.status),
-      details: {
-        httpStatus: response.status,
-        revision: (resultBody.revision as number | undefined) ?? null,
-        ...(resultBody.proposalId ? { proposalId: resultBody.proposalId as string } : {}),
-        ...(effectiveAuthor.client ? { client: effectiveAuthor.client } : {}),
-      },
-    });
-    return c.json(resultBody, response.status as 200 | 403 | 409 | 422);
-  });
-
-  // Story 6.13: import your own API. Both routes run the same import service (integration-import.ts) as the MCP
-  // import_api tool: preview shows the report; proposal creates a pending proposal with the human-only set_integration op,
-  // which a human session accepts with the existing accept route (an MCP token is refused there).
-  // Two body forms: JSON (`application/json`, at most 64 KiB) for a spec URL; or the uploaded spec itself as the raw body
-  // (any other content type) with the rest in the query (app, filename, baseUrl, operations=a,b, expectedSpecHash,
-  // summary), so the 2 MiB spec cap is counted on the spec's own bytes while they stream.
-  const ImportApiBodySchema = z.strictObject({
-    app: z.string().min(1).max(64),
-    source: z.discriminatedUnion("kind", [
-      z.strictObject({ kind: z.literal("url"), url: z.string().min(1).max(2048) }),
-      z.strictObject({ kind: z.literal("upload"), filename: z.string().max(200).optional(), text: z.string().min(1) }),
-    ]),
-    baseUrl: z.string().min(1).max(2048).optional(),
-    operations: z.array(z.string().min(1).max(64)).max(200).optional(),
-    expectedSpecHash: z.string().max(80).optional(),
-    summary: z.string().max(240).optional(),
-  });
-  const importError = (code: string, message: string, extra: Record<string, unknown> = {}) => ({ error: { code, message, ...extra } });
-  const handleIntegrationImport = async (c: Context<{ Bindings: StudioApiEnv }>, kind: "preview" | "proposal") => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) return c.json({ error: resolved.error }, 401);
-    const project = c.req.param("project") ?? "";
-    if (!PROJECT_SLUG_PATTERN.test(project)) return c.json(importError("INVALID_PROJECT_SLUG", `Invalid project slug "${project}"`), 400);
-    const authz = await authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, kind === "preview" ? "mutate" : "create", c.req.header("x-org-id"));
-    if (!authz.ok) return c.json({ error: authz.error }, authz.status);
-    const action = kind === "preview" ? "project.integration.import.preview" : "project.integration.import.propose";
-    const effectiveAuthor = resolveEffectiveAuthor(resolved.caller);
-    const audit = (status: string, details: Record<string, unknown>) =>
-      recordStudioAuditLog(c.env.STUDIO_DB, {
-        orgId: authz.orgId,
-        projectId: project,
-        actorType: effectiveAuthor.type,
-        actorId: effectiveAuthor.id,
-        action,
-        status,
-        details: { ...details, ...(effectiveAuthor.client ? { client: effectiveAuthor.client } : {}) },
-      });
-
-    // The body is read with a cap while it streams, before it is parsed.
-    const isJson = (c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json");
-    const text = await readCappedText(c.req.raw, isJson ? IMPORT_JSON_MAX_BYTES : IMPORT_SPEC_MAX_BYTES);
-    if (text === null) {
-      await audit("refused", { code: isJson ? "IMPORT_REQUEST_TOO_LARGE" : "IMPORT_SPEC_TOO_LARGE" });
-      return isJson
-        ? c.json(
-            importError(
-              "IMPORT_REQUEST_TOO_LARGE",
-              `the JSON request is larger than ${IMPORT_JSON_MAX_BYTES} bytes (64 KiB); send an uploaded spec as the raw body`,
-            ),
-            413,
-          )
-        : c.json(importError("IMPORT_SPEC_TOO_LARGE", `the spec is larger than ${IMPORT_SPEC_MAX_BYTES} bytes (2 MiB)`), 413);
-    }
-    let raw: unknown;
-    if (isJson) {
-      try {
-        raw = JSON.parse(text);
-      } catch {
-        return c.json(importError("INVALID_JSON", "Request body must be valid JSON"), 422);
-      }
-      if ((raw as { source?: { kind?: unknown } } | null)?.source?.kind === "upload")
-        return c.json(importError("VALIDATION_FAILED", "send an uploaded spec as the raw request body, not inside JSON"), 422);
-    } else {
-      const q = (name: string) => c.req.query(name);
-      const operations = q("operations");
-      raw = {
-        app: q("app") ?? "",
-        source: { kind: "upload", text, ...(q("filename") ? { filename: q("filename") } : {}) },
-        ...(q("baseUrl") ? { baseUrl: q("baseUrl") } : {}),
-        ...(operations ? { operations: operations.split(",").filter(Boolean) } : {}),
-        ...(q("expectedSpecHash") ? { expectedSpecHash: q("expectedSpecHash") } : {}),
-        ...(q("summary") ? { summary: q("summary") } : {}),
-      };
-    }
-    const parsed = ImportApiBodySchema.safeParse(raw);
-    if (!parsed.success)
-      return c.json(
-        importError("VALIDATION_FAILED", 'Provide { app, source: { kind: "url", url } | { kind: "upload", text, filename? }, baseUrl?, operations? }', {
-          issues: parsed.error.issues.map((issue) => ({ path: issue.path.join(".") || "body", message: issue.message })),
-        }),
-        422,
-      );
-    const body = parsed.data;
-    const current = await createDurableObjectBlueprintClient(c.env.BLUEPRINT_DO).getProject(project);
-    const request: ImportRequest = {
-      app: body.app,
-      source:
-        body.source.kind === "url"
-          ? { kind: "url", url: body.source.url }
-          : { kind: "upload", text: body.source.text, ...(body.source.filename ? { filename: body.source.filename } : {}) },
-      ...(body.baseUrl !== undefined ? { baseUrl: body.baseUrl } : {}),
-      ...(body.operations !== undefined ? { operations: body.operations } : {}),
-    };
-    const ctx = {
-      catalog,
-      projectApps: Object.keys(current?.state.integrations ?? {}),
-      ...(appOptions.integrationImport ? { fetchDeps: appOptions.integrationImport } : {}),
-    };
-    // The audit log is append-only: the URL is recorded as origin and path only (no userinfo, query names only).
-    const sourceDetail = body.source.kind === "url" ? { source: "url", url: auditSpecUrl(body.source.url) } : { source: "upload" };
-    try {
-      if (kind === "preview") {
-        const preview: ImportPreview = await previewIntegrationImport(request, ctx);
-        await audit("succeeded", { app: body.app, specHash: preview.specHash, ...sourceDetail, selected: preview.selection.length });
-        return c.json({ project, preview }, 200);
-      }
-      const built = await buildIntegrationImportOp(
-        { ...request, ...(body.expectedSpecHash !== undefined ? { expectedSpecHash: body.expectedSpecHash } : {}) },
-        ctx,
-      );
-      const payload: ApplyOpsInput = {
-        project,
-        orgId: authz.orgId,
-        callerRole: authz.role,
-        create: !authz.exists,
-        ...(current ? { baseRevision: current.revision } : {}),
-        author: effectiveAuthor,
-        summary: body.summary ?? `Import API ${body.app} (${built.preview.selection.length} operation(s))`,
-        ops: [built.op],
-        mode: "propose",
-        ...(((await liveProductionForDescription(c.env, authz.orgId, project)) ?? true) ? { liveProduction: true } : {}),
-      };
-      const response = await getBlueprintStub(c.env, project).fetch("http://blueprint-do/proposals", {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-studio-caller-role": authz.role },
-        body: JSON.stringify(payload),
-      });
-      const resultBody = (await response.json()) as Record<string, unknown>;
-      await audit(response.status === 200 ? "succeeded" : "validation_failed", {
-        app: body.app,
-        specHash: built.preview.specHash,
-        ...sourceDetail,
-        httpStatus: response.status,
-        proposalId: (resultBody.proposalId as string | undefined) ?? null,
-      });
-      if (response.status !== 200) return c.json(resultBody, response.status as 409 | 422);
-      return c.json(
-        {
-          project,
-          proposalId: resultBody.proposalId,
-          status: resultBody.status ?? "pending",
-          revision: resultBody.revision,
-          proposal: resultBody.proposal,
-          preview: built.preview,
-        },
-        200,
-      );
-    } catch (error) {
-      if (error instanceof IntegrationImportError) {
-        await audit("refused", { app: body.app, code: error.code, ...sourceDetail });
-        return c.json(importError(error.code, error.message, error.details ?? {}), error.status);
-      }
-      throw error;
-    }
-  };
-  app.post("/api/projects/:project/integrations/import/preview", (c) => handleIntegrationImport(c, "preview"));
-  app.post("/api/projects/:project/integrations/import/proposal", (c) => handleIntegrationImport(c, "proposal"));
-
-  app.get("/api/projects/:project/proposals", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project");
-    if (!PROJECT_SLUG_PATTERN.test(project)) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_PROJECT_SLUG",
-            message: `Invalid project slug "${project}"`,
-          },
-        },
-        400,
-      );
-    }
-
-    const authz = await authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id"));
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    const status = c.req.query("status");
-    const proposalId = c.req.query("proposalId");
-    const stub = getBlueprintStub(c.env, project);
-    const targetUrl = new URL("http://blueprint-do/proposals");
-    targetUrl.searchParams.set("project", project);
-    if (status) {
-      targetUrl.searchParams.set("status", status);
-    }
-    if (proposalId) {
-      targetUrl.searchParams.set("proposalId", proposalId);
-    }
-    // Story 8.2: an old proposal is described (and backfilled) with the real live-production answer when it is known.
-    const live = await liveProductionForDescription(c.env, authz.orgId, project);
-    if (live !== null) targetUrl.searchParams.set("liveProduction", live ? "1" : "0");
-
-    const response = await stub.fetch(targetUrl.toString(), { method: "GET" });
-    const body = (await response.json()) as Record<string, unknown>;
-    return c.json(body, response.status as 200 | 400 | 404);
-  });
-
-  app.post("/api/projects/:project/proposals", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project");
-    if (!PROJECT_SLUG_PATTERN.test(project)) {
-      return c.json(
-        {
-          error: {
-            code: "VALIDATION_FAILED",
-            issues: [
-              {
-                code: "INVALID_PROJECT_SLUG",
-                path: "project",
-                message: `Invalid project slug "${project}"`,
-                suggestedFix: "Use a lowercase slug matching ^[a-z][a-z0-9-]{0,39}$",
-              },
-            ],
-          },
-        },
-        422,
-      );
-    }
-
-    const authz = await authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "create", c.req.header("x-org-id"));
-    if (!authz.ok) {
-      await recordStudioAuditLog(c.env.STUDIO_DB, {
-        orgId: authz.orgId,
-        projectId: project,
-        actorType: resolved.caller.author.type,
-        actorId: resolved.caller.author.id,
-        action: "project.proposal.create",
-        status: "forbidden",
-        details: { code: authz.error.code, role: authz.role },
-      });
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    let rawJson: unknown;
-    try {
-      rawJson = await c.req.json();
-    } catch {
-      return c.json(
-        {
-          error: {
-            code: "VALIDATION_FAILED",
-            issues: [
-              {
-                code: "INVALID_JSON",
-                path: "body",
-                message: "Request body must be valid JSON",
-              },
-            ],
-          },
-        },
-        422,
-      );
-    }
-
-    const parsedBody = ApplyOpsBodySchema.safeParse(rawJson);
-    if (!parsedBody.success) {
-      return c.json(
-        {
-          error: {
-            code: "VALIDATION_FAILED",
-            issues: parsedBody.error.issues.map((issue) => ({
-              code: "INVALID_REQUEST",
-              path: issue.path.join(".") || "body",
-              message: issue.message,
-              suggestedFix: "Provide { baseRevision?: number, summary?: string, ops: [...] }",
-            })),
-          },
-        },
-        422,
-      );
-    }
-
-    const effectiveAuthor = resolveEffectiveAuthor(resolved.caller);
-    const stub = getBlueprintStub(c.env, project);
-    const payload: ApplyOpsInput = {
-      project,
-      orgId: authz.orgId,
-      callerRole: authz.role,
-      create: !authz.exists,
-      ...(parsedBody.data.baseRevision !== undefined ? { baseRevision: parsedBody.data.baseRevision } : {}),
-      author: effectiveAuthor,
-      ...(parsedBody.data.summary !== undefined ? { summary: parsedBody.data.summary } : {}),
-      ...(parsedBody.data.proposalId !== undefined ? { proposalId: parsedBody.data.proposalId } : {}),
-      ops: parsedBody.data.ops,
-      mode: "propose",
-      // AD-9: a proposal's stored risk counts a live production deployment, as the AD-V8 gate does.
-      ...(((await liveProductionForDescription(c.env, authz.orgId, project)) ?? true) ? { liveProduction: true } : {}),
-    };
-
-    const response = await stub.fetch("http://blueprint-do/proposals", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-studio-caller-role": authz.role,
-      },
-      body: JSON.stringify(payload),
-    });
-
-    const resultBody = (await response.json()) as Record<string, unknown>;
-    await recordStudioAuditLog(c.env.STUDIO_DB, {
-      orgId: authz.orgId,
-      projectId: project,
-      actorType: effectiveAuthor.type,
-      actorId: effectiveAuthor.id,
-      action: "project.proposal.create",
-      status: changeAuditStatus(response.status),
-      details: {
-        httpStatus: response.status,
-        proposalId: (resultBody.proposalId as string | undefined) ?? null,
-        baseRevision: (resultBody.revision as number | undefined) ?? null,
-        ...(effectiveAuthor.client ? { client: effectiveAuthor.client } : {}),
-      },
-    });
-    return c.json(resultBody, response.status as 200 | 403 | 409 | 422);
-  });
-
-  app.post("/api/projects/:project/proposals/:proposalId/accept", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project");
-    const proposalId = c.req.param("proposalId");
-    if (!PROJECT_SLUG_PATTERN.test(project)) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_PROJECT_SLUG",
-            message: `Invalid project slug "${project}"`,
-          },
-        },
-        400,
-      );
-    }
-
-    // AD-V8: accepting is a human reviewer's action; an MCP token is refused whatever its scopes.
-    const notReviewer = sessionReviewerRefusal(resolved.caller);
-    if (notReviewer && resolved.caller.kind === "mcp_token") {
-      await recordStudioAuditLog(c.env.STUDIO_DB, {
-        orgId: resolved.caller.orgId,
-        projectId: project,
-        actorType: resolved.caller.author.type,
-        actorId: resolved.caller.author.id,
-        action: "project.proposal.accept",
-        status: "forbidden",
-        details: { code: notReviewer.error.code, proposalId },
-      });
-      return c.json(notReviewer, 403);
-    }
-
-    const authz = await authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "mutate", c.req.header("x-org-id"));
-    if (!authz.ok) {
-      await recordStudioAuditLog(c.env.STUDIO_DB, {
-        orgId: authz.orgId,
-        projectId: project,
-        actorType: resolved.caller.author.type,
-        actorId: resolved.caller.author.id,
-        action: "project.proposal.accept",
-        status: "forbidden",
-        details: { code: authz.error.code, role: authz.role, proposalId },
-      });
-      return c.json({ error: authz.error }, authz.status);
-    }
-    const fromPhone = await phoneAcceptRefusal({
-      db: c.env.STUDIO_DB,
-      request: c.req.raw,
-      orgId: authz.orgId,
-      project,
-      actor: resolved.caller.author,
-      blueprint: getBlueprintStub(c.env, project),
-      proposalId,
-    });
-    if (fromPhone) return c.json(fromPhone, 403);
-
-    let rawJson: unknown = {};
-    try {
-      const text = await c.req.text();
-      rawJson = text.trim() ? JSON.parse(text) : {};
-    } catch {
-      return c.json(
-        {
-          error: {
-            code: "VALIDATION_FAILED",
-            issues: [
-              {
-                code: "INVALID_JSON",
-                path: "body",
-                message: "Request body must be valid JSON",
-              },
-            ],
-          },
-        },
-        422,
-      );
-    }
-
-    const parsedBody = AcceptProposalBodySchema.safeParse(rawJson);
-    if (!parsedBody.success) {
-      return c.json(
-        {
-          error: {
-            code: "VALIDATION_FAILED",
-            issues: parsedBody.error.issues.map((issue) => ({
-              code: "INVALID_REQUEST",
-              path: issue.path.join(".") || "body",
-              message: issue.message,
-              suggestedFix: "Provide { opIds?: string[], author?: { type, id } }",
-            })),
-          },
-        },
-        422,
-      );
-    }
-
-    const effectiveReviewer = resolveEffectiveAuthor(resolved.caller);
-    const stub = getBlueprintStub(c.env, project);
-    const payload: AcceptProposalInput = {
-      project,
-      orgId: authz.orgId,
-      callerRole: authz.role,
-      proposalId,
-      ...(parsedBody.data.opIds !== undefined ? { opIds: parsedBody.data.opIds } : {}),
-      reviewer: effectiveReviewer,
-    };
-
-    const response = await stub.fetch("http://blueprint-do/proposals/accept", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-studio-caller-role": authz.role,
-      },
-      body: JSON.stringify(payload),
-    });
-
-    const resultBody = (await response.json()) as Record<string, unknown>;
-    const proposalObj = resultBody.proposal as ProposalRecord | undefined;
-    await recordStudioAuditLog(c.env.STUDIO_DB, {
-      orgId: authz.orgId,
-      projectId: project,
-      actorType: effectiveReviewer.type,
-      actorId: effectiveReviewer.id,
-      action: proposalObj?.status === "partially_accepted" ? "project.proposal.partially_accept" : "project.proposal.accept",
-      status: changeAuditStatus(response.status),
-      details: {
-        httpStatus: response.status,
-        proposalId,
-        revision: (resultBody.revision as number | undefined) ?? null,
-        proposalStatus: proposalObj?.status ?? null,
-        acceptedOpIds: proposalObj?.acceptedOpIds ?? null,
-        ...(effectiveReviewer.client ? { client: effectiveReviewer.client } : {}),
-      },
-    });
-    return c.json(resultBody, response.status as 200 | 403 | 404 | 409 | 422);
-  });
-
-  app.post("/api/projects/:project/proposals/:proposalId/reject", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project");
-    const proposalId = c.req.param("proposalId");
-    if (!PROJECT_SLUG_PATTERN.test(project)) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_PROJECT_SLUG",
-            message: `Invalid project slug "${project}"`,
-          },
-        },
-        400,
-      );
-    }
-
-    // AD-V8: rejecting is a human reviewer's action; an MCP token is refused whatever its scopes.
-    const notReviewer = sessionReviewerRefusal(resolved.caller);
-    if (notReviewer && resolved.caller.kind === "mcp_token") {
-      await recordStudioAuditLog(c.env.STUDIO_DB, {
-        orgId: resolved.caller.orgId,
-        projectId: project,
-        actorType: resolved.caller.author.type,
-        actorId: resolved.caller.author.id,
-        action: "project.proposal.reject",
-        status: "forbidden",
-        details: { code: notReviewer.error.code, proposalId },
-      });
-      return c.json(notReviewer, 403);
-    }
-
-    const authz = await authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "mutate", c.req.header("x-org-id"));
-    if (!authz.ok) {
-      await recordStudioAuditLog(c.env.STUDIO_DB, {
-        orgId: authz.orgId,
-        projectId: project,
-        actorType: resolved.caller.author.type,
-        actorId: resolved.caller.author.id,
-        action: "project.proposal.reject",
-        status: "forbidden",
-        details: { code: authz.error.code, role: authz.role, proposalId },
-      });
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    let rawJson: unknown = {};
-    try {
-      const text = await c.req.text();
-      rawJson = text.trim() ? JSON.parse(text) : {};
-    } catch {
-      return c.json(
-        {
-          error: {
-            code: "VALIDATION_FAILED",
-            issues: [
-              {
-                code: "INVALID_JSON",
-                path: "body",
-                message: "Request body must be valid JSON",
-              },
-            ],
-          },
-        },
-        422,
-      );
-    }
-
-    const parsedBody = RejectProposalBodySchema.safeParse(rawJson);
-    if (!parsedBody.success) {
-      return c.json(
-        {
-          error: {
-            code: "VALIDATION_FAILED",
-            issues: parsedBody.error.issues.map((issue) => ({
-              code: "INVALID_REQUEST",
-              path: issue.path.join(".") || "body",
-              message: issue.message,
-              suggestedFix: "Provide { reason?: string, author?: { type, id } }",
-            })),
-          },
-        },
-        422,
-      );
-    }
-
-    const effectiveReviewer = resolveEffectiveAuthor(resolved.caller);
-    const stub = getBlueprintStub(c.env, project);
-    const payload: RejectProposalInput = {
-      project,
-      orgId: authz.orgId,
-      callerRole: authz.role,
-      proposalId,
-      ...(parsedBody.data.reason !== undefined ? { reason: parsedBody.data.reason } : {}),
-      reviewer: effectiveReviewer,
-    };
-
-    const response = await stub.fetch("http://blueprint-do/proposals/reject", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-studio-caller-role": authz.role,
-      },
-      body: JSON.stringify(payload),
-    });
-
-    const resultBody = (await response.json()) as Record<string, unknown>;
-    await recordStudioAuditLog(c.env.STUDIO_DB, {
-      orgId: authz.orgId,
-      projectId: project,
-      actorType: effectiveReviewer.type,
-      actorId: effectiveReviewer.id,
-      action: "project.proposal.reject",
-      status: response.status === 200 ? "succeeded" : "conflict",
-      details: {
-        httpStatus: response.status,
-        proposalId,
-        reason: parsedBody.data.reason ?? null,
-        ...(effectiveReviewer.client ? { client: effectiveReviewer.client } : {}),
-      },
-    });
-    return c.json(resultBody, response.status as 200 | 403 | 404 | 409 | 422);
-  });
-
-  // AD-V8: approval requests for destructive actions an MCP agent asked for. Listing is a read; approving and
-  // rejecting are a Studio session user's action with editor+ (builder, admin, owner). An MCP token is refused.
-  app.get("/api/projects/:project/approvals", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-    const project = c.req.param("project");
-    if (!PROJECT_SLUG_PATTERN.test(project)) {
-      return c.json({ error: { code: "INVALID_PROJECT_SLUG", message: `Invalid project slug "${project}"` } }, 400);
-    }
-    const authz = await authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id"));
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-    const statusParam = c.req.query("status");
-    const allowedStatuses: readonly ApprovalStatus[] = ["pending", "approved", "rejected", "consumed", "expired"];
-    const status = allowedStatuses.find((s) => s === statusParam);
-    const approvals = await listApprovalRequests(c.env.STUDIO_DB, authz.orgId, project, status);
-    return c.json({ project, approvals }, 200);
-  });
-
-  const handleApprovalDecision =
-    (decision: "approved" | "rejected") =>
-    async (c: { req: { raw: Request; param(name: string): string; header(name: string): string | undefined }; env: StudioApiEnv }) => {
-      const auditAction = decision === "approved" ? "project.approval.approve" : "project.approval.reject";
-      const resolved = await resolveStudioCaller(c.env, c.req.raw);
-      if (!resolved.ok) {
-        return Response.json({ error: resolved.error }, { status: 401 });
-      }
-      const project = c.req.param("project");
-      const approvalId = c.req.param("approvalId");
-      if (!PROJECT_SLUG_PATTERN.test(project)) {
-        return Response.json({ error: { code: "INVALID_PROJECT_SLUG", message: `Invalid project slug "${project}"` } }, { status: 400 });
-      }
-      const caller = resolved.caller;
-      const notReviewer = sessionReviewerRefusal(caller);
-      if (notReviewer || caller.kind !== "session") {
-        if (caller.kind === "mcp_token") {
-          await recordStudioAuditLog(c.env.STUDIO_DB, {
-            orgId: caller.orgId,
-            projectId: project,
-            actorType: caller.author.type,
-            actorId: caller.author.id,
-            action: auditAction,
-            status: "forbidden",
-            details: { code: "APPROVAL_SESSION_REQUIRED", approvalId },
-          });
-        }
-        return Response.json(notReviewer, { status: 403 });
-      }
-      const authz = await authorizeProjectAccess(c.env.STUDIO_DB, caller, project, "mutate", c.req.header("x-org-id"));
-      if (!authz.ok) {
-        await recordStudioAuditLog(c.env.STUDIO_DB, {
-          orgId: authz.orgId,
-          projectId: project,
-          actorType: caller.author.type,
-          actorId: caller.author.id,
-          action: auditAction,
-          status: "forbidden",
-          details: { code: authz.error.code, role: authz.role, approvalId },
-        });
-        return Response.json({ error: authz.error }, { status: authz.status });
-      }
-      if (!canMutateProject(authz.role)) {
-        return Response.json({ error: { code: "FORBIDDEN_ROLE", message: "Caller lacks mutate permission for project" } }, { status: 403 });
-      }
-      const fromPhone =
-        decision === "approved"
-          ? await phoneApproveRefusal({ db: c.env.STUDIO_DB, request: c.req.raw, orgId: authz.orgId, project, actor: caller.author, approvalId })
-          : null;
-      if (fromPhone) return Response.json(fromPhone, { status: 403 });
-      const decided = await decideApprovalRequest(
-        c.env.STUDIO_DB,
-        {
-          orgId: authz.orgId,
-          projectId: project,
-          approvalId,
-          decision,
-          userId: caller.userId,
-        },
-        { inbox: inboxTargetOf(c) },
-      );
-      await recordStudioAuditLog(c.env.STUDIO_DB, {
-        orgId: authz.orgId,
-        projectId: project,
-        actorType: caller.author.type,
-        actorId: caller.author.id,
-        action: auditAction,
-        status: decided.ok ? "succeeded" : "refused",
-        details: {
-          approvalId,
-          ...(decided.ok ? { gatedAction: decided.approval.action, env: decided.approval.env } : { code: decided.body.error.code }),
-        },
-      });
-      if (!decided.ok) {
-        return Response.json(decided.body, { status: decided.status });
-      }
-      return Response.json({ project, approval: decided.approval }, { status: 200 });
-    };
-
-  app.post("/api/projects/:project/approvals/:approvalId/approve", handleApprovalDecision("approved"));
-  app.post("/api/projects/:project/approvals/:approvalId/reject", handleApprovalDecision("rejected"));
-
-  app.get("/api/projects/:project/activity", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project");
-    if (!PROJECT_SLUG_PATTERN.test(project)) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_PROJECT_SLUG",
-            message: `Invalid project slug "${project}"`,
-          },
-        },
-        400,
-      );
-    }
-
-    const db = c.env.STUDIO_DB;
-    await ensureStudioD1Schema(db);
-
-    const authz = await authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id"));
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    const authorFilter = (c.req.query("author") ?? "all").trim();
-    const typeFilter = (c.req.query("type") ?? "all").trim().toLowerCase();
-    const windowFilter = (c.req.query("window") ?? c.req.query("since") ?? "all").trim();
-    const limitRaw = c.req.query("limit");
-    const limit = limitRaw !== undefined && Number.isFinite(Number(limitRaw)) ? Math.max(1, Math.min(500, Math.floor(Number(limitRaw)))) : 100;
-
-    const normalizeIso = (raw: string | null | undefined): string => {
-      if (!raw) return new Date(0).toISOString();
-      const trimmed = raw.trim();
-      if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(trimmed)) {
-        return `${trimmed.replace(" ", "T")}Z`;
-      }
-      const parsed = Date.parse(trimmed);
-      return Number.isFinite(parsed) ? new Date(parsed).toISOString() : trimmed;
-    };
-
-    const tokenClientsById = new Map<string, string>();
-    try {
-      const tokenRows = await db
-        .prepare("SELECT id, client_name FROM studio_mcp_tokens WHERE org_id = ?")
-        .bind(authz.orgId)
-        .all<{ id: string; client_name: string }>();
-      for (const r of tokenRows.results ?? []) {
-        tokenClientsById.set(r.id, r.client_name);
-        tokenClientsById.set(`agent:${r.id}`, r.client_name);
-      }
-    } catch {
-      // Ignore if table not populated
-    }
-
-    const formatActivityActor = (input: { type: "human" | "agent"; id: string; client?: string; onBehalfOf?: string }) => {
-      const rawId = input.id.trim();
-      const isAgent = input.type === "agent" || rawId.startsWith("agent:") || rawId.startsWith("mcp_") || tokenClientsById.has(rawId);
-      const effectiveType: "human" | "agent" = isAgent ? "agent" : "human";
-      const displayId =
-        effectiveType === "agent" ? (rawId.startsWith("agent:") ? rawId : `agent:${rawId}`) : rawId.startsWith("user:") ? rawId : `user:${rawId}`;
-      const inferredClient =
-        input.client ?? tokenClientsById.get(rawId) ?? (effectiveType === "agent" && rawId.startsWith("agent:") ? rawId.slice("agent:".length) : undefined);
-      return {
-        type: effectiveType,
-        id: rawId,
-        displayId,
-        ...(inferredClient ? { client: inferredClient } : {}),
-        ...(input.onBehalfOf ? { onBehalfOf: input.onBehalfOf } : {}),
-      };
-    };
-
-    interface ActivityFeedEvent {
-      id: string;
-      type: "revision" | "proposal" | "build" | "deploy" | "connection" | "run";
-      action: string;
-      project: string;
-      revision?: number | null;
-      proposalId?: string;
-      proposalStatus?: ProposalStatus;
-      runId?: string;
-      workflowId?: string;
-      timestamp: string;
-      actor: {
-        type: "human" | "agent";
-        id: string;
-        displayId: string;
-        client?: string;
-        onBehalfOf?: string;
-      };
-      summary: string;
-      details: Record<string, unknown>;
-    }
-
-    const events: ActivityFeedEvent[] = [];
-    const stub = getBlueprintStub(c.env, project);
-
-    // 1. Committed Revisions
-    const revRes = await stub.fetch(`http://blueprint-do/revisions?project=${encodeURIComponent(project)}&limit=200`, { method: "GET" });
-    if (revRes.ok) {
-      const revData = (await revRes.json()) as RevisionHistoryPayload;
-      for (const rev of revData.revisions ?? []) {
-        const actor = formatActivityActor(rev.author);
-        events.push({
-          id: `rev_${rev.revision}`,
-          type: "revision",
-          action: rev.summary.startsWith("Revert to r")
-            ? "revision.reverted"
-            : rev.summary.startsWith("Accept proposal ")
-              ? "revision.proposal_merged"
-              : "revision.committed",
-          project,
-          revision: rev.revision,
-          timestamp: normalizeIso(rev.createdAt),
-          actor,
-          summary: `r${rev.revision}: ${rev.summary}`,
-          details: {
-            revision: rev.revision,
-            parentRevision: rev.parentRevision,
-            opCount: rev.opCount,
-            semanticHash: rev.semanticHash,
-          },
-        });
-      }
-    }
-
-    // 2. Proposals (created + reviewed)
-    const propRes = await stub.fetch(`http://blueprint-do/proposals?project=${encodeURIComponent(project)}`, { method: "GET" });
-    if (propRes.ok) {
-      const propData = (await propRes.json()) as {
-        proposals?: ProposalRecord[];
-      };
-      for (const prop of propData.proposals ?? []) {
-        const createdActor = formatActivityActor(prop.actor);
-        events.push({
-          id: `prop_created_${prop.proposalId}`,
-          type: "proposal",
-          action: "proposal.created",
-          project,
-          revision: prop.baseRev,
-          proposalId: prop.proposalId,
-          proposalStatus: prop.status,
-          timestamp: normalizeIso(prop.createdAt),
-          actor: createdActor,
-          summary: `Proposed (${prop.ops.length} op${prop.ops.length === 1 ? "" : "s"} on r${prop.baseRev}): ${prop.summary}`,
-          details: {
-            proposalId: prop.proposalId,
-            baseRev: prop.baseRev,
-            opCount: prop.ops.length,
-            status: prop.status,
-          },
-        });
-
-        if (prop.status !== "pending" && prop.reviewedAt) {
-          const reviewedActor = formatActivityActor(prop.reviewedBy ?? { type: "human", id: "user:reviewer" });
-          events.push({
-            id: `prop_reviewed_${prop.proposalId}`,
-            type: "proposal",
-            action: `proposal.${prop.status}`,
-            project,
-            revision: prop.acceptedRev ?? prop.baseRev,
-            proposalId: prop.proposalId,
-            proposalStatus: prop.status,
-            timestamp: normalizeIso(prop.reviewedAt),
-            actor: reviewedActor,
-            summary:
-              prop.status === "accepted"
-                ? `Accepted proposal ${prop.proposalId} -> r${prop.acceptedRev ?? prop.baseRev}`
-                : prop.status === "partially_accepted"
-                  ? `Partially accepted proposal ${prop.proposalId} (${prop.acceptedOpIds?.length ?? 0}/${prop.ops.length} ops) -> r${prop.acceptedRev ?? prop.baseRev}`
-                  : `Rejected proposal ${prop.proposalId}${prop.rejectionReason ? `: ${prop.rejectionReason}` : ""}`,
-            details: {
-              proposalId: prop.proposalId,
-              baseRev: prop.baseRev,
-              status: prop.status,
-              acceptedRev: prop.acceptedRev ?? null,
-              acceptedOpIds: prop.acceptedOpIds ?? null,
-              rejectionReason: prop.rejectionReason ?? null,
-            },
-          });
-        }
-      }
-    }
-
-    // 3. Audit Log Events (Builds, Connections/Secrets, Deploys, Workflow Runs)
-    const auditRows = await db
-      .prepare(
-        `SELECT id, actor_type, actor_id, action, status, details_json, created_at
-         FROM studio_audit_log
-         WHERE project_id = ? AND org_id = ?
-         ORDER BY created_at DESC
-         LIMIT 300`,
-      )
-      .bind(project, authz.orgId)
-      .all<{
-        id: string;
-        actor_type: string;
-        actor_id: string;
-        action: string;
-        status: string;
-        details_json: string | null;
-        created_at: string;
-      }>();
-
-    const runActorByRunId = new Map<string, ReturnType<typeof formatActivityActor>>();
-    const seenBuildRevisions = new Set<number>();
-    const seenDeployIds = new Set<string>();
-
-    for (const row of auditRows.results ?? []) {
-      let details: Record<string, unknown> = {};
-      if (row.details_json) {
-        try {
-          details = JSON.parse(row.details_json) as Record<string, unknown>;
-        } catch {
-          details = {};
-        }
-      }
-      const actor = formatActivityActor({
-        type: row.actor_type === "agent" ? "agent" : "human",
-        id: row.actor_id,
-        ...(typeof details.client === "string" ? { client: details.client } : {}),
-      });
-
-      if (row.action === "workflow.run" && typeof details.runId === "string") {
-        runActorByRunId.set(details.runId, actor);
-      }
-
-      if (row.action === "project.build" && row.status === "succeeded") {
-        const revNum = typeof details.revision === "number" ? details.revision : null;
-        if (revNum !== null) {
-          seenBuildRevisions.add(revNum);
-        }
-        events.push({
-          id: `build_${row.id}`,
-          type: "build",
-          action: "build.succeeded",
-          project,
-          revision: revNum,
-          timestamp: normalizeIso(row.created_at),
-          actor,
-          summary: `Built project${revNum !== null ? ` at r${revNum}` : ""} (${String(details.buildHash ?? "").slice(0, 12)})`,
-          details,
-        });
-      } else if (row.action.startsWith("secret.") || row.action.startsWith("connection.") || row.action.startsWith("token.")) {
-        const refLabel = typeof details.ref === "string" ? details.ref : typeof details.tokenRef === "string" ? details.tokenRef : "";
-        events.push({
-          id: `conn_${row.id}`,
-          type: "connection",
-          action: row.action,
-          project,
-          timestamp: normalizeIso(row.created_at),
-          actor,
-          summary: `${row.action}${refLabel ? ` (${refLabel})` : ""} [${row.status}]`,
-          details: { ...details, status: row.status },
-        });
-      } else if (
-        // Story 8.14: not `mcp.deploy_apply`. That is the MCP call's own line (no environment, no deploy id): Studio's /mcp
-        // runs deploy_apply through the deploy route, which records the deploy itself, so it showed in History as a
-        // phantom "deploy to preview" (Failed while the call waited for approval).
-        row.action === "deploy.apply" ||
-        row.action === "deploy.rollback" ||
-        row.action === "environment.deploy" ||
-        row.action === "environment.promote" ||
-        row.action === "environment.rollback"
-      ) {
-        const deployId = typeof details.deployId === "string" ? details.deployId : row.id;
-        seenDeployIds.add(deployId);
-        const envName = typeof details.env === "string" ? details.env : typeof details.envName === "string" ? details.envName : "preview";
-        const revNum = typeof details.revision === "number" ? details.revision : null;
-        events.push({
-          id: `deploy_${deployId}`,
-          type: "deploy",
-          action: row.action,
-          project,
-          revision: revNum,
-          timestamp: normalizeIso(row.created_at),
-          actor,
-          summary: `Deployed${revNum !== null ? ` r${revNum}` : ""} to ${envName} [${row.status}]`,
-          details: { ...details, status: row.status },
-        });
-      }
-    }
-
-    // 4. Fallback Builds from studio_builds (e.g. if built via MCP tool or direct table insert)
-    const buildRows = await db
-      .prepare(
-        `SELECT revision, build_hash, semantic_hash, file_count, byte_count, created_at
-         FROM studio_builds
-         WHERE project_id = ?
-         ORDER BY revision DESC
-         LIMIT 50`,
-      )
-      .bind(project)
-      .all<{
-        revision: number;
-        build_hash: string;
-        semantic_hash: string;
-        file_count: number;
-        byte_count: number;
-        created_at: string;
-      }>();
-    for (const b of buildRows.results ?? []) {
-      const revNum = Number(b.revision);
-      if (seenBuildRevisions.has(revNum)) continue;
-      events.push({
-        id: `build_r${revNum}`,
-        type: "build",
-        action: "build.succeeded",
-        project,
-        revision: revNum,
-        timestamp: normalizeIso(b.created_at),
-        actor: formatActivityActor({ type: "human", id: "user:builder" }),
-        summary: `Built project at r${revNum} (${b.build_hash.slice(0, 12)})`,
-        details: {
-          revision: revNum,
-          buildHash: b.build_hash,
-          semanticHash: b.semantic_hash,
-          files: Number(b.file_count),
-          bytes: Number(b.byte_count),
-        },
-      });
-    }
-
-    // 5. Deployments from deployments table
-    const deployRows = await db
-      .prepare(
-        `SELECT deploy_id, env_name, revision, build_hash, action, status, worker_url, actor_id, created_at
-         FROM deployments
-         WHERE project_id = ? AND ${DEPLOYMENT_OF_PROJECT_ORG}
-         ORDER BY created_at DESC
-         LIMIT 100`,
-      )
-      .bind(project)
-      .all<{
-        deploy_id: string;
-        env_name: string;
-        revision: number;
-        build_hash: string;
-        action: string;
-        status: string;
-        worker_url: string;
-        actor_id: string;
-        created_at: string;
-      }>();
-    for (const d of deployRows.results ?? []) {
-      if (seenDeployIds.has(d.deploy_id)) continue;
-      const actor = formatActivityActor({
-        type: d.actor_id.startsWith("agent:") || d.actor_id.startsWith("mcp_") || tokenClientsById.has(d.actor_id) ? "agent" : "human",
-        id: d.actor_id,
-      });
-      events.push({
-        id: `deploy_${d.deploy_id}`,
-        type: "deploy",
-        action: `deploy.${d.action}`,
-        project,
-        revision: Number(d.revision),
-        timestamp: normalizeIso(d.created_at),
-        actor,
-        summary: `Deployed r${d.revision} to ${d.env_name} (${d.action}) [${d.status}]`,
-        details: {
-          deployId: d.deploy_id,
-          env: d.env_name,
-          revision: Number(d.revision),
-          buildHash: d.build_hash,
-          action: d.action,
-          status: d.status,
-          workerUrl: d.worker_url,
-        },
-      });
-    }
-
-    // 6. Workflow Runs from telemetry store: this project's runs only (story 1.4)
-    const runPage = await queryRunHistory(db, { projectId: project }, { limit: 100 });
-    for (const r of runPage.runs) {
-      const actor =
-        runActorByRunId.get(r.runId) ??
-        formatActivityActor({
-          type: r.triggerType === "agent" ? "agent" : "human",
-          id: r.triggerType === "agent" ? "agent:mcp" : "user:runner",
-        });
-      events.push({
-        id: `run_${r.runId}`,
-        type: "run",
-        action: `run.${r.status}`,
-        project,
-        revision: r.revision,
-        runId: r.runId,
-        workflowId: r.workflowId,
-        timestamp: normalizeIso(r.startedAt),
-        actor,
-        summary: `Workflow run ${r.workflowId} (${r.runId}) [${r.status}]`,
-        details: {
-          runId: r.runId,
-          workflowId: r.workflowId,
-          revision: r.revision,
-          status: r.status,
-          triggerType: r.triggerType,
-          durationMs: r.durationMs,
-          failedNodeId: r.failedNodeId,
-        },
-      });
-    }
-
-    // Apply filters
-    let sinceMs: number | null = null;
-    if (windowFilter && windowFilter !== "all") {
-      const now = Date.now();
-      if (windowFilter === "1h") sinceMs = now - 60 * 60 * 1000;
-      else if (windowFilter === "24h") sinceMs = now - 24 * 60 * 60 * 1000;
-      else if (windowFilter === "7d") sinceMs = now - 7 * 24 * 60 * 60 * 1000;
-      else if (windowFilter === "30d") sinceMs = now - 30 * 24 * 60 * 60 * 1000;
-      else {
-        const parsedSince = Date.parse(windowFilter);
-        if (Number.isFinite(parsedSince)) sinceMs = parsedSince;
-      }
-    }
-
-    const allowedTypes =
-      typeFilter && typeFilter !== "all"
-        ? new Set(
-            typeFilter
-              .split(",")
-              .map((t) => t.trim())
-              .filter(Boolean),
-          )
-        : null;
-
-    const filtered = events.filter((ev) => {
-      if (allowedTypes && !allowedTypes.has(ev.type)) {
-        return false;
-      }
-      if (sinceMs !== null) {
-        const tsMs = Date.parse(ev.timestamp);
-        if (Number.isFinite(tsMs) && tsMs < sinceMs) {
-          return false;
-        }
-      }
-      if (authorFilter && authorFilter.toLowerCase() !== "all") {
-        const lower = authorFilter.toLowerCase();
-        if (lower === "humans" || lower === "human") {
-          return ev.actor.type === "human";
-        }
-        if (lower === "agents" || lower === "agent") {
-          return ev.actor.type === "agent";
-        }
-        const matchId =
-          ev.actor.id.toLowerCase() === lower || ev.actor.displayId.toLowerCase() === lower || (ev.actor.client && ev.actor.client.toLowerCase() === lower);
-        return Boolean(matchId);
-      }
-      return true;
-    });
-
-    filtered.sort((a, b) => {
-      const ta = Date.parse(a.timestamp);
-      const tb = Date.parse(b.timestamp);
-      if (Number.isFinite(ta) && Number.isFinite(tb) && tb !== ta) {
-        return tb - ta;
-      }
-      return b.timestamp.localeCompare(a.timestamp);
-    });
-
-    return c.json(
-      {
-        project,
-        events: filtered.slice(0, limit),
-        total: filtered.length,
-        filters: {
-          author: authorFilter,
-          type: typeFilter,
-          window: windowFilter,
-        },
-      },
-      200,
-    );
-  });
+  // A project's activity feed (routes/activity.ts).
+  app.route("/", createActivityRoutes());
 
   // A project's build at its current revision, made and read (routes/build.ts).
   app.route("/", createBuildRoutes({ catalog }));
@@ -4740,7 +3275,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       revision: projectState.revision,
       nodeId,
       nodeType,
-      config: mergedConfig,
+      config: stepsForRun(projectState.state, [{ id: nodeId, type: nodeType, data: mergedConfig }], catalog)[0]!.data, // story 14.33
       input: effectiveInput ?? {},
       workspaceId: rehearsalWorkspace.workspaceId,
       ...(Object.keys(mergedUpstreamSteps).length > 0 ? { upstreamSteps: mergedUpstreamSteps } : {}),
@@ -5064,11 +3599,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       workspaceId: runWorkspace.workspaceId,
       ...(usePinnedOutputs ? { usePinnedOutputs: true, pinnedOutputs: pinnedOutputsMap } : {}),
       graph: {
-        nodes: (workflow.nodes ?? []).map((n) => ({
-          id: n.id,
-          type: n.type,
-          data: (n.data as Record<string, unknown> | undefined) ?? {},
-        })),
+        nodes: stepsForRun(projectState.state, workflow.nodes, catalog),
         edges: (workflow.edges ?? []).map((e) => ({
           id: e.id,
           source: e.source,
@@ -5798,11 +4329,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         workspaceId: ev.workspaceId || sourceRun!.workspaceId,
       })),
       graph: {
-        nodes: (workflow.nodes ?? []).map((n) => ({
-          id: n.id,
-          type: n.type,
-          data: (n.data as Record<string, unknown> | undefined) ?? {},
-        })),
+        nodes: stepsForRun(targetStatePayload.state, workflow.nodes, catalog),
         edges: (workflow.edges ?? []).map((e) => ({
           id: e.id,
           source: e.source,
@@ -6168,10 +4695,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return c.json({ error: authz.error }, authz.status);
     }
 
-    let environments = await listProjectDeployEnvironments(db, {
-      orgId: authz.orgId,
-      projectId: project,
-    });
+    const saved = await readEnvironmentsAndRepair(db, project, authz.orgId);
+    let { environments } = saved;
     const tokens = await listOrgDeployTokens(db, authz.orgId);
     const activeToken = tokens.find(isDeployFallbackToken) ?? null;
 
@@ -6204,6 +4729,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         currentRevision: current.revision,
         activeToken,
         environments: enrichedEnvironments,
+        ...saved.repair,
         sandbox,
       },
       200,
@@ -6325,6 +4851,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
      * be read back). Deploys and promotions are refused until a rollback review reads the database again and reconciles.
      */
     dataStateUnknown?: { since: string; reason: string };
+    lastDataRestore?: { deployId: string; at: string; bookmark: string; previousBookmark: string | null };
   }
 
   async function buildEnvironmentPlanContext(params: {
@@ -6399,7 +4926,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     | {
         ok: false;
-        status: 404 | 422;
+        status: 404 | 409 | 422;
         error: {
           code: string;
           message: string;
@@ -6690,14 +5217,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           ...deployedState,
           pendingCustomMigrations,
         };
-        await db
-          .prepare(
-            `UPDATE project_environments
-             SET deployed_state_json = ?, updated_at = ?
-             WHERE project_id = ? AND env_name = ? AND org_id = ?`,
-          )
-          .bind(JSON.stringify(nextDeployedState), new Date().toISOString(), project, envName, orgId)
-          .run();
+        if (!(await saveDeployedState(db, envRecord, nextDeployedState))) return { ...environmentChangedMeanwhile(params.envName), status: 409 };
       }
     }
 
@@ -7675,7 +6195,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         envState,
         _actionOverride: params.actionOverride ?? "apply",
         // The bookmark is kept before any migration runs, so a deploy that fails after migrating still leaves a restore point.
-        onPreMigrationBookmark: async ({ databaseId, bookmark }) => recordRestorePoint(db, { project, envName, deployId, databaseId, bookmark }),
+        onPreMigrationBookmark: async ({ databaseId, bookmark }) => recordRestorePoint(db, { orgId, project, envName, deployId, databaseId, bookmark }),
         onStep: async (step) => {
           doneSteps.push({ stepName: step.stepName, action: step.action, resourceName: step.resourceName });
           const stepId = `dstep_${generateUuidV7()}`;
@@ -7833,85 +6353,15 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     });
 
     const nowIso = new Date().toISOString();
-    const recordedDeploy = await db
-      .prepare(
-        `UPDATE project_environments
-         SET deployed_rev = ?,
-             build_hash = ?,
-             code_hash = ?,
-             graph_hash = ?,
-             deployed_state_json = ?,
-             status = 'deployed',
-             updated_at = ?
-         WHERE project_id = ? AND env_name = ? AND org_id = ?`,
-      )
-      .bind(shippedRevision, ctx.buildHash, ctx.codeHash, ctx.graphHash, JSON.stringify(nextDeployedState), nowIso, project, envName, orgId)
-      .run();
-    await refuseUnrecordedDeployment(db, recordedDeploy, {
-      orgId,
-      project,
-      envName,
-      author: caller.author,
+    await recordOnEnvironment(db, {
+      environment: ctx.envRecord,
+      caller,
       deployId,
-      action: "environment.deploy",
-      applied: applyResult,
+      action: params.actionOverride === "promote" ? "environment.promote" : "environment.deploy",
+      record: { revision: shippedRevision, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, state: nextDeployedState, at: nowIso },
+      history: { action: applyResult.action, reusedCachedBuild, liveWithoutRedeploy: applyResult.liveWithoutRedeploy, noChanges: applyResult.noChanges },
+      made: applyResult,
     });
-
-    await db
-      .prepare(
-        `INSERT INTO project_deployments (
-           deploy_id, project_id, org_id, env_name, revision, build_hash, code_hash, graph_hash,
-           action, worker_url, version_id, database_id, actor_id, state_json, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        deployId,
-        project,
-        orgId,
-        envName,
-        shippedRevision,
-        ctx.buildHash,
-        ctx.codeHash,
-        ctx.graphHash,
-        applyResult.action,
-        applyResult.url,
-        applyResult.versionId,
-        applyResult.databaseId,
-        caller.author.id,
-        JSON.stringify(nextDeployedState),
-        nowIso,
-      )
-      .run();
-
-    await db
-      .prepare(
-        `INSERT INTO deployments (
-           deploy_id, project_id, org_id, env_name, revision, build_hash, code_hash, graph_hash,
-           action, status, reused_cached_build, live_without_redeploy, no_changes,
-           worker_url, version_id, database_id, actor_id, state_json, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'succeeded', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        deployId,
-        project,
-        orgId,
-        envName,
-        shippedRevision,
-        ctx.buildHash,
-        ctx.codeHash,
-        ctx.graphHash,
-        applyResult.action,
-        reusedCachedBuild ? 1 : 0,
-        applyResult.liveWithoutRedeploy ? 1 : 0,
-        applyResult.noChanges ? 1 : 0,
-        applyResult.url,
-        applyResult.versionId,
-        applyResult.databaseId,
-        caller.author.id,
-        JSON.stringify(nextDeployedState),
-        nowIso,
-      )
-      .run();
 
     await stub
       .fetch(`http://blueprint-do/deploy-broadcast?project=${encodeURIComponent(project)}`, {
@@ -7936,74 +6386,79 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       })
       .catch(() => {});
 
-    if (envName === "preview") {
-      await recordStudioOnboardingEvent(db, {
-        orgId,
-        projectId: project,
-        actorId: caller.author.id,
-        step: "first_preview_deploy_succeeded",
-        metadata: {
-          deployId,
-          revision: shippedRevision,
-          buildHash: ctx.buildHash,
-          workerUrl: applyResult.url,
-        },
-        onlyOncePerProject: true,
-      });
-    } else if (envName === "production") {
-      await recordStudioOnboardingEvent(db, {
-        orgId,
-        projectId: project,
-        actorId: caller.author.id,
-        step: "first_production_deploy_succeeded",
-        metadata: {
-          deployId,
-          revision: shippedRevision,
-          buildHash: ctx.buildHash,
-          workerUrl: applyResult.url,
-          action: params.actionOverride ?? "apply",
-        },
-        onlyOncePerProject: true,
-      });
-    }
-
-    await recordStudioAuditLog(db, {
-      orgId,
-      projectId: project,
-      actorType: caller.author.type,
-      actorId: caller.author.id,
-      action: "cloudflare_token.use",
-      status: "succeeded",
-      targetRef: ctx.envRecord.target.tokenRef,
-      details: {
-        deployId,
-        envName,
-        tokenRef: ctx.envRecord.target.tokenRef,
-        accountId: ctx.envRecord.target.accountId,
+    const logged = await recordedAfter(
+      async () => {
+        if (envName === "preview") {
+          await recordStudioOnboardingEvent(db, {
+            orgId,
+            projectId: project,
+            actorId: caller.author.id,
+            step: "first_preview_deploy_succeeded",
+            metadata: {
+              deployId,
+              revision: shippedRevision,
+              buildHash: ctx.buildHash,
+              workerUrl: applyResult.url,
+            },
+            onlyOncePerProject: true,
+          });
+        } else if (envName === "production") {
+          await recordStudioOnboardingEvent(db, {
+            orgId,
+            projectId: project,
+            actorId: caller.author.id,
+            step: "first_production_deploy_succeeded",
+            metadata: {
+              deployId,
+              revision: shippedRevision,
+              buildHash: ctx.buildHash,
+              workerUrl: applyResult.url,
+              action: params.actionOverride ?? "apply",
+            },
+            onlyOncePerProject: true,
+          });
+        }
       },
-    });
+      () =>
+        recordStudioAuditLog(db, {
+          orgId,
+          projectId: project,
+          actorType: caller.author.type,
+          actorId: caller.author.id,
+          action: "cloudflare_token.use",
+          status: "succeeded",
+          targetRef: ctx.envRecord.target.tokenRef,
+          details: {
+            deployId,
+            envName,
+            tokenRef: ctx.envRecord.target.tokenRef,
+            accountId: ctx.envRecord.target.accountId,
+          },
+        }),
 
-    await recordStudioAuditLog(db, {
-      orgId,
-      projectId: project,
-      actorType: caller.author.type,
-      actorId: caller.author.id,
-      action: params.actionOverride === "promote" ? "environment.promote" : "environment.deploy",
-      status: "succeeded",
-      targetRef: `${project}:${envName}`,
-      details: {
-        deployId,
-        envName,
-        revision: shippedRevision,
-        buildHash: ctx.buildHash,
-        codeHash: ctx.codeHash,
-        graphHash: ctx.graphHash,
-        planAction: applyResult.action,
-        reusedCachedBuild,
-        liveWithoutRedeploy: applyResult.liveWithoutRedeploy,
-        noChanges: applyResult.noChanges,
-      },
-    });
+      () =>
+        recordStudioAuditLog(db, {
+          orgId,
+          projectId: project,
+          actorType: caller.author.type,
+          actorId: caller.author.id,
+          action: params.actionOverride === "promote" ? "environment.promote" : "environment.deploy",
+          status: "succeeded",
+          targetRef: `${project}:${envName}`,
+          details: {
+            deployId,
+            envName,
+            revision: shippedRevision,
+            buildHash: ctx.buildHash,
+            codeHash: ctx.codeHash,
+            graphHash: ctx.graphHash,
+            planAction: applyResult.action,
+            reusedCachedBuild,
+            liveWithoutRedeploy: applyResult.liveWithoutRedeploy,
+            noChanges: applyResult.noChanges,
+          },
+        }),
+    );
 
     const updatedEnvs = await listProjectDeployEnvironments(db, {
       orgId,
@@ -8025,6 +6480,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     return {
       ok: true as const,
+      ...logged,
       deployId,
       project,
       orgId,
@@ -8453,17 +6909,16 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           migrations: deployMigrations,
           ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}),
           ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}),
-          ...(generateSecrets.length > 0 || bodyData?.acknowledgeUpgrades?.length
-            ? {
-                extra: {
-                  ...(generateSecrets.length > 0 ? { generateSecrets } : {}),
-                  // Story 6.1: the major upgrades this deploy acknowledges are part of what is approved.
-                  ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {}),
-                },
-              }
-            : {}),
+          extra: {
+            accountId: ctx.envRecord.target.accountId,
+            ...(generateSecrets.length > 0 ? { generateSecrets } : {}),
+            // Story 6.1: the major upgrades this deploy acknowledges are part of what is approved.
+            ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {}),
+          },
         }),
         summary: {
+          accountId: ctx.envRecord.target.accountId,
+          accountName: ctx.envRecord.accountName,
           planAction: ctx.plan.action,
           revision: ctx.current.revision,
           deployedRev: ctx.envRecord.deployedRev,
@@ -8494,12 +6949,13 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         project,
         orgId: authz.orgId,
         envName,
+        request: c.req.raw,
         role: authz.role,
         caller: resolved.caller,
         secrets: ctx.plan.secrets.filter((s) => s.status === "will_generate"),
         customMigs,
         ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
-        approved: { revision: ctx.current.revision, state: ctx.current.state },
+        approved: { revision: ctx.current.revision, state: ctx.current.state, accountId: ctx.envRecord.target.accountId },
       });
       if (!generated.ok) return c.json({ ok: false, error: generated.error }, generated.status);
       deployCtx = generated.ctx;
@@ -8541,6 +6997,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     project: string;
     orgId: string;
     envName: DeployEnvName;
+    request: Request;
     role: string;
     caller: StudioCaller;
     secrets: ReadonlyArray<{ name: string; requiredByBrick: string }>;
@@ -8548,7 +7005,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     /** Story 6.1: the major upgrades the deploy acknowledged; the plan built again after the bind keeps them. */
     acknowledgeUpgrades?: readonly string[];
     /** What the approval (or the session's request) covered: the bind may move the revision by one, and nothing else. */
-    approved: { revision: number; state: ProjectStatePayload["state"] };
+    approved: { revision: number; state: ProjectStatePayload["state"]; accountId: string };
   }): Promise<
     | { ok: true; ctx: Extract<Awaited<ReturnType<typeof buildEnvironmentPlanContext>>, { ok: true }> }
     | { ok: false; status: 409 | 422 | 500; error: { code: string; message: string; remediation?: string } }
@@ -8605,6 +7062,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             })
           ).status;
     await recordStudioAuditLog(db, {
+      request: p.request,
       orgId: p.orgId,
       projectId: p.project,
       actorType: p.caller.author.type,
@@ -8634,6 +7092,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       ...(p.acknowledgeUpgrades ? { acknowledgeUpgrades: p.acknowledgeUpgrades } : {}),
     });
     if (!ctx.ok) return { ok: false, status: 422, error: ctx.error };
+    if (ctx.envRecord.target.accountId !== p.approved.accountId) return { ...environmentChangedMeanwhile(p.envName), status: 409 };
     // Only the bind may have changed the blueprint: any other op that landed after the approval is not deployed under it. The
     // blueprint must be the approved one with exactly these binds applied (one revision for the bind batch, none when nothing
     // needed binding), and hash as that (the assembled code carries the refs, so the build hash itself moves with the bind).
@@ -8845,9 +7304,14 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           migrations: promoteMigrations,
           ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}),
           ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}),
-          ...(bodyData?.acknowledgeUpgrades?.length ? { extra: { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } } : {}),
+          extra: {
+            accountId: ctx.envRecord.target.accountId,
+            ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {}),
+          },
         }),
         summary: {
+          accountId: ctx.envRecord.target.accountId,
+          accountName: ctx.envRecord.accountName,
           planAction: ctx.plan.action,
           promotedFromEnv: "preview",
           revision: shippedRevision ?? ctx.current.revision,
@@ -9944,6 +8408,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       : existingByocToken && isUsableDeployToken(existingByocToken)
         ? { accountId: existingByocToken.accountId, token: `ref:${existingByocToken.tokenRef}` }
         : { accountId: currentPreviewTarget?.accountId ?? "", token: `ref:${currentPreviewTarget?.tokenRef ?? ""}` };
+    move.accountId = byocDestination.accountId;
     const byocGate = await gateDestructiveAction(
       c,
       resolved.caller,
@@ -10030,7 +8495,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (!ctx.ok) {
       return c.json({ error: ctx.error }, ctx.status);
     }
-    const changed = await refuseChangedMove(c.req.raw, move, "preview", ctx.plan);
+    const changed = await refuseChangedMove(c.req.raw, move, "preview", ctx);
     if (changed) return changed;
 
     const assembleCountAfter = getProjectAssembleCount(project);
@@ -10055,17 +8520,26 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     let byocProductionResult: Awaited<ReturnType<typeof executeEnvironmentDeployment>> | null = null;
     if (bodyData?.deployProduction) {
-      const prodCtx = await buildEnvironmentPlanContext({
-        env: c.env,
-        project,
-        orgId: authz.orgId,
-        envName: "production",
-        preferredBuildHash: sandboxSummary.buildHash,
-        persistCustomMigrations: false,
-      });
-      if (prodCtx.ok) {
-        const changedProduction = await refuseChangedMove(c.req.raw, move, "production", prodCtx.plan);
-        if (changedProduction) return changedProduction;
+      // Preview is deployed by now: whatever stops production is answered with that.
+      const stopped = (reason: unknown) =>
+        stoppedAtProduction(
+          db,
+          c.req.raw,
+          { caller: resolved.caller, sandboxId: sandboxSummary.sandboxId, preview: { ...byocPreviewResult, environment: ctx.envRecord } },
+          reason,
+        );
+      try {
+        const prodCtx = await buildEnvironmentPlanContext({
+          env: c.env,
+          project,
+          orgId: authz.orgId,
+          envName: "production",
+          preferredBuildHash: sandboxSummary.buildHash,
+          persistCustomMigrations: false,
+        });
+        if (!prodCtx.ok) return await stopped(prodCtx.error);
+        const changedProduction = await refuseChangedMove(c.req.raw, move, "production", prodCtx);
+        if (changedProduction) return await stopped(changedProduction);
         byocProductionResult = await executeEnvironmentDeployment({
           env: c.env,
           project,
@@ -10078,6 +8552,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           reusedCachedBuild: true,
           ...sandboxRevision(prodCtx.buildHash),
         });
+      } catch (error) {
+        return await stopped(error);
       }
     }
 
@@ -10317,61 +8793,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     expectedCurrentDeploymentId: z.string().min(1).max(128).nullable().optional(),
   });
 
-  /** D1 restore points: one row per pre-migration bookmark, written as soon as it is taken (before any migration runs). */
-  async function ensureRestorePointTable(db: D1Like): Promise<void> {
-    await db
-      .prepare(
-        `CREATE TABLE IF NOT EXISTS deploy_restore_points (
-           project_id TEXT NOT NULL,
-           env_name TEXT NOT NULL,
-           deploy_id TEXT NOT NULL,
-           database_id TEXT NOT NULL,
-           bookmark TEXT NOT NULL,
-           created_at TEXT NOT NULL
-         )`,
-      )
-      .run();
-  }
-
-  async function recordRestorePoint(
-    db: D1Like,
-    p: { project: string; envName: string; deployId: string; databaseId: string; bookmark: string },
-  ): Promise<void> {
-    await ensureRestorePointTable(db);
-    await db
-      .prepare(
-        `INSERT INTO deploy_restore_points (project_id, env_name, deploy_id, database_id, bookmark, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(p.project, p.envName, p.deployId, p.databaseId, p.bookmark, new Date().toISOString())
-      .run();
-  }
-
-  /**
-   * The restore point for a data rollback to `target`: the first bookmark this environment took, after the target
-   * deployment, before applying a migration (from any deploy, including one that failed after migrating). Null when none.
-   */
-  async function findRestorePoint(
-    db: D1Like,
-    project: string,
-    envName: string,
-    target: { deploy_id: string; created_at: string },
-  ): Promise<{ deploymentId: string; createdAt: string; bookmark: string; databaseId: string } | null> {
-    await ensureRestorePointTable(db);
-    const row = await db
-      .prepare(
-        `SELECT deploy_id, database_id, bookmark, created_at
-         FROM deploy_restore_points
-         WHERE project_id = ? AND env_name = ? AND deploy_id != ? AND created_at >= ?
-           AND NOT EXISTS (SELECT 1 FROM deployments WHERE deployments.deploy_id = deploy_restore_points.deploy_id AND NOT ${DEPLOYMENT_OF_PROJECT_ORG})
-         ORDER BY created_at ASC, rowid ASC
-         LIMIT 1`,
-      )
-      .bind(project, envName, target.deploy_id, target.created_at)
-      .first<{ deploy_id: string; database_id: string; bookmark: string; created_at: string }>();
-    return row ? { deploymentId: row.deploy_id, createdAt: row.created_at, bookmark: row.bookmark, databaseId: row.database_id } : null;
-  }
-
   /**
    * Story 6.4: whether the data can be restored for a rollback to the target, and what it would lose: the bookmark's time,
    * how long ago that was, and the plain sentence. Unavailable (with the reason) when no bookmark was taken after the
@@ -10391,7 +8812,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     | { available: false; code: "NO_RESTORE_POINT" | "RESTORE_POINT_EXPIRED"; reason: string };
 
   function dataRestoreOptionOf(
-    point: { deploymentId: string; createdAt: string; databaseId: string } | null,
+    point: Awaited<ReturnType<typeof findRestorePoint>>,
     envName: string,
     targetDeploymentId: string,
     currentDatabaseId: string | null,
@@ -10402,6 +8823,12 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         available: false,
         code: "NO_RESTORE_POINT",
         reason: `No D1 restore point exists after deployment ${targetDeploymentId}: no later deployment of ${envName} applied a migration to an existing database, so there is no snapshot to go back to.`,
+      };
+    if (point === "unproven")
+      return {
+        available: false,
+        code: "NO_RESTORE_POINT",
+        reason: `The first D1 restore point after deployment ${targetDeploymentId} can't be shown to belong to this organization, and a later one would hold other data, so there is no snapshot to go back to.`,
       };
     // Story 6.4 review: a bookmark of another database (the environment's database was recreated since) restores nothing
     // the environment uses.
@@ -10677,10 +9104,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         appliedMigrations: onDatabase,
         appliedMigrationSql: Object.fromEntries(onDatabase.filter((n) => knownSql[n] !== undefined).map((n) => [n, knownSql[n]!])),
       };
-      await db
-        .prepare("UPDATE project_environments SET deployed_state_json = ?, updated_at = ? WHERE project_id = ? AND env_name = ? AND org_id = ?")
-        .bind(JSON.stringify(currentDeployedState), new Date().toISOString(), project, envName, authz.orgId)
-        .run();
+      if (!(await saveDeployedState(db, envRecord, currentDeployedState))) return c.json(environmentChangedMeanwhile(envName), 409);
       await recordStudioAuditLog(db, {
         orgId: authz.orgId,
         projectId: project,
@@ -10794,13 +9218,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Story 6.4: the code goes back by default and the data is kept. Restoring the data is opt-in: the bookmark taken
     // before the migrations of the deployment being undone, with its loss window stated before anything runs.
     const restoreData = bodyData.restoreData === true;
-    const dataRestore = dataRestoreOptionOf(
-      await findRestorePoint(db, project, envName, targetRow),
-      envName,
-      targetRow.deploy_id,
-      currentDeployedState.databaseId ?? null,
-      Date.now(),
-    );
+    const foundPoint = await findRestorePoint(db, { orgId: authz.orgId, project, envName, databaseId: currentDeployedState.databaseId ?? null }, targetRow);
+    const dataRestore = dataRestoreOptionOf(foundPoint, envName, targetRow.deploy_id, currentDeployedState.databaseId ?? null, Date.now());
     const review = rollbackReviewOf(restoreData, schema, dataRestore);
     const { left: secretsLeft } = await secretsOfRollback(db, project, envName, currentDeployedState.secretRefs);
     const refuseRollback = async (status: 409 | 422, code: string, message: string, extra: Record<string, unknown> = {}) => {
@@ -10841,7 +9260,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         `${dataRestore.reason} Nothing was changed; ${schema.codeOnlyAllowed ? "roll back without restoreData to revert the code only (the data is kept)." : `the code-only rollback is refused as well: ${schema.note}`}`,
       );
     }
-    const restorePoint = restoreData && dataRestore.available ? await findRestorePoint(db, project, envName, targetRow) : null;
+    const restorePoint = restoreData && dataRestore.available && foundPoint !== "unproven" ? foundPoint : null;
 
     if (bodyData.dryRun === true) {
       return c.json(
@@ -10905,12 +9324,15 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         planFingerprint: await sha256Hex(
           JSON.stringify({
             from: rollbackFromDeploymentId ?? "none",
+            accountId: envRecord.target.accountId,
             // A data restore is another plan: an approval for the code rollback alone does not cover it.
             ...(restorePoint ? { restoreData: true, restorePointDeploymentId: restorePoint.deploymentId, bookmark: restorePoint.bookmark } : {}),
             ...(bodyData.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {}),
           }),
         ),
         summary: {
+          accountId: envRecord.target.accountId,
+          accountName: envRecord.accountName,
           // Story 6.4: what the owner approves, in plain words: code only (data kept), or the data restore and its loss window.
           rollback: { kind: review.kind, dataKept: review.dataKept, summary: review.summary },
           ...(restorePoint && dataRestore.available
@@ -11233,14 +9655,14 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Story 6.4 review: this rollback needed the data restore (its code is refused on the current schema) and D1 was not
     // restored: the code it replaced goes back, so the older code never stays on a schema it was refused on.
     if (restorePoint && restoreOutcome === "not_restored" && !schema.codeOnlyAllowed) {
-      const fromBuild = envRecord.buildHash
-        ? await db
-            .prepare("SELECT bundle_code FROM builds WHERE build_hash = ? AND project_id = ? LIMIT 1")
-            .bind(envRecord.buildHash, project)
-            .first<{ bundle_code: string }>()
-        : null;
       const revertId = `dep_${generateUuidV7()}`;
       try {
+        const fromBuild = envRecord.buildHash
+          ? await db
+              .prepare("SELECT bundle_code FROM builds WHERE build_hash = ? AND project_id = ? LIMIT 1")
+              .bind(envRecord.buildHash, project)
+              .first<{ bundle_code: string }>()
+          : null;
         if (!fromBuild || !envRecord.buildHash) throw new Error(`the build it replaced (${envRecord.buildHash ?? "none"}) is not cached`);
         const reverted = await uploadCode(
           {
@@ -11268,10 +9690,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           ...(reverted.studioVersionIds ? { studioVersionIds: reverted.studioVersionIds } : {}),
           ...(reverted.upload ? { liveCodeHash: reverted.upload.bundleSha } : {}),
         };
-        await db
-          .prepare("UPDATE project_environments SET deployed_state_json = ?, updated_at = ? WHERE project_id = ? AND env_name = ? AND org_id = ?")
-          .bind(JSON.stringify(revertedState), new Date().toISOString(), project, envName, authz.orgId)
-          .run();
+        const unsaved = await saveRevert(db, envRecord, revertedState, reverted.applyResult);
         await recordStudioAuditLog(db, {
           orgId: authz.orgId,
           projectId: project,
@@ -11289,14 +9708,15 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             codeRevertedTo: rollbackFromDeploymentId,
             dataRestored: false,
             message: restoreFailure,
+            ...unsaved.details,
           },
-        });
+        }).catch((cause: unknown) => console.error("code put back was not logged:", revertId, cause));
         return c.json(
           {
             ok: false,
             error: {
               code: "DATA_RESTORE_FAILED",
-              message: `The data restore failed (${restoreFailure}) and D1 was not restored (its migrations were read back to confirm it). This rollback needed it, because the older code is refused on the current schema, so the code it replaced was put back${rollbackFromDeploymentId ? ` (deployment ${rollbackFromDeploymentId})` : ""}: nothing changed for the app. Retry the rollback with restoreData.`,
+              message: `The data restore failed (${restoreFailure}) and D1 was not restored (its migrations were read back to confirm it). This rollback needed it, because the older code is refused on the current schema, so the code it replaced was put back${rollbackFromDeploymentId ? ` (deployment ${rollbackFromDeploymentId})` : ""}: nothing changed for the app. ${unsaved.sentence ?? "Retry the rollback with restoreData."}`,
               codeRolledBack: false,
               codeRevertedTo: rollbackFromDeploymentId,
               dataRestored: false,
@@ -11356,98 +9776,47 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       ...kitRecordOf(rollbackUpload), // the replayed kit, so a later rollback to this one replays it too
       noChanges: false,
       reusedCachedBuild: reusedBuild,
+      // The way back from a data restore is kept with the record of it: the audit row comes after and may not be written.
+      ...(restoredData ? { lastDataRestore: { deployId, at: nowIso, bookmark: restoredData.bookmark, previousBookmark: restoredData.previousBookmark } } : {}),
       // Story 6.4 review: whether D1 was restored is unknown: deploys are refused until a rollback review reconciles
       ...(restoreOutcome === "unknown"
         ? { dataStateUnknown: { since: nowIso, reason: `a data restore failed (${restoreFailure ?? "no answer"}) and the database could not be read back` } }
         : {}),
     };
 
-    const recordedRollback = await db
-      .prepare(
-        `UPDATE project_environments
-           SET deployed_rev = ?,
-               build_hash = ?,
-               code_hash = ?,
-               graph_hash = ?,
-               deployed_state_json = ?,
-               status = 'deployed',
-               updated_at = ?
-           WHERE project_id = ? AND env_name = ? AND org_id = ?`,
-      )
-      .bind(
-        targetRevision,
-        targetRow.build_hash,
-        targetRow.code_hash,
-        targetRow.graph_hash,
-        JSON.stringify(nextDeployedState),
-        nowIso,
-        project,
-        envName,
-        authz.orgId,
-      )
-      .run();
-    await refuseUnrecordedDeployment(db, recordedRollback, {
-      orgId: authz.orgId,
-      project,
-      envName,
-      author: resolved.caller.author,
+    await recordOnEnvironment(db, {
+      environment: envRecord,
+      caller: resolved.caller,
       deployId,
       action: "environment.rollback",
-      applied: applyResult,
+      record: {
+        revision: targetRevision,
+        buildHash: targetRow.build_hash,
+        codeHash: targetRow.code_hash,
+        graphHash: targetRow.graph_hash,
+        state: nextDeployedState,
+        at: nowIso,
+      },
+      history: {
+        action: "rollback",
+        reusedCachedBuild: true,
+        liveWithoutRedeploy: applyResult.liveWithoutRedeploy,
+        noChanges: false,
+        rollbackFrom: rollbackFromDeploymentId,
+      },
+      made: applyResult,
+      ...(restorePoint && restoreOutcome
+        ? {
+            data: {
+              outcome: restoreOutcome,
+              point: restorePoint,
+              previousBookmark: restoredData?.previousBookmark ?? null,
+              failure: restoreFailure,
+              revertFailure,
+            },
+          }
+        : {}),
     });
-
-    await db
-      .prepare(
-        `INSERT INTO project_deployments (
-             deploy_id, project_id, org_id, env_name, revision, build_hash, code_hash, graph_hash,
-             action, worker_url, version_id, database_id, actor_id, state_json, created_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'rollback', ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        deployId,
-        project,
-        authz.orgId,
-        envName,
-        targetRevision,
-        targetRow.build_hash,
-        targetRow.code_hash,
-        targetRow.graph_hash,
-        applyResult.url,
-        applyResult.versionId,
-        applyResult.databaseId,
-        resolved.caller.author.id,
-        JSON.stringify(nextDeployedState),
-        nowIso,
-      )
-      .run();
-
-    await db
-      .prepare(
-        `INSERT INTO deployments (
-             deploy_id, project_id, org_id, env_name, revision, build_hash, code_hash, graph_hash,
-             action, status, reused_cached_build, live_without_redeploy, no_changes, rollback_from_deploy_id,
-             worker_url, version_id, database_id, actor_id, state_json, created_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'rollback', 'succeeded', 1, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        deployId,
-        project,
-        authz.orgId,
-        envName,
-        targetRevision,
-        targetRow.build_hash,
-        targetRow.code_hash,
-        targetRow.graph_hash,
-        applyResult.liveWithoutRedeploy ? 1 : 0,
-        rollbackFromDeploymentId,
-        applyResult.url,
-        applyResult.versionId,
-        applyResult.databaseId,
-        resolved.caller.author.id,
-        JSON.stringify(nextDeployedState),
-        nowIso,
-      )
-      .run();
 
     await stub
       .fetch(`http://blueprint-do/deploy-broadcast?project=${encodeURIComponent(project)}`, {
@@ -11473,52 +9842,58 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       })
       .catch(() => {});
 
-    await recordStudioAuditLog(db, {
-      orgId: authz.orgId,
-      projectId: project,
-      actorType: resolved.caller.author.type,
-      actorId: resolved.caller.author.id,
-      action: "environment.rollback",
-      status: "succeeded",
-      details: {
-        deployId,
-        rollbackFromDeploymentId,
-        targetDeploymentId: targetRow.deploy_id,
-        envName,
-        revision: targetRevision,
-        buildHash: targetRow.build_hash,
-        reusedCachedBuild: reusedBuild,
-        dataKept: restoredData === null,
-        ...(secretsLeft.length > 0 ? { secretsLeft } : {}),
-        ...(restoredData
-          ? {
-              restoreData: true,
-              ...(dataRestore.available ? { lossWindow: dataRestore.lossWindow } : {}),
-              restorePointDeploymentId: restoredData.fromDeploymentId,
-              bookmark: restoredData.bookmark,
-              previous_bookmark: restoredData.previousBookmark,
-            }
-          : {}),
-        ...(restoreFailure && restorePoint
-          ? { restoreData: true, dataRestored: restoreOutcome === "unknown" ? "unknown" : false, restorePointDeploymentId: restorePoint.deploymentId }
-          : {}),
-      },
-    });
-
-    if (restoreFailure && restorePoint && restoreOutcome === "unknown") {
-      await recordStudioAuditLog(db, {
+    const logged = await recordedAfter(() =>
+      recordStudioAuditLog(db, {
         orgId: authz.orgId,
         projectId: project,
         actorType: resolved.caller.author.type,
         actorId: resolved.caller.author.id,
-        action: "environment.rollback.restore_data",
-        status: "unknown",
-        targetRef: `${project}:${envName}`,
-        details: { deployId, targetDeploymentId: targetRow.deploy_id, restorePointDeploymentId: restorePoint.deploymentId, message: restoreFailure },
-      });
+        action: "environment.rollback",
+        status: "succeeded",
+        details: {
+          deployId,
+          rollbackFromDeploymentId,
+          targetDeploymentId: targetRow.deploy_id,
+          envName,
+          revision: targetRevision,
+          buildHash: targetRow.build_hash,
+          reusedCachedBuild: reusedBuild,
+          dataKept: restoredData === null,
+          ...(secretsLeft.length > 0 ? { secretsLeft } : {}),
+          ...(restoredData
+            ? {
+                restoreData: true,
+                ...(dataRestore.available ? { lossWindow: dataRestore.lossWindow } : {}),
+                restorePointDeploymentId: restoredData.fromDeploymentId,
+                bookmark: restoredData.bookmark,
+                previous_bookmark: restoredData.previousBookmark,
+              }
+            : {}),
+          ...(restoreFailure && restorePoint
+            ? { restoreData: true, dataRestored: restoreOutcome === "unknown" ? "unknown" : false, restorePointDeploymentId: restorePoint.deploymentId }
+            : {}),
+        },
+      }),
+    );
+
+    if (restoreFailure && restorePoint && restoreOutcome === "unknown") {
+      const alsoLogged = await recordedAfter(() =>
+        recordStudioAuditLog(db, {
+          orgId: authz.orgId,
+          projectId: project,
+          actorType: resolved.caller.author.type,
+          actorId: resolved.caller.author.id,
+          action: "environment.rollback.restore_data",
+          status: "unknown",
+          targetRef: `${project}:${envName}`,
+          details: { deployId, targetDeploymentId: targetRow.deploy_id, restorePointDeploymentId: restorePoint.deploymentId, message: restoreFailure },
+        }),
+      );
       return c.json(
         {
           ok: false,
+          ...logged,
+          ...alsoLogged,
           error: {
             code: "DATA_RESTORE_STATE_UNKNOWN",
             message: `The code was rolled back to r${targetRevision} (deployment ${deployId}). The data restore failed (${restoreFailure}) and the database could not be read back, so whether D1 was restored is unknown. ${envName} is marked as unknown and deploys are refused until a rollback review reads the database again and reconciles.`,
@@ -11533,27 +9908,31 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     if (restoreFailure && restorePoint) {
-      await recordStudioAuditLog(db, {
-        orgId: authz.orgId,
-        projectId: project,
-        actorType: resolved.caller.author.type,
-        actorId: resolved.caller.author.id,
-        action: "environment.rollback.restore_data",
-        status: "failed",
-        targetRef: `${project}:${envName}`,
-        details: {
-          deployId,
-          targetDeploymentId: targetRow.deploy_id,
-          restorePointDeploymentId: restorePoint.deploymentId,
-          bookmark: restorePoint.bookmark,
-          codeRolledBack: true,
-          dataRestored: false,
-          message: restoreFailure,
-        },
-      });
+      const alsoLogged = await recordedAfter(() =>
+        recordStudioAuditLog(db, {
+          orgId: authz.orgId,
+          projectId: project,
+          actorType: resolved.caller.author.type,
+          actorId: resolved.caller.author.id,
+          action: "environment.rollback.restore_data",
+          status: "failed",
+          targetRef: `${project}:${envName}`,
+          details: {
+            deployId,
+            targetDeploymentId: targetRow.deploy_id,
+            restorePointDeploymentId: restorePoint.deploymentId,
+            bookmark: restorePoint.bookmark,
+            codeRolledBack: true,
+            dataRestored: false,
+            message: restoreFailure,
+          },
+        }),
+      );
       return c.json(
         {
           ok: false,
+          ...logged,
+          ...alsoLogged,
           error: {
             code: "DATA_RESTORE_FAILED",
             message: `The code was rolled back to r${targetRevision} (deployment ${deployId}), but the data was not restored: ${restoreFailure}. D1 is as it was before the rollback (its migrations were read back to confirm it)${schema.codeOnlyAllowed ? "; the older code runs on it as a code rollback would. Retry with restoreData to restore the data." : `. Putting the code back to the deployment it replaced failed too (${revertFailure ?? "unknown"}), so the older code runs on a schema it was refused on: retry with restoreData, or deploy forward now.`}`,
@@ -11582,6 +9961,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     return c.json(
       {
         ok: true,
+        ...logged,
         deployId,
         rollbackFromDeploymentId,
         targetDeploymentId: targetRow.deploy_id,

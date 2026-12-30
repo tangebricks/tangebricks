@@ -328,18 +328,28 @@ describe("the migrations of a move to a Cloudflare account", () => {
     expect(listed.summary).toMatchObject({ destructiveWarnings: 1, migrations: [{ destructive: false }, { destructive: true }] });
   });
 
+  type Checked = Parameters<typeof refuseChangedMove>[3];
+  const on = (accountId: string, checked: Checked["plan"]) => ({ plan: checked, envRecord: { target: { accountId } } }) as Checked;
+
   it("are approved by their SQL: another SQL under the same name is another plan and a conflict", async () => {
     const approval = (await moveApprovalOf(agent, {}, planned(plan("UPDATE a SET b = 1;")))) as MoveApproval;
     const other = (await moveApprovalOf(agent, {}, planned(plan("UPDATE a SET b = 2;")))) as MoveApproval;
     expect(other.digests).not.toEqual(approval.digests);
     const request = new Request("https://example.test/");
-    expect(await refuseChangedMove(request, approval, "preview", plan("UPDATE a SET b = 1;"))).toBeNull();
-    expect((await refuseChangedMove(request, approval, "preview", plan("UPDATE a SET b = 2;")))?.status).toBe(409);
+    expect(await refuseChangedMove(request, approval, "preview", on("acc-1", plan("UPDATE a SET b = 1;")))).toBeNull();
+    expect((await refuseChangedMove(request, approval, "preview", on("acc-1", plan("UPDATE a SET b = 2;"))))?.status).toBe(409);
+  });
+
+  it("are held to the account the move goes to, for a person too", async () => {
+    const approval: MoveApproval = { digests: {}, summary: {}, accountId: "acc-1" };
+    const check = (accountId: string) => refuseChangedMove(new Request("https://example.test/"), approval, "preview", on(accountId, plan("SELECT 1;")));
+    expect(await check("acc-1")).toBeNull();
+    expect((await check("acc-2"))?.status).toBe(409);
   });
 
   it("do not hold a signed-in person", async () => {
     const none = (await moveApprovalOf({ kind: "session" } as StudioCaller, {}, planned(plan("DROP TABLE a;", true)))) as MoveApproval;
-    expect(await refuseChangedMove(new Request("https://example.test/"), none, "preview", plan("DROP TABLE a;", true))).toBeNull();
+    expect(await refuseChangedMove(new Request("https://example.test/"), none, "preview", on("acc-1", plan("DROP TABLE a;", true)))).toBeNull();
   });
 });
 

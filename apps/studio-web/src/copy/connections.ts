@@ -57,6 +57,27 @@ export const CONNECTIONS_COPY = {
     lastCheckFailed: "The token didn't work",
   },
 
+  /** Story 14.30: removing deploy settings that are recorded under another organization. */
+  repair: {
+    noticeTitle: (environments: string[]) => `Studio can't use the saved deploy settings of ${environments.join(" and ")}`,
+    noticeBody:
+      "They are recorded under a different organization, so this project can't deploy there. An owner can remove them; then connect Cloudflare again.",
+    open: "Review and remove",
+    title: "Remove the saved deploy settings?",
+    description: (environments: string[]) =>
+      `${environments.join(" and ")}: these settings are recorded under a different organization. Studio deletes them. This can't be undone.`,
+    lost: "What is lost",
+    kept: "What stays",
+    loading: "Loading what is removed",
+    notNeeded: "This project has no such settings any more. There is nothing to remove.",
+    confirm: "Remove settings",
+    removing: "Wait until the settings are removed.",
+    failed: "The settings weren't removed",
+    unknown: "Studio's answer didn't arrive, so the settings may be removed already",
+    done: "The saved deploy settings were removed. Check the Cloudflare account, then read the plan before you deploy.",
+    close: "Close",
+  },
+
   /** Story 11.11: the Connect Cloudflare sheet's three steps. */
   cloudflareSheet: {
     title: "Connect Cloudflare",

@@ -17,7 +17,8 @@
     "migrations/0003_plan_orders.sql",
     "migrations/0004_past_due.sql",
     "migrations/0005_provider_subscription_starts.sql",
-    "migrations/0006_provider_subscription_ends.sql"
+    "migrations/0006_provider_subscription_ends.sql",
+    "migrations/0007_plan_order_offer.sql"
   ],
   "routePrefixes": [
     "plans",

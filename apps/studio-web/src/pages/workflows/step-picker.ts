@@ -63,13 +63,23 @@ export function firstPickable(groups: readonly StepPickerGroupItems[]): PaletteN
   return all.find((item) => item.isBrickEnabled) ?? all[0] ?? null;
 }
 
-/** A step id the workflow doesn't have: `node-<type>-<n>`, n from the step count (`node-if-2`, `node-math-3`). */
-export function newStepId(workflow: Pick<WorkflowDefinition, "nodes">, type: string): string {
+/**
+ * The step ids a new step can't take: those of every workflow, and those a key is still bound to. A key is bound by the
+ * step's id alone, so a second step of that id would get the first one's key (story 14.33).
+ */
+export function takenStepIds(
+  state: { workflows?: ReadonlyArray<Pick<WorkflowDefinition, "nodes">>; secretRefs?: ReadonlyArray<{ targetId: string }> } | null,
+): string[] {
+  return [...(state?.workflows ?? []).flatMap((wf) => wf.nodes.map((n) => n.id)), ...(state?.secretRefs ?? []).map((s) => s.targetId)];
+}
+
+/** A step id nothing has: `node-<type>-<n>`, n from the step count (`node-if-2`, `node-math-3`). */
+export function newStepId(workflow: Pick<WorkflowDefinition, "nodes">, type: string, others: readonly string[] = []): string {
   const slug = type
     .replace(/^core\./, "")
     .replace(/[^a-z0-9]+/gi, "-")
     .toLowerCase();
-  const taken = new Set(workflow.nodes.map((n) => n.id));
+  const taken = new Set([...workflow.nodes.map((n) => n.id), ...others]);
   let n = workflow.nodes.length + 1;
   while (taken.has(`node-${slug}-${n}`)) n += 1;
   return `node-${slug}-${n}`;
@@ -113,10 +123,12 @@ export function addStepOps(input: {
   position: { x: number; y: number };
   /** A saved key to bind to the new step (bind_secret_ref, as the Inspector's Save does). */
   bind?: { ref: string; secretName: string };
+  /** Ids the new step can't take besides the workflow's own (takenStepIds). */
+  taken?: readonly string[];
   stamp: number;
 }): { stepId: string; ops: Array<Record<string, unknown>> } {
   const { workflow, item, from, targetPort, position, bind, stamp } = input;
-  const stepId = newStepId(workflow, item.type);
+  const stepId = newStepId(workflow, item.type, input.taken);
   const node: WorkflowNode = { id: stepId, type: item.type, label: item.label, data: structuredClone(item.defaultData) };
   const baseEdgeId = `e-${from.stepId}-${from.portId}-${stepId}-${targetPort}`;
   let edgeId = baseEdgeId;

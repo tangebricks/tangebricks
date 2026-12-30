@@ -3,6 +3,7 @@ import type { MutationState } from "@tanstack/react-query";
 import { StudioApiError, rollbackProjectEnvironment } from "../api.ts";
 import type { RollbackExecutionResponse } from "../api.ts";
 import { deploymentsKey } from "./deployments.ts";
+import { changedWithoutRecord } from "../copy/errors.ts";
 import { ENVIRONMENTS_UPDATED_EVENT } from "./environments.ts";
 
 // Story 11.5 (AD-7; EXPERIENCE.md Deploys, rollback sheet): a rollback's dry run as server state, `POST /api/projects/
@@ -126,7 +127,7 @@ export function useRollbackEnvironment(projectId: string | null, envName: Rollba
         return;
       }
       // A rollback, or one whose code went back while its data restore failed or is unknown: what is live changed.
-      if (!result.ok && result.error.codeRolledBack !== true) return;
+      if (!result.ok && result.error.codeRolledBack !== true && !changedWithoutRecord(result.error.code)) return;
       window.dispatchEvent(new CustomEvent(ENVIRONMENTS_UPDATED_EVENT));
       void client.invalidateQueries({ queryKey: deploymentsKey(projectId) });
     },

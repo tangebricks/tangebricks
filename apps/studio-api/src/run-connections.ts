@@ -89,19 +89,52 @@ const DESCRIBING = new Set(["app", "authType", "provider", "workspaceId", "scope
 
 const base64Of = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 
-/** Adds a stored credential's values, and the forms they are sent or echoed in, to the values a run redacts. */
+/**
+ * Names of fields that hold a short secret (a PIN, a pass); telemetry knows the `password`, `secret` and `token` ones. Not
+ * `code` or `key`: a currency's code or a sort key is an ordinary word of a run.
+ */
+const SHORT_SECRET = /^(pin|otp|pass|pwd|passwd|passcode|passphrase|.*[-_](pin|otp|pass|pwd|passcode)|.*(Pin|Otp|Pass|Pwd|Passcode))$/;
+/** A value that is no plain word: only these are looked for in capitals and in small letters too. */
+const NOT_A_WORD = /\d|[a-z][A-Z]/;
+/** Above this many fields in one object, only a user name and password are joined: every pair would be too many. */
+const MAX_PAIRED_FIELDS = 12;
+
+/**
+ * Adds a stored credential's values, and the forms they are sent or echoed in, to the values a run redacts:
+ * - every top-level value of 3 characters or more, and nested ones of 6 or more, or of 3 or more in a field named for a secret.
+ *   Other short nested values stay readable: they are words like "main", "eu-1" or a year, and blanking them would garble a run;
+ * - each two values of one object joined as Basic authentication joins a user name and a password, whatever the fields are
+ *   called, and each value alone with an empty other half (an API key sent as the user name);
+ * - values of 8 characters or more in capitals and in small letters, for a provider that answers with them so. Not plain words.
+ */
 export function addCredentialValues(credentials: Record<string, unknown>, into: Set<string>): void {
   const secret = Object.fromEntries(Object.entries(credentials).filter(([field]) => !DESCRIBING.has(field)));
   const found = collectSecretStringsFromValue(secret);
-  for (const value of Object.values(secret)) if (typeof value === "string" && value.trim().length >= 3) found.add(value);
-  const { username, password } = secret;
-  if (typeof username === "string" && typeof password === "string") found.add(base64Of(`${username}:${password}`));
+  const joined = new Set<string>();
+  const walk = (value: unknown, top: boolean): void => {
+    if (typeof value !== "object" || value === null) return;
+    const fields = Object.entries(value).filter((field): field is [string, string] => typeof field[1] === "string" && field[1].length > 0);
+    for (const [name, text] of fields) if (text.trim().length >= 3 && (top || SHORT_SECRET.test(name))) found.add(text);
+    const pairs =
+      fields.length > MAX_PAIRED_FIELDS || Array.isArray(value)
+        ? []
+        : fields.flatMap(([, first]) => [...fields.map(([, second]) => `${first}:${second}`), `${first}:`, `:${first}`]);
+    const { username, password } = value as Record<string, unknown>;
+    if (typeof username === "string" && typeof password === "string") pairs.push(`${username}:${password}`);
+    for (const pair of pairs) if (pair.length >= 6) joined.add(base64Of(pair));
+    for (const inner of Object.values(value)) walk(inner, false);
+  };
+  walk(secret, true);
   for (const value of found) {
     into.add(value);
     // A value of several lines (a private key) inside a JSON text.
     const escaped = JSON.stringify(value).slice(1, -1);
     if (escaped !== value) into.add(escaped);
+    if (value.length < 8 || !NOT_A_WORD.test(value)) continue;
+    into.add(value.toUpperCase());
+    into.add(value.toLowerCase());
   }
+  for (const value of joined) into.add(value);
 }
 
 /**

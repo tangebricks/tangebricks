@@ -13,6 +13,8 @@ export interface ErrorCopy {
   fix?: string;
   /** The label of the button that does the fix, when the screen offers one. */
   action?: string;
+  /** The server's message names what a person has to know (what was made and where): it is shown instead of `sentence`. */
+  tellsMore?: true;
 }
 
 const SIGN_IN_AGAIN: ErrorCopy = { sentence: "Your session has ended.", fix: "Sign in again to continue.", action: "Sign in" };
@@ -273,12 +275,32 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   DEPLOYMENT_NOT_RECORDED: {
     sentence: "The app was changed on Cloudflare, but Studio couldn't record it: this environment was removed meanwhile.",
     fix: "Connect Cloudflare again and deploy, or delete the app in Cloudflare.",
+    tellsMore: true,
+  },
+  DEPLOYMENT_ACCOUNT_CHANGED: {
+    sentence: "The app was changed on Cloudflare, but this environment was connected to another account meanwhile, so Studio didn't record it there.",
+    fix: "Deploy again to put this version in the account connected now. Delete what you don't need in the other one.",
+    tellsMore: true,
+  },
+  DEPLOYMENT_SAVE_FAILED: {
+    sentence: "The app was changed on Cloudflare, but Studio couldn't save that.",
+    fix: "Deploy again, so Studio shows what is live.",
+    tellsMore: true,
+  },
+  MOVE_STOPPED_AT_PRODUCTION: {
+    sentence: "Preview was deployed to your Cloudflare account. Production did not finish, and the sandbox was kept.",
+    fix: "Fix what stopped Production, then move again.",
+    tellsMore: true,
+  },
+  ENVIRONMENT_CHANGED: {
+    sentence: "This environment was removed or connected to another Cloudflare account meanwhile. Nothing was deployed or rolled back.",
+    fix: "Look at the environment again, then retry.",
   },
   REPAIR_CHANGED: { sentence: "The environments that need this repair changed, so nothing was removed.", fix: "Look again, then confirm." },
   INVALID_REPAIR_BODY: { sentence: "Studio couldn't read that repair request.", fix: "Read what is lost first, then send the confirmation it names." },
   ENVIRONMENT_ORG_CONFLICT: {
     sentence: "This project's saved deploy settings are recorded under a different organization, so Studio does not use them.",
-    fix: "An owner can remove them through the API (environment-repair), then connect Cloudflare again.",
+    fix: "An owner can remove them on the Connections page, then connect Cloudflare again.",
   },
   SIMULATION_HOOK_REFUSED: {
     sentence: "That request asked for a test-only made-up answer, which this Studio refuses.",
@@ -532,7 +554,7 @@ export function errorText(code: string | null | undefined, options: CopyOptions 
 }
 
 /** The code an error carries: a client error class's `code`, or a body's `{ error: { code } }`. */
-function errorCodeOf(error: unknown): string | null {
+export function errorCodeOf(error: unknown): string | null {
   if (typeof error !== "object" || error === null) return null;
   const direct = (error as { code?: unknown }).code;
   if (typeof direct === "string" && direct.length > 0) return direct;
@@ -543,8 +565,11 @@ function errorCodeOf(error: unknown): string | null {
 function messageOf(error: unknown): string | null {
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
-  const nested = typeof error === "object" && error !== null ? (error as { error?: { message?: unknown } }).error?.message : undefined;
-  return typeof nested === "string" ? nested : null;
+  if (typeof error !== "object" || error === null) return null;
+  // A refusal the client kept as `{ code, message }`, or a body's `{ error: { message } }`.
+  const { message, error: body } = error as { message?: unknown; error?: { message?: unknown } };
+  const said = body?.message ?? message;
+  return typeof said === "string" ? said : null;
 }
 
 export interface DescribedError {
@@ -564,8 +589,23 @@ export function describeError(error: unknown): DescribedError {
   const code = errorCodeOf(error);
   const message = messageOf(error);
   const extra = message && message !== code && message.trim().length > 0 ? message : null;
+  const copy = errorCopy(code);
+  if (code && extra && copy.tellsMore) return { text: copy.fix ? `${extra} ${copy.fix}` : extra, serverMessage: extra, details: code };
   if (code) return { text: errorText(code, { withDetails: true }), serverMessage: extra, details: extra ? `${code}: ${extra}` : code };
   return { text: extra ?? errorText(null), serverMessage: null, details: null };
+}
+
+/** The app was changed on Cloudflare and Studio has no record of it: what the pages show may be old. */
+export function changedWithoutRecord(code: string | null | undefined): boolean {
+  return code === "DEPLOYMENT_ACCOUNT_CHANGED" || code === "DEPLOYMENT_NOT_RECORDED" || code === "DEPLOYMENT_SAVE_FAILED";
+}
+
+/** A failed step of a deploy, promotion or rollback: what happened, why or what to do, and the "Details". */
+export function describeFailedStep(error: unknown): { sentence: string; why: string; details?: string } {
+  const described = describeError(error);
+  const copy = errorCopy(errorCodeOf(error));
+  const sentence = copy.tellsMore && described.serverMessage ? described.serverMessage : copy.known ? copy.sentence : described.text;
+  return { sentence, why: copy.fix ?? described.text, ...(described.details ? { details: described.details } : {}) };
 }
 
 /**

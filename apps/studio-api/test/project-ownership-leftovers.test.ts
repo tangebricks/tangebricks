@@ -5,6 +5,7 @@ import type { D1Like } from "@tangebricks/sdk";
 import { app, recordStudioAuditLog } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
 import { sealDeployToken, listProjectDeployEnvironments, markDeployTokenVerificationStatus } from "../src/security/token-vault.ts";
+import { before } from "./before-statement.ts";
 import { joinOrgDirectly } from "./org-member.ts";
 
 const studioEnv = env as unknown as StudioApiEnv;
@@ -54,34 +55,6 @@ const all = async (sql: string, ...binds: unknown[]) =>
   ).results ?? [];
 const audit = (orgId: string) => all("SELECT * FROM studio_audit_logs WHERE org_id = ? ORDER BY rowid", orgId);
 const envRows = (project: string) => all("SELECT * FROM project_environments WHERE project_id = ? ORDER BY env_name", project);
-/** The Studio with `then` run just before the first statement whose SQL matches. */
-function before(match: RegExp, then: () => Promise<unknown>): StudioApiEnv {
-  let done = false;
-  const wrap = (statement: any, sql: string): any =>
-    new Proxy(statement, {
-      get(target, key) {
-        const value = target[key];
-        if (typeof value !== "function") return value;
-        if (key === "bind") return (...args: unknown[]) => wrap(target.bind(...args), sql);
-        return async (...args: unknown[]) => {
-          if (!done && match.test(sql) && ["run", "all", "first"].includes(String(key))) {
-            done = true;
-            await then();
-          }
-          return value.apply(target, args);
-        };
-      },
-    });
-  const wrapped = new Proxy(db as any, {
-    get(target, key) {
-      if (key === "prepare") return (sql: string) => (match.test(sql) ? wrap(target.prepare(sql), sql) : target.prepare(sql));
-      const value = target[key];
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-  return { ...studioEnv, STUDIO_DB: wrapped };
-}
-
 /** The database with `then` run just before the batch that deletes environments. */
 function beforeRepair(then: () => Promise<unknown>): StudioApiEnv["STUDIO_DB"] {
   let repairing = false;
@@ -146,6 +119,12 @@ describe("environments recorded under another organization", () => {
     expect([told.status, told.body.needed, told.body.confirmWith, told.body.lost.length]).toEqual([200, true, CONFIRM, 2]);
     for (const theirs of [w.a.id, "A account", "cf_tok_a", "a.example.test"]) expect(told.text).not.toContain(theirs);
     expect(await envRows(w.project)).toHaveLength(2);
+    const listed = async () => {
+      const answer = await call(`/api/projects/${w.project}/environments`, w.b.owner.token);
+      for (const theirs of [w.a.id, "A account", "cf_tok_a", "a.example.test"]) expect(answer.text).not.toContain(theirs);
+      return answer.body.environmentsToRepair;
+    };
+    expect(await listed()).toEqual(["preview", "production"]);
 
     const done = await call(w.path, w.b.owner.token, told.body.confirmWith);
     expect([done.status, done.body.removed], done.text).toEqual([200, ["preview", "production"]]);
@@ -162,6 +141,7 @@ describe("environments recorded under another organization", () => {
       [w.b.id, null, "connected"],
     ]);
     expect((await call(w.path, w.b.owner.token)).body.needed).toBe(false);
+    expect(await listed()).toBeUndefined();
     expect((await call(w.path, w.b.owner.token, CONFIRM)).status).toBe(409);
     expect(await envRows(w.project)).toHaveLength(2);
   });

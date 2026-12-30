@@ -26,6 +26,7 @@ export const STUDIO_ACTIONS = [
   "manage_members",
   "manage_agents",
   "delete_project",
+  "repair_environments",
 ] as const;
 
 export type StudioAction = (typeof STUDIO_ACTIONS)[number];
@@ -56,6 +57,8 @@ export const PERMISSIONS: Record<StudioAction, readonly StudioOrgRole[]> = {
   manage_agents: ["owner", "admin"],
   // Story 11.18: deleting a project (Settings, Danger zone), as DELETE /api/projects/:project allows.
   delete_project: ["owner", "admin"],
+  // Story 14.30: removing deploy settings recorded under another organization, as POST .../environment-repair allows.
+  repair_environments: ["owner"],
 };
 
 /** What each action is, as the end of "Viewers can't …". */
@@ -77,6 +80,7 @@ const ACTION_PHRASE: Record<StudioAction, string> = {
   manage_members: "manage members",
   manage_agents: "manage agents",
   delete_project: "delete this project",
+  repair_environments: "remove saved deploy settings",
 };
 
 const ROLE_PLURAL: Record<StudioOrgRole, string> = { owner: "Owners", admin: "Admins", builder: "Builders", viewer: "Viewers" };

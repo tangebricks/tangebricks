@@ -2,6 +2,7 @@ import type { D1Like } from "@tangebricks/sdk";
 import { scoped } from "@tangebricks/sdk";
 import { grantPlanCredits } from "./credits.ts";
 import type { PlanCreditsConfig } from "./credits.ts";
+import { keepOfferedInterval } from "./plan-offer.ts";
 import {
   accessEndsAt,
   baseCanceled,
@@ -151,7 +152,7 @@ export class PlanService {
     const planName = name.trim();
     const featuresJson = JSON.stringify(features);
 
-    await this.db
+    const write = this.db
       .prepare(
         `
       INSERT INTO sub_plans (id, name, price_cents, billing_interval, features_json)
@@ -163,8 +164,8 @@ export class PlanService {
         features_json = excluded.features_json
     `,
       )
-      .bind(planId, planName, priceCents, billingInterval, featuresJson)
-      .run();
+      .bind(planId, planName, priceCents, billingInterval, featuresJson);
+    await this.db.batch([keepOfferedInterval(this.db, planId, billingInterval), write]);
 
     return {
       id: planId,
