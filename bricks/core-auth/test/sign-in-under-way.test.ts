@@ -673,6 +673,33 @@ test(
   MINUTES,
 );
 
+test("a password change that finds itself done still signs the others out", async () => {
+  await withPassword();
+  const [owner, phone, other] = [await byCode(), await byCode(), new Browser()];
+  const change = (browser: Browser, revokeOtherSessions: boolean, DB?: D1Like) =>
+    browser.call("POST", "/change-password", { currentPassword: FIRST, newPassword: SECOND, revokeOtherSessions }, DB);
+  // The phone's change is about to write when the owner's ends the sessions; a sign-in with the old password comes between.
+  let ownersWrite = () => {};
+  const phoneWrote = new Promise<void>((resolve) => (ownersWrite = resolve));
+  let owners: ReturnType<typeof change> | undefined;
+  const phones = holding(
+    /^UPDATE "account" SET "password" = /,
+    () =>
+      new Promise<void>((resolve) => {
+        const held = holding(/^batch$/, async () => {
+          expect((await login(FIRST, ADA, other)).status).toBe(200);
+          resolve();
+          await phoneWrote;
+        });
+        owners = change(owner, true, held.DB);
+      }),
+  );
+  expect((await change(phone, false, phones.DB)).status).toBe(200);
+  ownersWrite();
+  expect((await owners!).status).toBe(200);
+  expect([await other.signedIn(), await owner.signedIn(), await count("session")]).toEqual([false, true, 1]);
+});
+
 test("an email change whose answer was lost is finished, also when its session ended since", async () => {
   await withPassword();
   const owner = await byCode();

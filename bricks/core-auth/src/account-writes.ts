@@ -100,15 +100,18 @@ export function checkedWrites(database: Database, db: D1Like, rules: AccountWrit
       `"providerId" = 'credential' AND "accountId" = "userId" AND (?1 IS NULL OR "id" = ?1) AND (?2 IS NULL OR "userId" = ?2) ` +
       `AND (?3 IS NULL OR EXISTS (SELECT 1 FROM "user" u WHERE u."id" = "account"."userId" AND u."email" = ?3))`;
     // The new hash counts too: it is there when the first answer was lost and the statement runs again.
+    const user = rules.signingOut();
+    /** Better Auth ended the sessions before the write: once more with it, for a sign-in with the old password since. */
+    const endOthers = (now: string) =>
+      user === undefined
+        ? []
+        : endAccessStatements(db, user, "", { sql: 'EXISTS (SELECT 1 FROM "account" WHERE "userId" = ? AND "password" = ?)', values: [user, now] });
     const write = async (expected: string | null) => {
       const update = db
         .prepare(`UPDATE "account" SET "password" = ?4, "updatedAt" = ?5 WHERE ${theirs} AND (?6 IS NULL OR "password" IN (?6, ?4))`)
         .bind(id, userId, email, hash, new Date().toISOString(), expected);
-      // Better Auth ended the sessions before this: in the same batch once more, for a sign-in with the old password since.
-      const user = rules.signingOut();
       if (user === undefined) return Number((await withD1Retry(() => update.run())).meta?.changes ?? 0);
-      const changed = { sql: 'EXISTS (SELECT 1 FROM "account" WHERE "userId" = ? AND "password" = ?)', values: [user, hash] };
-      const [written] = await withD1Retry(() => db.batch([update, ...endAccessStatements(db, user, "", changed)]));
+      const [written] = await withD1Retry(() => db.batch([update, ...endOthers(hash)]));
       return Number(written?.meta?.changes ?? 0);
     };
     let changes = await write(before);
@@ -116,6 +119,8 @@ export function checkedWrites(database: Database, db: D1Like, rules: AccountWrit
       const row = await db.prepare(`SELECT "password" FROM "account" WHERE ${theirs}`).bind(id, userId, email).first<{ password: string | null }>();
       const replaced = row?.password ? await rules.replacedBy(row.password) : null;
       if (replaced === "done") {
+        const others = endOthers(row!.password!);
+        if (others.length > 0) await withD1Retry(() => db.batch(others));
         rules.onPassword(row!.password!);
         return 1;
       }
