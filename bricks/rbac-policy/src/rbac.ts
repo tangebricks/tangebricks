@@ -31,6 +31,11 @@ const FOR_BRICKS = assignedDuringMembership("0");
 /** An app's own checks read Unix times too, and count the role where memberships cannot be told apart. */
 const FOR_THE_APP = assignedDuringMembership(madeDuringMembershipSql("a.assigned_at", "m.joined_at"));
 
+const says = (error: unknown, what: RegExp): boolean => what.test(error instanceof Error ? error.message : String(error));
+/** An app without multi-workspace, or one whose own view gives no `joined_at`. */
+const noMembers = (error: unknown): boolean => says(error, /no such table: (main\.)?mw_members\b/i);
+const noJoinedAt = (error: unknown): boolean => says(error, /no such column: (m\.)?joined_at\b/i);
+
 export class RbacService {
   private readonly db: D1Like;
 
@@ -189,15 +194,22 @@ export class RbacService {
     // store one row and both succeed. A check-then-insert let the second of two racing assigns fail with a 500.
     // Story 3.4: the assignment records the membership it was made in (`member_since`, the member's joined_at), and
     // assigning again refreshes it, so re-assigning after the user left and came back restores the role.
-    await this.db
-      .prepare(
-        "INSERT INTO rbac_role_assignments (workspace_id, user_id, role_id, member_since) VALUES (?, ?, ?, " +
-          "(SELECT joined_at FROM mw_members WHERE workspace_id = ? AND user_id = ?)) " +
-          "ON CONFLICT (workspace_id, user_id, role_id) DO UPDATE SET member_since = excluded.member_since, assigned_at = datetime('now') " +
-          "WHERE rbac_role_assignments.member_since IS NOT excluded.member_since",
-      )
-      .bind(workspaceId, userId, roleId, workspaceId, userId)
-      .run();
+    // Without `mw_members` or its `joined_at` there is nothing to record; `getUserPermissions` counts such an assignment too.
+    const store = (memberSince: string, values: string[]) =>
+      this.db
+        .prepare(
+          `INSERT INTO rbac_role_assignments (workspace_id, user_id, role_id, member_since) VALUES (?, ?, ?, ${memberSince}) ` +
+            "ON CONFLICT (workspace_id, user_id, role_id) DO UPDATE SET member_since = excluded.member_since, assigned_at = datetime('now') " +
+            "WHERE rbac_role_assignments.member_since IS NOT excluded.member_since",
+        )
+        .bind(workspaceId, userId, roleId, ...values)
+        .run();
+    try {
+      await store("(SELECT joined_at FROM mw_members WHERE workspace_id = ? AND user_id = ?)", [workspaceId, userId]);
+    } catch (error) {
+      if (!noMembers(error) && !noJoinedAt(error)) throw error;
+      await store("NULL", []);
+    }
 
     return true;
   }
@@ -220,9 +232,8 @@ export class RbacService {
     try {
       return await this.grants(workspaceId, userId, `${OF_A_MEMBER} AND ${FOR_THE_APP}`);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (/no such column: (m\.)?joined_at\b/i.test(message)) return this.grants(workspaceId, userId, OF_A_MEMBER);
-      if (/no such table: (main\.)?mw_members\b/i.test(message)) return this.grants(workspaceId, userId, "");
+      if (noJoinedAt(error)) return this.grants(workspaceId, userId, OF_A_MEMBER);
+      if (noMembers(error)) return this.grants(workspaceId, userId, "");
       throw error;
     }
   }

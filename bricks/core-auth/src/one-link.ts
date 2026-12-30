@@ -31,11 +31,18 @@ function identityOf(query: { model?: unknown; where?: Array<{ field: string; val
   return typeof providerId === "string" && typeof accountId === "string" && providerId !== "credential" ? { providerId, accountId } : null;
 }
 
-/**
- * Wraps the database of ONE request's Better Auth instance: it remembers which provider account signs in, and reports each
- * user the request looks up (`onUser`) with the email they had then.
- */
-export function linkedOnce(database: Database, onUser?: (user: { id: string; email: string }) => void): Database {
+/** What a request is told while it signs in. */
+export interface SignInEvents {
+  /** Each user it looks up, with the email they had then. */
+  onUser: (user: { id: string; email: string }) => void;
+  /** The user another request just made, taken instead of one of its own; `emailVerified` is what this request would have stored. */
+  onTakenUser: (user: { id: string; email: string; emailVerified: boolean }) => void;
+  /** The provider account it signs in with. */
+  onIdentity: (identity: { providerId: string; accountId: string }) => void;
+}
+
+/** Wraps the database of ONE request's Better Auth instance: it remembers which provider account signs in. */
+export function linkedOnce(database: Database, events: SignInEvents): Database {
   return (options) => {
     let signingIn: Identity | null = null;
 
@@ -63,11 +70,12 @@ export function linkedOnce(database: Database, onUser?: (user: { id: string; ema
         findOne: async (query: Parameters<Adapter["findOne"]>[0]) => {
           const row = await inner.findOne(query);
           const { id, email } = (query.model === "user" && row ? row : {}) as Row;
-          if (typeof id === "string" && typeof email === "string") onUser?.({ id, email });
+          if (typeof id === "string" && typeof email === "string") events.onUser({ id, email });
           return row as never;
         },
         findMany: (query: Parameters<typeof identityOf>[0]) => {
           signingIn = identityOf(query) ?? signingIn;
+          if (signingIn) events.onIdentity(signingIn);
           return inner.findMany(query);
         },
         create: async (input: { model: string; data: Row }) => {
@@ -81,7 +89,10 @@ export function linkedOnce(database: Database, onUser?: (user: { id: string; ema
               throw new APIError("CONFLICT", { code: "account_already_linked_to_different_user", message: "this provider account is linked to another user" });
             }
             const user = model === "user" && signingIn && says(error, EMAIL_TAKEN) ? await justSignedUp(signingIn, data.email) : null;
-            if (user) return user;
+            if (user) {
+              events.onTakenUser({ id: String(user.id), email: String(user.email), emailVerified: Boolean(data.emailVerified) });
+              return user;
+            }
             throw error;
           }
         },

@@ -444,11 +444,14 @@ describe("email change (story 14.7)", () => {
     await call(app, "POST", "/api/auth/email-change/request", { token: alice.token, body: { newEmail: "new@example.test" } });
     const code = codeIn((await mails(app, "new@example.test"))[0]?.body);
     let lost = 0;
-    const DB = intercept(/^update "user"/i, async (execute) => {
-      await execute();
+    // The email is written in a batch with two more statements; the answer to that batch never arrives.
+    const batch = async (statements: never[]) => {
+      const answer = await db.batch(statements);
+      if (statements.length !== 3) return answer;
       lost += 1;
       throw new Error("Network connection lost.");
-    });
+    };
+    const DB = { ...intercept(/^$/, (execute) => execute()), batch } as unknown as D1Like;
     const res = await call(app, "POST", "/api/auth/email-change/confirm", {
       token: alice.token,
       body: { newEmail: "new@example.test", code },
