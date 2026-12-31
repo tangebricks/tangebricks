@@ -50,7 +50,10 @@ function world(options: { cron?: boolean } = {}) {
     const url = new URL(request.url);
     if (url.hostname === "cloudflare-dns.com") return Response.json({ Status: 0, Answer: [{ type: 1, data: "104.16.0.1" }] });
     called.push(`${request.method} ${url.pathname}`);
-    return app.fetch(request);
+    const response = await app.fetch(request);
+    const seen = { outcome: "ok", event: { request: { url: request.url, method: request.method }, response: { status: response.status } } };
+    for (const hear of listeners) hear({ data: JSON.stringify(seen) });
+    return response;
   });
   const sleep = async (ms: number) => {
     const from = Date.now();
@@ -123,6 +126,7 @@ describe("the timed-jobs drill, rehearsed with the real app on the fake Cloudfla
       steps: {
         refused: { status: 422, code: "TIMED_JOBS_CONFIRMATION_REQUIRED", writes: 0 },
         freshApp: { slotsTwice: 0, answers: [expect.stringMatching(/^success: Called URL https:\/\/\S+sign-out$/)] },
+        freshAppLater: { targetCalls: expect.arrayContaining([{ method: "POST", path: TARGET_PATH, status: 200, outcome: "ok" }]) },
         whileOld: { clock: null, slots: [] },
         atCloudflare: { preview: { runs: 0 } },
       },

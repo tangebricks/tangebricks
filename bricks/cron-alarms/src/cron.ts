@@ -166,6 +166,15 @@ export function parseWorkflowTargets(raw: unknown): string[] {
     .filter((name) => name.length > 0);
 }
 
+/**
+ * The Workflow instance id of a schedule's slot: the same slot gives the same id, so Cloudflare refuses to start it twice.
+ * An id has at most 100 characters of `^[a-zA-Z0-9_][a-zA-Z0-9-_]*$`
+ * (https://developers.cloudflare.com/workflows/reference/limits/), so the time has no ":" or ".". This one has 57.
+ */
+function workflowInstanceId(scheduleId: string, slotIso: string): string {
+  return `${scheduleId}-${slotIso.replace(/[^0-9TZ]/g, "")}`;
+}
+
 export class CronService {
   /** URL targets are tenant-supplied, so every call goes through the public-URL guard (no internal addresses). */
   private readonly customFetch: PublicUrlFetcher;
@@ -439,8 +448,9 @@ export class CronService {
           { create(options: { id: string; params: unknown }): Promise<unknown> } | undefined;
 
         if (workflowBinding && typeof workflowBinding.create === "function") {
+          const instanceId = workflowInstanceId(sched.id, slotIso);
           await workflowBinding.create({
-            id: dedupeId,
+            id: instanceId,
             params: {
               scheduleId: sched.id,
               workspaceId: sched.workspace_id,
@@ -448,7 +458,7 @@ export class CronService {
               scheduledTime: slotIso,
             },
           });
-          summary = `Triggered workflow ${sched.target_workflow_id} (id: ${dedupeId})`;
+          summary = `Triggered workflow ${sched.target_workflow_id} (id: ${instanceId})`;
         } else {
           // Story 0.9 (B14): nothing was triggered, so the run is a failure, not a success.
           outcomeStatus = "failure";

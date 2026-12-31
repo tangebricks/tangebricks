@@ -10,6 +10,7 @@
 
 import { HTTPException } from "hono/http-exception";
 import { holdsProject, projectRemoved } from "./project-claim.ts";
+import { appCompatibilityFlags } from "@tangebricks/assembler";
 import type { D1Like } from "@tangebricks/sdk";
 import { encryptSecretValue } from "./secrets-vault.ts";
 
@@ -105,12 +106,11 @@ export async function storeGeneratedSecrets(params: {
 const NODE_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']node:[a-z_/]+["']/;
 
 /**
- * The compatibility flags a real upload carries: ["nodejs_compat"] when the bundler says so or the bundle imports `node:*`;
- * otherwise none, so a project without such an import uploads the same metadata as before. The assembled wrangler.jsonc is
- * not consulted: the assembler writes nodejs_compat there for every project with an identity guard (oidc-verify included),
- * which would change the upload of projects that import nothing from Node.
+ * The compatibility flags a real upload carries: those of every app, and "nodejs_compat" when the bundler says so or the
+ * bundle imports `node:*`. The assembled wrangler.jsonc is not consulted: the assembler writes nodejs_compat there for every
+ * project with an identity guard (oidc-verify included), which would change the upload of projects that import nothing from Node.
  */
 export function realUploadCompatibilityFlags(built: { code: string; compatibilityFlags?: string[] }): string[] {
   const needed = (built.compatibilityFlags ?? []).includes("nodejs_compat") || NODE_IMPORT.test(built.code);
-  return needed ? ["nodejs_compat"] : [];
+  return appCompatibilityFlags(needed);
 }

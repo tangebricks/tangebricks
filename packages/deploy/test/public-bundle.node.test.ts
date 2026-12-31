@@ -58,7 +58,7 @@ describe("the reference app's bundle", () => {
     expect(bundle.publicMode).toBe(true);
     expect(bundle.assets?.map((a) => a.path).sort()).toEqual(["/app.js", "/index.html", "/styles.css"]);
     expect(bundle.assetsHash).toMatch(/^[0-9a-f]{64}$/);
-    expect(bundle.compatibilityFlags).toEqual(["nodejs_compat"]);
+    expect(bundle.compatibilityFlags).toEqual(["nodejs_compat", "global_fetch_strictly_public"]);
     expect(bundle.code).toContain("publicMode: true");
   });
 

@@ -112,6 +112,7 @@ export {
   sha256Sync,
 } from "./hash.ts";
 export type { ArtifactHashes, CompositeBuildHashInput } from "./hash.ts";
+export { appCompatibilityFlags } from "./compatibility-flags.ts";
 export { handleTail, renderTailWorker, renderTailWrangler, shouldAlert } from "./tail-worker.ts";
 export type { TailTraceItem } from "./tail-worker.ts";
 

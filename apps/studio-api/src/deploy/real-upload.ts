@@ -46,7 +46,7 @@ export async function prepareRealWorkerUpload(
     accessKey: string;
     workflows: Array<{ name: string; className: string }>;
     workerBindings: Array<Record<string, unknown>>;
-    /** ["nodejs_compat"] when the bundle imports `node:*` (the assembled wrangler.jsonc is not consulted); otherwise empty (story 1.19). */
+    /** Those of every app, and "nodejs_compat" when the bundle imports `node:*` (the assembled wrangler.jsonc is not consulted). */
     compatibilityFlags: string[];
     secrets: Record<string, string>;
     /** Story 3.1: the project's static assets (its assembled public/ files), uploaded with the Worker; their hash is in bundleSha. */

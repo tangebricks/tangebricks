@@ -8,7 +8,7 @@
 // with Studio's own database in the state folder. `--resume` goes on from there and removes everything. A step that fails
 // removes everything too, and `--teardown` does it by hand.
 //
-// A schedule calls the app's own address. No email leaves (the sign-in code is read from the app's outbox), no payment, no model.
+// A schedule calls the app's own address, and must reach it (story 14.15: the app has `global_fetch_strictly_public`). No email leaves (the sign-in code is read from the app's outbox), no payment, no model.
 import { createHmac } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -28,7 +28,7 @@ import { KEY_HEADER } from "../../packages/deploy/src/worker/gate.ts";
 import { nodeTailSocket, openWorkerTail, signInByEmailCode } from "./auth-profile-drill.ts";
 import type { TailSocket, WorkerTail } from "./auth-profile-drill.ts";
 import { createCookieClient } from "./cookie-client.ts";
-import { analyticsRuns, summary, tailedRuns } from "./cron-runs.ts";
+import { analyticsRuns, summary, tailedRequests, tailedRuns } from "./cron-runs.ts";
 import type { CronRun } from "./cron-runs.ts";
 import { interruptibleRun } from "./interruptible-run.ts";
 import { LiveProofRefusal, connectStudioOwner, openGuardedStudio, resourceKey, teardownAndVerify } from "./live-studio.ts";
@@ -242,6 +242,10 @@ export async function runTimedJobsDrill(deps: TimedJobsDeps): Promise<TimedJobsR
     };
   };
   type Observed = Awaited<ReturnType<typeof observed>>;
+  /** The app answered the calls of its own schedule. A lookup that failed once is not what this is about. */
+  const reachedItself = (o: Observed) => o.answers.some((a) => a.startsWith("success: Called URL")) && !o.answers.some((a) => a.startsWith("failure: HTTP"));
+  /** What the app answered to them, as the tail of its Worker shows it: the history keeps only that it was an answer of 2xx. */
+  const answersOf = (t: WorkerTail) => tailedRequests(t.events, TARGET_PATH);
   const grantsOf = (o: Observed, period: number) => o.grants.filter((g) => g.key === `plan-credits:free:${period}`).length;
   /** Each slot once, and no minute left out between the first and the last. */
   const slotsInOrder = (o: Observed, stepMinutes: number) =>
@@ -429,6 +433,7 @@ export async function runTimedJobsDrill(deps: TimedJobsDeps): Promise<TimedJobsR
         fresh.clock !== null && fresh.slots.length >= 3 && slotsInOrder(fresh, 1),
         fresh,
       );
+      must("the schedule's calls reached the app at its own address", reachedItself(fresh), fresh.answers);
       must(
         "the plan's credits of this period were added exactly once",
         grantsOf(fresh, 0) === 1 && grantsOf(fresh, 1) === 1 && fresh.grants.length === 2,
@@ -482,7 +487,7 @@ export async function runTimedJobsDrill(deps: TimedJobsDeps): Promise<TimedJobsR
       while (Date.now() < until && runs() < 4) await sleep(15_000);
       const after = await observed("production", production);
       const runs5 = grantsOf(after, 5);
-      steps.upgraded = { confirmedAt, ...after, tail: tailedRuns(productionTail.events) };
+      steps.upgraded = { confirmedAt, ...after, tail: tailedRuns(productionTail.events), targetCalls: answersOf(productionTail) };
       must("the jobs of production run now", after.clock !== null, after);
       const wokeAt = Date.parse(after.clock!.at) - 2 * MINUTE;
       must(
@@ -496,10 +501,11 @@ export async function runTimedJobsDrill(deps: TimedJobsDeps): Promise<TimedJobsR
         runs5 === 1 && grantsOf(after, 0) === 1 && after.grants.length === 2,
         after.grants,
       );
+      must("the schedule's calls reached production at its own address", reachedItself(after), after.answers);
       say(`7t. production after the upgrade: ${after.slots.length} slots from ${after.slots[0]} on, none made up for; one period of credits`);
 
       const later = await observed("preview", preview);
-      steps.freshAppLater = { ...later, tail: tailedRuns(previewTail.events) };
+      steps.freshAppLater = { ...later, tail: tailedRuns(previewTail.events), targetCalls: answersOf(previewTail) };
       must(
         "preview's clock moved, and still each slot once and one grant",
         Date.parse(later.clock!.at) > Date.parse(hourAgo) && slotsInOrder(later, 1) && later.grants.length === 2,
@@ -528,12 +534,31 @@ export async function runTimedJobsDrill(deps: TimedJobsDeps): Promise<TimedJobsR
           [ofPreview, ofProduction] = await both()
         )
           await sleep(15_000);
+        /** Whether a schedule was run in that minute: such a run makes a call, a quiet one only looks. */
+        const withSlot = (runs: CronRun[], o: Observed) => runs.map((r) => ({ ...r, slot: o.slots.some((slot) => slot.slice(0, 16) === r.at.slice(0, 16)) }));
+        const cpu = (runs: ReturnType<typeof withSlot>) => ({
+          withASlot: summary(runs.filter((r) => r.slot)).cpuMs,
+          quiet: summary(runs.filter((r) => !r.slot)).cpuMs,
+        });
         const older = (r: CronRun) => Date.parse(r.at) < Date.parse(confirmedAt) - MINUTE;
         steps.atCloudflare = {
           note: "Queries are all of the database in that minute. The drill's own are in the minutes when it read or wrote it.",
           preview: { ...summary(ofPreview), each: ofPreview },
           productionBefore: { ...summary(ofProduction.filter(older)), each: ofProduction.filter(older) },
-          productionAfter: { ...summary(ofProduction.filter((r) => !older(r))), each: ofProduction.filter((r) => !older(r)) },
+          productionAfter: {
+            ...summary(ofProduction.filter((r) => !older(r))),
+            each: withSlot(
+              ofProduction.filter((r) => !older(r)),
+              after,
+            ),
+          },
+          cpuMs: cpu([
+            ...withSlot(ofPreview, later),
+            ...withSlot(
+              ofProduction.filter((r) => !older(r)),
+              after,
+            ),
+          ]),
         };
         say(`8t. at Cloudflare: preview ${JSON.stringify(summary(ofPreview))}`);
       } catch (cause) {
