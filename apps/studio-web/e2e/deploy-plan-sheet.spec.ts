@@ -264,6 +264,8 @@ test.describe("Deploy plan sheet (story 11.3)", () => {
     await expect(page.getByTestId("deploy-plan-reason")).toHaveText("Read and confirm the timed jobs first");
     await checkSheet(page);
 
+    // The tells check moves the focus around; back to where the answer had put it.
+    await jobs.focus();
     await page.keyboard.press("Tab");
     await expect(page.getByRole("checkbox", { name: "Start these timed jobs in Preview" })).toBeFocused();
     await page.keyboard.press("Space");
