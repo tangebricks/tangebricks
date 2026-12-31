@@ -42,6 +42,7 @@ import { Field } from "../../ui/field.tsx";
 import { Input } from "../../ui/input.tsx";
 import { ProgressSteps } from "../../ui/progress-steps.tsx";
 import type { ProgressStep } from "../../ui/progress-steps.tsx";
+import { focusInLayer } from "../../ui/lib/return-focus.ts";
 import { Sheet, SheetSection } from "../../ui/sheet.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { NoAccountNote } from "./no-account-note.tsx";
@@ -289,8 +290,7 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
   useEffect(() => {
     if (!focusAfterAck || plan.isFetching || deploying) return;
     setFocusAfterAck(false);
-    const next = pendingMajors.length > 0 ? ackHeadingRef.current : (ackBannerRef.current ?? cancelRef.current);
-    next?.focus();
+    focusInLayer(pendingMajors.length > 0 ? ackHeadingRef.current : (ackBannerRef.current ?? cancelRef.current));
   }, [focusAfterAck, plan.isFetching, deploying, pendingMajors.length]);
 
   // A deploy that finished while this sheet waited on it (another build's): what is live changed, so the plan loads again.

@@ -92,7 +92,7 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   SIGN_UP_EMAIL_NOT_SET: { sentence: "This Studio can't send email yet, so it can't confirm addresses.", fix: "Ask the people who run it to set that up." },
   INVALID_SIGN_UP_REQUEST: BAD_REQUEST,
   INVALID_PASSWORD_REQUEST: BAD_REQUEST,
-  REQUEST_TOO_LARGE: { sentence: "That is more than Studio takes at once.", fix: "Send less, at most 32 MiB." },
+  REQUEST_TOO_LARGE: { sentence: "That is more than Studio takes at once.", fix: "Send less, or send it in parts." },
   PASSWORD_EMAIL_NOT_SET: { sentence: "This Studio can't send email, so it can't set a new password.", fix: "Ask the people who run it." },
   PASSWORD_CHANGED: { sentence: "The way you signed in was changed at the same moment.", fix: "Sign in again." },
   // Sign-in and sessions

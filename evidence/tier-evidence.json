@@ -86,7 +86,7 @@
       "passed": true,
       "testsRun": 20,
       "testsSkipped": 0,
-      "assertionCount": 142
+      "assertionCount": 139
     },
     {
       "id": "custom-domains",
@@ -532,8 +532,8 @@
     }
   ],
   "provenance": {
-    "generatedAt": "2026-12-31T14:25:15.718Z",
-    "gitSha": "91e60c9b55f657f81a8e3b354bada3f6aa37d0ef",
+    "generatedAt": "2026-12-31T13:51:10.566Z",
+    "gitSha": "d74b2350a949575a7f022e92e43984dd0916b7db",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"

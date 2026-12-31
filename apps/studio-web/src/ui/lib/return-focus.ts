@@ -120,3 +120,19 @@ export function useReturnFocus(open: boolean): () => HTMLElement | true {
     return target?.isConnected ? target : true;
   }, []);
 }
+
+/**
+ * Focuses `target` in an open sheet or dialog whose focused element just went (story 14.15). Base UI then puts the focus on
+ * the sheet itself, and once more in the next frame, which can come after this call. So this looks again after that frame,
+ * and moves the focus only when it is on something around `target`: somebody who moved on keeps their place.
+ */
+export function focusInLayer(target: HTMLElement | null | undefined): void {
+  if (!target) return;
+  target.focus();
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      const active = target.ownerDocument.activeElement;
+      if (target.isConnected && active !== target && (active === null || active.contains(target))) target.focus();
+    }),
+  );
+}

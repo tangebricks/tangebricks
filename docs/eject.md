@@ -156,6 +156,9 @@ What the hand-over does:
   the table's migration differs from what ran, and the database has migrations such as `9004_add_column__notes_body.sql`
   that are not in the folder. When the table has every column it needs, its migration is handed over and those others are
   skipped. When it does not, the script refuses: deploy the change in Studio first.
+- A table you removed in Studio may still be in the database. When its own migrations ran there and the table is there (or a
+  deploy dropped it), the hand-over goes on, leaves the table and its rows as they are, and names it. If you did not remove
+  it, the folder is older than the database: eject again.
 - It also refuses when a migration file was renumbered after wrangler recorded it under its old name: wrangler compares
   file names and would run it again. The message says how to fix it (rename the file back, or rename the row).
 - Otherwise it creates wrangler's table if missing, with wrangler's own columns, and writes one row per migration that

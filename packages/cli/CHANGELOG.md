@@ -7,6 +7,9 @@
 - `tangebricks upgrade` gives an app made before the new readiness check, which judges your own tables by their columns
   (`withEntityReadiness` of the assembler). A `/readyz` you changed is left alone.
 - `adopt-database` no longer refuses a database on which Studio ran a field change, when the table has every column it needs.
+- It no longer refuses after a whole table was removed in Studio, when the migrations that ran explain the table that is still
+  there, or that it is gone. The table is left as it is and named. In an app created from this release on, the check in
+  `npm run deploy` follows the same rules for your own tables.
 
 ## An app of 0.6.0 moves to this release
 

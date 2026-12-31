@@ -20,6 +20,7 @@ import { Field } from "../../ui/field.tsx";
 import { Input } from "../../ui/input.tsx";
 import { ProgressSteps } from "../../ui/progress-steps.tsx";
 import type { ProgressStep } from "../../ui/progress-steps.tsx";
+import { focusInLayer } from "../../ui/lib/return-focus.ts";
 import { Sheet, SheetSection } from "../../ui/sheet.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { Tag } from "../../ui/tag.tsx";
@@ -110,8 +111,7 @@ export function RollbackSheet({ open, project, orgId, envName, target, current, 
   useEffect(() => {
     if (!focusAfterAck || dryRun.isFetching || running) return;
     setFocusAfterAck(false);
-    const next = pendingMajors.length > 0 ? ackHeadingRef.current : (ackBannerRef.current ?? cancelRef.current);
-    next?.focus();
+    focusInLayer(pendingMajors.length > 0 ? ackHeadingRef.current : (ackBannerRef.current ?? cancelRef.current));
   }, [focusAfterAck, dryRun.isFetching, running, pendingMajors.length]);
 
   // A rollback that finished while this sheet waited (its own, or another one): what is live changed, so the dry run
