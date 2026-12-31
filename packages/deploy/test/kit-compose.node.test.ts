@@ -214,7 +214,8 @@ describe("compose", () => {
     // Story 15.12: openapi.json says what multi-workspace's routes take and answer, so both hashes move.
     // Story 14.47: credit-wallet 3.0.0 (its migration 0006) and the export without the invites' token move them again.
     // Story 15.5: hono 4.13.28 changes package.json, so both hashes move.
-    expect(await computeBuildHash(files)).toBe("e1f76e0cbfa2d6b63367cdb0b32c4666b90430162f9d269394ed43c7a309c587");
+    // Story 14.15: with entities, /readyz reads their tables' columns, so only the hash of invoice-flow moves.
+    expect(await computeBuildHash(files)).toBe("5467907d5ab8a241eed68652fb3b390675d25d27ef080aaf9db53bed6ce80bff");
     const two = assemble(TWO_BRICK_BLUEPRINT, catalog);
     if (!two.ok) throw new Error(two.errors.join("; "));
     expect(await computeBuildHash(two.files)).toBe("7b316b1fc953b45ca1010a2cd352fb7640394b75f09f434751fef2c59343dc15");

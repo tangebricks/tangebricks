@@ -1330,13 +1330,14 @@ POST /api/projects/:project/sandbox/promote-to-byoc
     calls seesPrivateDetails
     guard refuseConnectingProject(db, authz.orgId, project) -> exits if connectRefusal with connectRefusal.status
     refuses connectRefusal.status if connectRefusal
+    calls planMove
     calls moveApprovalOf
-    calls buildEnvironmentPlanContext
-    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote_to_byoc", env: bodyData?.deployProduction ? "production" : "preview", target: byocDestination.accountId, blueprintRev: sandboxSummary.deployedRev, planFingerprint: await sha256Hex(JSON.stringify({ accountId: byocDestination.accountId, token: byocDestination.token, buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, confirmDestructive: bodyData?.confirmDestructive === true, confirmedMigrationNames: [...(bodyData?.confirmedMigrationNames ?? [])].sort(), migrations: move.digests})), summary: { accountId: byocDestination.accountId, accountName: inlineVerification?.accountName ?? existingByocToken?.accountName ?? null, token: byocDestination.token.startsWith("ref:") ? byocDestination.token : "inline token (sha256 bound)", buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, ...move.summary}}, bodyData?.approvalId) -> exits if byocGate with its own answer
-    refuses ctx.status if !ctx.ok
+    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote_to_byoc", env: bodyData?.deployProduction ? "production" : "preview", target: byocDestination.accountId, blueprintRev: sandboxSummary.deployedRev, planFingerprint: await sha256Hex(JSON.stringify({ accountId: byocDestination.accountId, token: byocDestination.token, buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, confirmDestructive: bodyData?.confirmDestructive === true, confirmedMigrationNames: [...(bodyData?.confirmedMigrationNames ?? [])].sort(), migrations: move.digests, ...planned.secrets})), summary: { accountId: byocDestination.accountId, accountName: inlineVerification?.accountName ?? existingByocToken?.accountName ?? null, token: byocDestination.token.startsWith("ref:") ? byocDestination.token : "inline token (sha256 bound)", buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, ...move.summary, ...planned.secrets}}, bodyData?.approvalId) -> exits if byocGate with its own answer
+    calls readyToMove
     guard refuseChangedMove(c.req.raw, move, "preview", ctx) -> exits if changed with its own answer
     calls executeEnvironmentDeployment
     calls stoppedAtProduction
+    calls readyForProduction
     guard refuseChangedMove(c.req.raw, move, "production", prodCtx) -> exits if changedProduction with its own answer [when bodyData?.deployProduction]
     guard refuseMoverNow(c.env, c.req.raw, project, authz.orgId) -> exits if refused with its own answer [when bodyData?.deployProduction]
     calls recordStudioAuditLog
@@ -1834,7 +1835,7 @@ gateDestructiveAction
     body 886d27da
     guard requireApproval(c.env.STUDIO_DB, caller, binding, approvalId, { inbox }) -> exits if gate.ok with its own answer
 generateApprovedDeploySecrets
-    calls recordStudioAuditLog
+    calls storeAndBindSecrets
     calls buildEnvironmentPlanContext
     calls asShown
 guardSandboxUpload
@@ -2019,6 +2020,8 @@ moveApprovalOf
     refuses { status: built.status } if !built.ok
 normalizeOrgRole
     test role === "editor" -> exits if role === "editor" with its own answer
+notApproved
+    test p.caller.kind === "mcp_token" -> exits if more.length === 0 with its own answer
 notVerified
     refuses { status: 403 } if error instanceof RequestGuardError
 orgStoppedSql
@@ -2060,6 +2063,12 @@ phoneAcceptRefusal
 phoneApproveRefusal
     body a1962581
     calls audit
+planFor
+    calls buildEnvironmentPlanContext
+planMove
+    calls planFor
+    refuses { status: ctx.status } if !ctx.ok
+    guard refuseMissing(p, envName, ctx) -> exits if refused with its own answer
 planMustFit
     calls compareWithDatabase
     guard refuseUnconfirmedDrops(move, plan, live) [when move]
@@ -2087,6 +2096,19 @@ pushRateLimited
     body 075d9129
 read
     calls accessStatement
+readyForProduction
+    calls planFor
+    guard refuseMissing(p, "production", ctx) -> exits if refused with its own answer
+    calls notApproved
+readyToMove
+    calls planFor
+    refuses { status: first.status } if !first.ok
+    guard refuseMissing(p, "preview", first) -> exits if refused with its own answer
+    calls notApproved
+    calls storeAndBindSecrets
+    refuses { status: made.status } if !made.ok
+    refuses { status: ctx.status } if !ctx.ok
+    guard refuseMissing(p, "preview", ctx) -> no exit found on its result
 recordOnEnvironment
     calls recordStudioAuditLog
 recordStudioAuditLog
@@ -2101,6 +2123,9 @@ refuseConnectingProject
 refuseMcpTokenOnOrgRoute
     body e3ee697a
     test caller.kind !== "mcp_token" -> exits if caller.kind !== "mcp_token" with its own answer
+refuseMissing
+    body 0a3a1ff8
+    calls recordStudioAuditLog
 refuseMoverNow
     body ae388a35
     guard resolveStudioCaller(env, request) -> exits if !resolved.ok with its own answer
@@ -2225,6 +2250,8 @@ signUpRefusal
 simulationHookRefusal
     body 4b3c5716
 stoppedAtProduction
+    calls recordStudioAuditLog
+storeAndBindSecrets
     calls recordStudioAuditLog
 studioAuditLogStatements
     test entry.actorType === "agent" -> no exit found on its result

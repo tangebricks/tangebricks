@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { applyMigration, columnDefinitions, entityDdl, parseEntities } from "@tangebricks/sdk";
 import type { D1Like, Entity } from "@tangebricks/sdk";
 import { sha256Sync } from "../src/index.ts";
-import declared from "../../../out/entity-graph/src/entities.json";
 import { resetAndMigrate } from "./support/assembled-app.ts";
 import type { App } from "./support/assembled-app.ts";
 
@@ -14,6 +13,7 @@ const entryLoaders = import.meta.glob("../../../out/entity-graph/src/index.ts") 
 const app = (await Object.values(entryLoaders)[0]?.())?.default;
 const files = import.meta.glob("../../../out/entity-graph/migrations/*.sql", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 const migrations = Object.fromEntries(Object.entries(files).map(([path, sql]) => [path.split("/").pop()!, sql]));
+const declared = Object.values(import.meta.glob("../../../out/entity-graph/src/entities.json", { import: "default", eager: true }))[0];
 const db = env.DB as unknown as D1Like;
 
 const parsed = parseEntities(declared);
