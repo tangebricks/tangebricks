@@ -60,7 +60,7 @@ const RETENTION_RUNS = 100;
  * (https://developers.cloudflare.com/workflows/reference/limits/): 38 days, one node after another. The rest is margin, for
  * the time an instance is queued. Studio's own clean-up uses the same 90 days.
  */
-export const UNFINISHED_RUN_DAYS = 90;
+const UNFINISHED_RUN_DAYS = 90;
 
 const DAY_MS = 86_400_000;
 const text = (error: unknown) => (error instanceof Error ? error.message : String(error));

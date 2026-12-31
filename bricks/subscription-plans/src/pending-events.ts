@@ -30,8 +30,8 @@ export async function dropExpiredPendingEvents(db: D1Like, nowMs: number): Promi
     db,
     "events that no workspace is linked to are cleared; the checkouts and links of every workspace say which ones still wait",
   )
-    // tenant-lint: allow events that no workspace is linked to are cleared, unless a checkout or a link of any workspace still waits for them
     .raw(
+      // tenant-lint: allow events that no workspace is linked to are cleared, unless a checkout or a link of any workspace still waits for them
       "DELETE FROM sub_pending_provider_events WHERE received_at < ? " +
         "AND COALESCE(json_extract(event_json, '$.customerId'), '') NOT IN (SELECT customer_id FROM sub_subscription_starts WHERE status = 'open') " +
         "AND provider_subscription_id NOT IN (SELECT provider_subscription_id FROM sub_provider_links)",
