@@ -153,7 +153,7 @@ export function apiTypes(document: unknown): string {
       const body = component(operation.requestBody);
       const schema = jsonOf(body);
       lines.push(`body${body.required === true ? "" : "?"}: ${schema === undefined ? "unknown" : typeOf(schema)};`);
-    } else if (operation["x-px-brick"] !== undefined && /^(?:post|put|patch)$/.test(method)) {
+    } else if (operation["x-px-body"] !== "none" && operation["x-px-brick"] !== undefined && /^(?:post|put|patch)$/.test(method)) {
       lines.push(`/** ${OPENAPI} does not say what this route takes. */\nbody?: unknown;`);
     }
     lines.push(`answer: ${answerOf(record(operation.responses))};`);
@@ -179,9 +179,13 @@ export function apiTypes(document: unknown): string {
 
   const routes: string[] = [];
   const left: string[] = [];
+  const incoming: string[] = [];
   for (const [path, value] of Object.entries(record(doc.paths))) {
     const item = record(value);
-    const operations = METHODS.filter((method) => item[method] !== undefined).map((method) => ({ method, operation: record(item[method]) }));
+    const all = METHODS.filter((method) => item[method] !== undefined).map((method) => ({ method, operation: record(item[method]) }));
+    // Another service calls these and signs what it sends, so a client of the app cannot.
+    const operations = all.filter(({ operation }) => operation["x-px-exempt"] !== "webhook");
+    if (operations.length < all.length) incoming.push(path);
     const described = operations.filter(({ method, operation }) => !placeholder(path, method, operation));
     if (described.length < operations.length) left.push(path);
     if (described.length === 0) continue;
@@ -208,6 +212,9 @@ export function apiTypes(document: unknown): string {
           `// ${OPENAPI} does not describe the routes under these paths; call them with \`request()\` (client/api.ts):`,
           ...left.map((path) => `//   ${path.replace(/\s+/g, " ")}`),
         ]
+      : []),
+    ...(incoming.length > 0
+      ? ["// Not here, because another service calls them (a payment provider, for example):", ...incoming.map((path) => `//   ${path.replace(/\s+/g, " ")}`)]
       : []),
     "",
     ...declared.flatMap((text) => [text, ""]),

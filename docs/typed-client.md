@@ -50,6 +50,45 @@ Never put an API key in code that a browser runs: everyone who opens the page ca
 `workspaceId` can be a function, `() => currentWorkspace`, for a page where the user switches workspace. One call can name
 another: `api.get("/api/notes", { workspaceId: other })`.
 
+### Sign in, switch workspace, make an API key
+
+A page on the app's own address, in an app with core-auth, multi-workspace and public-api-keys. The browser keeps the session.
+`/api/auth/login` needs core-auth's setting `authProfile` on `paid`; with the default, people sign in with a code by email, and that
+route answers `PASSWORDS_DISABLED`.
+
+```ts
+import { createClient } from "./client/api";
+
+let workspaceId = "";
+const api = createClient({ workspaceId: () => workspaceId });
+
+export async function signIn(email: string, password: string): Promise<string | undefined> {
+  const answer = await api.post("/api/auth/login", { body: { email, password } });
+  if (!answer.ok && answer.error.code === "TWO_FACTOR_REQUIRED") {
+    // Ask for the code, then POST /api/auth/two-factor/verify with it and this challenge.
+    return (answer.error.body as { twoFactor: { challenge: string } }).twoFactor.challenge;
+  }
+  if (!answer.ok) throw new Error(answer.error.message);
+  const mine = await api.get("/api/workspaces");
+  if (mine.ok) workspaceId = mine.data.workspaces[0]?.id ?? "";
+}
+
+/** From here on every call is about the other workspace. */
+export function switchWorkspace(id: string): void {
+  workspaceId = id;
+}
+
+/** The key is shown once: `rawKey` is null when a request with the same Idempotency-Key is repeated. */
+export async function makeKey(name: string): Promise<string | null> {
+  const made = await api.post("/api/api-keys", { body: { name, role: "member", scopes: ["read"] } });
+  if (!made.ok) throw new Error(made.error.message);
+  return made.data.rawKey;
+}
+```
+
+A script on a server then uses that key, which has its own workspace:
+`createClient({ baseUrl: "https://app.example.com", apiKey: process.env.APP_API_KEY })`.
+
 ## Keep the types up to date
 
 `npm run add-entity` and `npm run upgrade -- --apply` write the types again. After you change `openapi.json` yourself, run:
@@ -65,16 +104,23 @@ npm run client
 The types are as good as `openapi.json`:
 
 - **A route you add** is not in it. Describe it there (path, input, answers), then run `npm run client`.
-- **Some bricks do not describe their routes yet**, `/api/workspaces` among them. The first lines of
-  `client/api.types.ts` list their paths. Call them with `request`, and say what you expect; nothing checks it:
+- **These bricks describe all of it**, what a route takes and what it answers: core-auth (its own routes; those of the sign-in
+  library behind `/api/auth/*` are not listed), multi-workspace, public-api-keys, rbac-policy, subscription-plans and
+  checkout-gateway.
+- **Some other bricks describe their routes and not the answers.** Paths and query parameters are typed, and so is the input where
+  the brick declares it. The answer is `Record<string, unknown>`: check what you read. The brick's page in
+  [bricks](bricks/README.md) says what it is.
+- **The rest do not describe their routes yet**, `/api/wallet` among them. The first lines of `client/api.types.ts` list their
+  paths. Call them with `request`, and say what you expect; nothing checks it:
 
   ```ts
-  type Made = { workspace: { id: string } };
-  const made = await api.request<Made>("POST", "/api/workspaces", { body: { name: "Acme" } });
+  type Wallet = { currentBalance: number };
+  const wallet = await api.request<Wallet>("GET", "/api/wallet");
   ```
 
-- **A brick's described route** has typed paths and query parameters, and typed input where the brick declares it. Its
-  answer is `Record<string, unknown>`: check what you read. The brick's page in [bricks](bricks/README.md) says what it is.
+- **A route that another service calls**, such as a payment provider's webhook, is left out: it wants that service's signature.
+
+An app made with older bricks gets these types when it takes the newer ones with `npm run upgrade -- --apply`.
 
 The client sends and reads JSON. Use `fetch` for a file upload, a download or a stream.
 

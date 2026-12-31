@@ -211,10 +211,11 @@ describe("compose", () => {
     // Story 14.8: multi-workspace 2.2.0 (its migration 0003, which moves the later ones up by one) moves both again.
     // Story 15.11: openapi.json describes answers, errors, placeholders and the workspace header, so both hashes move.
     // Story 14.46: multi-workspace 3.0.0 (a version bump only, no migration) changes project.json and the entry, so both hashes move.
-    expect(await computeBuildHash(files)).toBe("e9475aeff3654903dbcf3e88aba4207486a83c0f9979ec458734a8225af8fe22");
+    // Story 15.12: openapi.json says what multi-workspace's routes take and answer, so both hashes move.
+    expect(await computeBuildHash(files)).toBe("e9be14230fc6a8ee354e306e75d30270bd2ae46c12d17ca76215b7e24f005274");
     const two = assemble(TWO_BRICK_BLUEPRINT, catalog);
     if (!two.ok) throw new Error(two.errors.join("; "));
-    expect(await computeBuildHash(two.files)).toBe("19ac5704993a25c6b8b6b35bb37e81cc030fe76fa66586ad5d1fcc032bb4fcdd");
+    expect(await computeBuildHash(two.files)).toBe("74c7d447d86dc10a864eb80ce30ea11d76d073d7080526a39a9765139a9405b5");
   });
 
   test.each([

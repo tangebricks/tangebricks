@@ -138,8 +138,10 @@ describe("the types", () => {
     expect(types).toBe(apiTypes(JSON.parse(files["openapi.json"]!)));
     expect(types).toContain('"/api/api-keys": {');
     expect(types).toContain('role?: "member" | "admin";');
-    expect(types).not.toContain('"/api/workspaces": {');
-    expect(types).toContain("//   /api/workspaces\n");
+    // credit-wallet declares no routes, so the app only knows their prefix.
+    expect(catalog.bricks["credit-wallet"]!.manifest.httpRoutes).toBeUndefined();
+    expect(types).not.toContain('"/api/wallet": {');
+    expect(types).toContain("//   /api/wallet\n");
     expect(JSON.parse(files["package.json"]!).scripts).toMatchObject({
       client: "node scripts/api-client.mjs",
       typecheck: "node scripts/api-client.mjs --check && tsc --noEmit",
@@ -153,6 +155,78 @@ describe("the types", () => {
     const bad = typeErrors("app", types, `${use}await api.post("/api/api-keys", { body: { name: "ci", role: "owner" } });\nexport {};\n`);
     expect(bad).toEqual([expect.stringMatching(/^TS2322 use\.ts: Type '"owner"'/)]);
   }, 120_000);
+});
+
+describe("the routes of the bricks (story 15.12)", () => {
+  const types = app()[API_TYPES]!;
+  const head = 'import { createClient } from "./client/api";\nconst api = createClient({ workspaceId: "w" });\n';
+
+  test("what a route takes and answers is typed: sign-in, workspaces, API keys and plans", () => {
+    const use = `${head}
+const made = await api.post("/api/workspaces", { body: { name: "Acme" } });
+if (made.ok) { const id: string = made.data.workspace.id; const role: "owner" = made.data.workspace.role; console.log(id, role); }
+const invites = await api.get("/api/workspaces/{id}/invites", { path: { id: "w" } });
+if (invites.ok) for (const { id, token } of invites.data.invites) { const name: string = id; const link: string | null = token; console.log(name, link); }
+const gone = await api.delete("/api/workspaces/{id}/invites/{token}", { path: { id: "w", token: "invite_1" } });
+if (gone.ok) console.log("id" in gone.data ? gone.data.id : gone.data.token);
+const key = await api.post("/api/api-keys", { body: { name: "ci" } });
+if (key.ok) { const once: string | null = key.data.rawKey; console.log(once); }
+const plan = await api.get("/api/subscriptions/current");
+if (plan.ok) { const status: "active" | "past_due" | "canceled" | "trialing" = plan.data.subscription.status; console.log(status); }
+await api.post("/api/auth/logout");
+await api.post("/api/subscriptions/cancel");
+await api.post("/api/subscriptions/cancel", { body: { immediately: true } });
+`;
+    expect(typeErrors("bricks", types, use)).toEqual([]);
+  }, 120_000);
+
+  test("the guide's example of a session, a workspace switch and an API key compiles", () => {
+    const guide = readFileSync(join(repoRoot, "docs/typed-client.md"), "utf8").replaceAll("\r\n", "\n");
+    const code = /### Sign in, switch workspace, make an API key\n[\s\S]*?```ts\n([\s\S]*?)```/.exec(guide)![1]!;
+    expect(code).toContain("switchWorkspace");
+    expect(typeErrors("guide", types, code)).toEqual([]);
+  }, 60_000);
+
+  test.each([
+    ["a body where the route takes none", 'await api.post("/api/auth/logout", { body: { all: true } });', /^TS2353 .*'body' does not exist/],
+    ["a null used as text", 'const a = await api.post("/api/api-keys", { body: { name: "ci" } }); if (a.ok) a.data.rawKey.length;', /^TS18047 /],
+    [
+      "an answer's field that does not exist",
+      'const a = await api.get("/api/workspaces"); if (a.ok) a.data.workspaces[0]?.owner;',
+      /^TS2551 .*'owner' does not exist|^TS2339 /,
+    ],
+    ["a webhook of a payment provider", 'await api.post("/api/plans/webhook", { body: {} });', /^TS2345 /],
+  ])(
+    "%s fails the type check",
+    (_name, line, error) => expect(typeErrors("bricks-bad", types, `${head}${line}\nexport {};\n`)).toEqual([expect.stringMatching(error)]),
+    60_000,
+  );
+
+  test("a webhook is left out and named, also when it is all a path has", () => {
+    expect(types).not.toContain('"/api/plans/webhook"');
+    expect(types).toContain("// Not here, because another service calls them (a payment provider, for example):\n//   /api/plans/webhook\n");
+    const done = { responses: { "200": { description: "Done" } } };
+    const text = apiTypes({
+      paths: { "/api/a": { get: done, post: { ...done, "x-px-exempt": "webhook" } }, "/api/b": { post: { ...done, "x-px-exempt": "self" } } },
+    });
+    expect(text).toContain("//   /api/a\n");
+    expect(text).toMatch(/"\/api\/a": \{\n\s+get: /);
+    expect(text).toContain('"/api/b": {');
+  });
+
+  test("a brick that says nothing about answers or bodies gets the types it had", () => {
+    const operation = {
+      "x-px-brick": "old",
+      responses: { "2XX": { content: { "application/json": { schema: { type: "object", additionalProperties: true } } } } },
+    };
+    const text = apiTypes({
+      paths: { "/api/old": { post: operation }, "/api/new": { post: { ...operation, "x-px-body": "none", responses: { "204": {} } } } },
+    });
+    const [old = "", now = ""] = text.slice(text.indexOf("interface ApiRoutes")).split('"/api/new": {');
+    expect(old).toContain("does not say what this route takes. */\n      body?: unknown;\n      answer: Record<string, unknown>;");
+    expect(now).not.toContain("body");
+    expect(now).toContain("answer: undefined;");
+  });
 });
 
 describe("a call", () => {
@@ -169,7 +243,7 @@ if (all.ok && every.ok) { const total: number = all.data.total; console.log(tota
 await api.patch("/api/notes/{id}", { path: { id: "1" }, body: { done: true }, workspaceId: "other" });
 const gone = await api.delete("/api/notes/{id}", { path: { id: "1" } });
 if (gone.ok) { const yes: true = gone.data.deleted; console.log(yes); }
-const other = await api.request<{ id: string }>("POST", "/api/workspaces", { body: { name: "x" } });
+const other = await api.request<{ id: string }>("POST", "/api/mine", { body: { name: "x" } });
 if (other.ok) console.log(other.data.id);
 `;
     expect(typeErrors("good", types, use)).toEqual([]);

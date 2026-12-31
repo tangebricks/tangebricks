@@ -20,6 +20,8 @@
 
 ### Added
 
+- The manifest says what each route takes and what it answers (`httpRoutes`, with the new `answers`), so the app's [typed
+  client](../../docs/typed-client.md) covers them. No route behaves differently (story 15.12).
 - `stopped_reason` on a listed key: `membership_ended`, `creator_role`, `creator_two_factor` or `null`.
 - `ApiKeyService.checkKey`, which says why a key is refused. `authenticate` and `validateKey` answer `null` for every
   refused key, as before.

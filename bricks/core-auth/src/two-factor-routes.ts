@@ -36,8 +36,8 @@ export interface TwoFactorRoutesOptions {
   backgroundOf: (c: Context<AuthAppEnv>) => ((task: Promise<unknown>) => void) | undefined;
 }
 
-const CodeBody = z.object({ code: z.string().min(6).max(40) });
-const VerifyBody = CodeBody.extend({ challenge: z.string().min(1).max(100) });
+export const CodeBody = z.object({ code: z.string().min(6).max(40) });
+export const VerifyBody = CodeBody.extend({ challenge: z.string().min(1).max(100) });
 
 const NEEDS_CODE = "enter the code from your authenticator app, or a recovery code";
 
@@ -155,7 +155,6 @@ export function registerTwoFactorRoutes(router: Hono<AuthAppEnv>, options: TwoFa
   const notOn = (c: Context<AuthAppEnv>) => c.json({ error: { code: "TWO_FACTOR_OFF", message: "two-factor sign-in is not on" } }, 409);
   const alreadyOn = (c: Context<AuthAppEnv>) => c.json({ error: { code: "TWO_FACTOR_ON", message: "two-factor sign-in is already on" } }, 409);
   const needsCode = (c: Context<AuthAppEnv>) => c.json({ error: { code: "VALIDATION_ERROR", message: NEEDS_CODE } }, 400);
-  const codeOf = async (c: Context<AuthAppEnv>) => CodeBody.safeParse(await c.req.json().catch(() => null)).data?.code;
 
   router.get("/auth/two-factor", requireAuth, async (c) => {
     const current = c.get("authSession");
@@ -196,7 +195,7 @@ export function registerTwoFactorRoutes(router: Hono<AuthAppEnv>, options: TwoFa
   router.post("/auth/two-factor/enable", requireAuth, requireStepUp("turning on two-factor sign-in", [emailProven, ...STEP_UP_CHECKS]), async (c) => {
     const current = c.get("authSession");
     if (!current) return noSession(c);
-    const text = await codeOf(c);
+    const text = CodeBody.safeParse(await c.req.json().catch(() => null)).data?.code;
     if (!text) return needsCode(c);
     const db = c.env.DB;
     const { userId } = current;
@@ -237,9 +236,8 @@ export function registerTwoFactorRoutes(router: Hono<AuthAppEnv>, options: TwoFa
   });
 
   /** Uses up one code of the signed-in user; the refusal to answer with, or null. */
-  const codeRefusal = async (c: Context<AuthAppEnv>, userId: string, email: string): Promise<Response | null> => {
+  const codeRefusal = async (c: Context<AuthAppEnv>, userId: string, email: string, text: string | undefined): Promise<Response | null> => {
     if (!(await twoFactorOn(c.env.DB, userId))) return notOn(c);
-    const text = await codeOf(c);
     if (!text) return needsCode(c);
     return useCodeOrRefuse(c, options, { id: userId, email }, text);
   };
@@ -248,7 +246,8 @@ export function registerTwoFactorRoutes(router: Hono<AuthAppEnv>, options: TwoFa
   router.post("/auth/two-factor/disable", requireAuth, requireStepUp("turning off two-factor sign-in"), async (c) => {
     const current = c.get("authSession");
     if (!current) return noSession(c);
-    const refused = await codeRefusal(c, current.userId, current.email);
+    const body = CodeBody.safeParse(await c.req.json().catch(() => null));
+    const refused = await codeRefusal(c, current.userId, current.email, body.data?.code);
     if (refused) return refused;
     // Off already, by another request: what was connected since stays.
     const stillOn = { sql: 'EXISTS (SELECT 1 FROM "two_factor" WHERE "userId" = ? AND "enabledAt" IS NOT NULL)', values: [current.userId] };
@@ -263,7 +262,8 @@ export function registerTwoFactorRoutes(router: Hono<AuthAppEnv>, options: TwoFa
   router.post("/auth/two-factor/recovery-codes", requireAuth, requireStepUp("making new recovery codes"), async (c) => {
     const current = c.get("authSession");
     if (!current) return noSession(c);
-    const refused = await codeRefusal(c, current.userId, current.email);
+    const body = CodeBody.safeParse(await c.req.json().catch(() => null));
+    const refused = await codeRefusal(c, current.userId, current.email, body.data?.code);
     if (refused) return refused;
     const recovery = await newRecoveryCodes(current.userId);
     const saved = await c.env.DB.prepare('UPDATE "two_factor" SET "recoveryCodes" = ? WHERE "userId" = ? AND "enabledAt" IS NOT NULL')

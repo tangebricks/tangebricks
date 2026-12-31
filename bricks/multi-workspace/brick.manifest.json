@@ -136,6 +136,811 @@
       "reason": "checks a workspace permission from the membership row the route read (these routes are not behind the workspace middleware)"
     }
   ],
+  "httpRoutes": [
+    {
+      "method": "GET",
+      "path": "/workspaces",
+      "operationId": "read_workspaces",
+      "summary": "The workspaces the caller is a member of",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "workspaces": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "ownerId": {
+                      "type": "string"
+                    },
+                    "suspended": {
+                      "type": "boolean"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "owner",
+                        "admin",
+                        "member"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "ownerId",
+                    "suspended",
+                    "createdAt",
+                    "role"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "workspaces"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/workspaces",
+      "operationId": "add_workspace",
+      "summary": "Create a workspace that the caller owns",
+      "exempt": "self",
+      "body": {
+        "from": "CreateWorkspaceSchema",
+        "required": true,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          "required": [
+            "name"
+          ]
+        }
+      },
+      "answers": {
+        "201": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "workspace": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "ownerId": {
+                    "type": "string"
+                  },
+                  "suspended": {
+                    "const": false
+                  },
+                  "role": {
+                    "const": "owner"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "ownerId",
+                  "suspended",
+                  "role"
+                ]
+              }
+            },
+            "required": [
+              "workspace"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/workspaces/invites/:token/accept",
+      "operationId": "accept_invite",
+      "summary": "Join a workspace with an invite",
+      "exempt": "self",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "workspaceId": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "owner",
+                  "admin",
+                  "member"
+                ]
+              }
+            },
+            "required": [
+              "workspaceId",
+              "role"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/workspaces/invites/mine",
+      "operationId": "read_own_invites",
+      "summary": "The open invites sent to the caller's verified email",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "invites": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string",
+                      "description": "Accepts the invite"
+                    },
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "owner",
+                        "admin",
+                        "member"
+                      ]
+                    },
+                    "email": {
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "type": [
+                        "string",
+                        "number"
+                      ],
+                      "description": "UTC text. A number (Unix seconds or milliseconds) only where the app keeps this table itself and stores one"
+                    },
+                    "expiresAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Null: it does not expire"
+                    },
+                    "workspace": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "token",
+                    "role",
+                    "email",
+                    "createdAt",
+                    "expiresAt",
+                    "workspace"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "invites"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/workspaces/:id",
+      "operationId": "read_workspace",
+      "summary": "One workspace of the caller",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "workspace": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "ownerId": {
+                    "type": "string"
+                  },
+                  "suspended": {
+                    "type": "boolean"
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "owner",
+                      "admin",
+                      "member"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "ownerId",
+                  "suspended",
+                  "createdAt",
+                  "role"
+                ]
+              }
+            },
+            "required": [
+              "workspace"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/workspaces/:id",
+      "operationId": "remove_workspace",
+      "summary": "Delete a workspace and its data",
+      "permission": "workspace.delete",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "deleted": {
+                "const": true
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "deleted",
+              "id"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/workspaces/:id/invites",
+      "operationId": "add_invite",
+      "summary": "Make an invite that works once",
+      "permission": "invites.create",
+      "body": {
+        "from": "InviteSchema",
+        "required": false,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "role": {
+              "default": "member",
+              "type": "string",
+              "enum": [
+                "owner",
+                "admin",
+                "member"
+              ]
+            },
+            "email": {
+              "type": "string",
+              "maxLength": 254
+            },
+            "expiresInSeconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 7776000
+            }
+          }
+        }
+      },
+      "answers": {
+        "201": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "description": "Accepts the invite"
+              },
+              "workspaceId": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "owner",
+                  "admin",
+                  "member"
+                ]
+              },
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "expiresAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Null: it does not expire"
+              }
+            },
+            "required": [
+              "token",
+              "workspaceId",
+              "role",
+              "email",
+              "expiresAt"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/workspaces/:id/members/:userId",
+      "operationId": "remove_member",
+      "summary": "Remove a member, or leave the workspace",
+      "permission": "members.remove",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "removed": {
+                "const": true
+              },
+              "userId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "removed",
+              "userId"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/workspaces/:id/members",
+      "operationId": "read_members",
+      "summary": "The members of a workspace",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "members": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "userId": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "owner",
+                        "admin",
+                        "member"
+                      ]
+                    },
+                    "joinedAt": {
+                      "type": [
+                        "string",
+                        "number",
+                        "null"
+                      ],
+                      "description": "UTC text. A number (Unix seconds or milliseconds) only where the app keeps this table itself and stores one; null where it keeps no such time"
+                    }
+                  },
+                  "required": [
+                    "userId",
+                    "role",
+                    "joinedAt"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "members"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/workspaces/:id",
+      "operationId": "rename_workspace",
+      "summary": "Rename a workspace",
+      "permission": "workspace.rename",
+      "body": {
+        "from": "CreateWorkspaceSchema",
+        "required": true,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          "required": [
+            "name"
+          ]
+        }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "workspace": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "ownerId": {
+                    "type": "string"
+                  },
+                  "suspended": {
+                    "const": false
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "owner",
+                      "admin",
+                      "member"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "ownerId",
+                  "suspended",
+                  "createdAt",
+                  "role"
+                ]
+              }
+            },
+            "required": [
+              "workspace"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/workspaces/:id/two-factor",
+      "operationId": "read_workspace_two_factor_rule",
+      "summary": "Who has to use two-factor sign-in in a workspace",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "rule": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "admins",
+                  "everyone"
+                ]
+              }
+            },
+            "required": [
+              "rule"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/workspaces/:id/two-factor",
+      "operationId": "set_workspace_two_factor_rule",
+      "summary": "Set who has to use two-factor sign-in in a workspace",
+      "permission": "workspace.set_two_factor",
+      "body": {
+        "from": "TwoFactorRuleSchema",
+        "required": true,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "rule": {
+              "type": "string",
+              "enum": [
+                "off",
+                "admins",
+                "everyone"
+              ]
+            },
+            "stopApiKeys": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "rule"
+          ]
+        }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "rule": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "admins",
+                  "everyone"
+                ]
+              }
+            },
+            "required": [
+              "rule"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/workspaces/:id/members/:userId",
+      "operationId": "set_member_role",
+      "summary": "Set the role of a member below the caller's own",
+      "permission": "members.set_role",
+      "body": {
+        "from": "SetRoleSchema",
+        "required": true,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "role": {
+              "type": "string",
+              "enum": [
+                "owner",
+                "admin",
+                "member"
+              ]
+            }
+          },
+          "required": [
+            "role"
+          ]
+        }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "userId": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "owner",
+                  "admin",
+                  "member"
+                ]
+              }
+            },
+            "required": [
+              "userId",
+              "role"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/workspaces/:id/invites",
+      "operationId": "read_invites",
+      "summary": "The unused invites of a workspace (owner or admin)",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "invites": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "Names the invite, to revoke it. It cannot be used to join"
+                    },
+                    "token": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Accepts the invite. Null when the invite's role is above the caller's own"
+                    },
+                    "workspaceId": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "owner",
+                        "admin",
+                        "member"
+                      ]
+                    },
+                    "email": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "createdBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": [
+                        "string",
+                        "number"
+                      ],
+                      "description": "UTC text. A number (Unix seconds or milliseconds) only where the app keeps this table itself and stores one"
+                    },
+                    "expiresAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Null: it does not expire"
+                    },
+                    "expired": {
+                      "type": "boolean"
+                    },
+                    "revoked": {
+                      "type": "boolean",
+                      "description": "Its maker can no longer grant it, so it cannot be accepted"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "token",
+                    "workspaceId",
+                    "role",
+                    "email",
+                    "createdBy",
+                    "createdAt",
+                    "expiresAt",
+                    "expired",
+                    "revoked"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "invites"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/workspaces/:id/invites/:token",
+      "operationId": "revoke_invite",
+      "summary": "Delete an unused invite, named by its token or its id",
+      "permission": "invites.revoke",
+      "answers": {
+        "200": {
+          "schema": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "revoked": {
+                    "const": true
+                  },
+                  "token": {
+                    "type": "string",
+                    "description": "When the path named the invite by its token"
+                  }
+                },
+                "required": [
+                  "revoked",
+                  "token"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "revoked": {
+                    "const": true
+                  },
+                  "id": {
+                    "type": "string",
+                    "description": "When the path named the invite by its id"
+                  }
+                },
+                "required": [
+                  "revoked",
+                  "id"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
   "worker": {
     "package": "@tangebricks/multi-workspace",
     "routes": [

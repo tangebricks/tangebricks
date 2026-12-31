@@ -1,6 +1,6 @@
 import { entityOpenApi, errorAnswer, parseEntities, workspaceHeaderParameter } from "@tangebricks/sdk";
 import type { Entity, EntityApiContext } from "@tangebricks/sdk";
-import type { Blueprint, BrickManifestFile, Catalog } from "./schemas.ts";
+import type { Blueprint, BrickManifestFile, Catalog, HttpRouteDeclaration } from "./schemas.ts";
 import { resolveDeclaredRoutes } from "./declared-routes.ts";
 import type { ResolvedRoute } from "./declared-routes.ts";
 
@@ -223,17 +223,32 @@ function declaredOperation(brickId: string, resolved: ResolvedRoute): Record<str
     ...(route.exempt ? { "x-px-exempt": route.exempt } : {}),
     ...(route.tool === false ? { "x-px-tool": false } : {}),
     ...(route.idempotencyKey ? { "x-px-idempotency-key": route.idempotencyKey } : {}),
+    // Story 15.12: said, so that the typed client does not offer a body the route would not read.
+    ...(route.answers && !route.body && route.method !== "GET" ? { "x-px-body": "none" } : {}),
     security,
     ...(parameters.length > 0 ? { parameters } : {}),
     ...(route.body ? { requestBody: { required: route.body.required, content: { "application/json": { schema: structuredClone(route.body.schema) } } } } : {}),
-    responses: {
+    responses: { ...successAnswers(route), default: errorAnswer() },
+  };
+}
+
+/** Story 15.12: the declared answers by status, or one open answer for a route that declares none. */
+function successAnswers(route: HttpRouteDeclaration): Record<string, unknown> {
+  if (route.answers === undefined)
+    return {
       "2XX": {
         description: "The route's JSON answer, with a status of its own",
         content: { "application/json": { schema: { type: "object", additionalProperties: true } } },
       },
-      default: errorAnswer(),
-    },
-  };
+    };
+  return Object.fromEntries(
+    Object.entries(route.answers).map(([status, { schema }]) => [
+      status,
+      schema === undefined
+        ? { description: "Done, with no body" }
+        : { description: "Done", content: { "application/json": { schema: structuredClone(schema) } } },
+    ]),
+  );
 }
 
 /**

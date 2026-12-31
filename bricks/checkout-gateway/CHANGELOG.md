@@ -30,6 +30,8 @@
 
 - The permission `checkout-gateway/sessions.create` for `POST /checkout/sessions`. Every member has it, as before.
 - A session keeps who started it (`customer_id`) also when no payment provider is set. No migration.
+- The manifest says what each of the five routes takes and what it answers (`httpRoutes`, with the new `answers`), so the app's
+  [typed client](../../docs/typed-client.md) covers them. None of them becomes an MCP tool that was not one (story 15.12).
 
 ### Not changed
 

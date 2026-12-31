@@ -8,7 +8,7 @@
 | :-- | :-- | :-- | :-- |
 | [audit-trail](audit-trail.md) | Audit Trail & Compliance Ledger | production | 32 cases over 5 routes, 0 failures |
 | [binary-assets](binary-assets.md) | Binary Asset Pipeline | beta | 48 cases over 6 routes, 0 failures |
-| [checkout-gateway](checkout-gateway.md) | Multi-Gateway Checkout & Taxes | beta | 50 cases over 7 routes, 0 failures |
+| [checkout-gateway](checkout-gateway.md) | Multi-Gateway Checkout & Taxes | beta | 37 cases over 5 routes, 0 failures |
 | [core-auth](core-auth.md) | Core Authentication | production | 198 cases over 33 routes, 0 failures |
 | [credit-wallet](credit-wallet.md) | Ledger & Credit Wallet | beta | 92 cases over 14 routes, 0 failures |
 | [cron-alarms](cron-alarms.md) | Cron & Distributed Alarms | beta | 53 cases over 6 routes, 0 failures |
