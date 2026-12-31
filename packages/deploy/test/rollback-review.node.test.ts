@@ -69,6 +69,58 @@ describe("reviewRollbackSchema", () => {
     expect(review.note).toMatch(/code-only rollback is refused/);
   });
 
+  describe("a field with a CHECK that Studio added (story 14.15)", () => {
+    const amount = `ALTER TABLE "ent_notes" ADD COLUMN "fee" INTEGER CHECK (typeof("fee") IN ('integer', 'null'));`;
+    const currency = `ALTER TABLE "ent_notes" ADD COLUMN "fee__currency" TEXT CHECK ("fee__currency" IN ('INR', 'USD') AND (("fee" IS NULL) = ("fee__currency" IS NULL)));`;
+    const due = `ALTER TABLE "ent_notes" ADD COLUMN "due" TEXT CHECK ("due" IS date("due"));`;
+    const allowed = (added: Record<string, string>, before: Record<string, string> = BASE) =>
+      reviewRollbackSchema(side({ ...before, ...added }), side(before)).codeOnlyAllowed;
+
+    test("does not stop older code, which never writes the new column", () => {
+      expect(
+        allowed({
+          "9004_add_column__notes_due.sql": due,
+          "9004_add_column__notes_body.2.sql": `ALTER TABLE "ent_notes" ADD COLUMN "body" TEXT CHECK (length("body") <= 20000);`,
+          "9004_add_column__notes_parent.sql": `ALTER TABLE "ent_notes" ADD COLUMN "parent" TEXT CHECK (length("parent") = 36);`,
+          "9004_add_column__notes_fee.sql": amount,
+          "9004_add_column__notes_fee__currency.sql": currency,
+        }),
+      ).toBe(true);
+    });
+
+    test("the currency of an amount that was there before does: older code writes the amount without it", () => {
+      expect(allowed({ "9004_add_column__notes_fee__currency.sql": currency })).toBe(false);
+      expect(allowed({ "9004_add_column__notes_fee__currency.sql": currency }, { ...BASE, "9004_add_column__notes_fee.sql": amount })).toBe(false);
+      const plain = `ALTER TABLE "ent_notes" ADD COLUMN "fee" INTEGER DEFAULT 5;`;
+      expect(allowed({ "9004_add_column__notes_fee.sql": plain, "9004_add_column__notes_fee__currency.sql": currency })).toBe(false);
+      const other = { "9004_add_column__tasks_fee.sql": amount.replace("ent_notes", "ent_tasks") };
+      expect(allowed({ ...other, "9004_add_column__notes_fee__currency.sql": currency })).toBe(false);
+    });
+
+    test.each([
+      ["another migration's name", "0002_custom.sql", due],
+      ["another column's name", "9004_add_column__notes_day.sql", due],
+      ["another table", "9004_add_column__notes_due.sql", due.replace("ent_notes", "ent_tasks")],
+      ["a CHECK that reads another column", "9004_add_column__notes_due.sql", due.replace(`date("due")`, `date("title")`)],
+      ["a longer CHECK", "9004_add_column__notes_due.sql", due.replace(`date("due"))`, `date("due") AND "title" IS NOT NULL)`)],
+      ["a CHECK that NULL fails", "9004_add_column__notes_due.sql", `ALTER TABLE "ent_notes" ADD COLUMN "due" TEXT CHECK ("due" IS NOT NULL);`],
+      ["a required column", "9004_add_column__notes_due.sql", due.replace("TEXT CHECK", "TEXT NOT NULL CHECK")],
+      ["a default", "9004_add_column__notes_due.sql", due.replace(";", " DEFAULT 'x';")],
+      ["a statement after it", "9004_add_column__notes_due.sql", `${due}\nDELETE FROM "ent_notes";`],
+    ])("everything else stays refused: %s", (_what, name, sql) => {
+      expect(allowed({ [name]: sql })).toBe(false);
+    });
+  });
+
+  test("the same name with other SQL is another migration (story 14.15)", () => {
+    const [target, current] = ["CREATE TABLE extra (id TEXT);", "ALTER TABLE orders RENAME COLUMN note TO memo;"].map((sql) =>
+      side({ ...BASE, "9900_custom_migration.sql": sql }),
+    );
+    expect(reviewRollbackSchema(current!, target!)).toMatchObject({ rollbackAllowed: false, targetMigrationsMissing: ["9900_custom_migration.sql"] });
+    expect(reviewRollbackSchema({ ...current!, appliedMigrationSql: BASE }, target!).codeOnlyAllowed).toBe(false);
+    expect(reviewRollbackSchema(target!, target!).codeOnlyAllowed).toBe(true);
+  });
+
   test("a migration whose SQL is not on record cannot be shown to only add", () => {
     const review = reviewRollbackSchema({ appliedMigrations: [...Object.keys(BASE), "0002_x.sql"], appliedMigrationSql: BASE }, side(BASE));
     expect(review.codeOnlyAllowed).toBe(false);

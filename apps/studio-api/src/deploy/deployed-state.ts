@@ -16,7 +16,7 @@ export interface PersistedDeployedState {
   secretRefs?: Record<string, string>;
   appliedMigrations?: string[];
   appliedMigrationSql?: Record<string, string>;
-  /** The SQL of field changes that deploys began to run since this was recorded, by name: one of those deploys may have failed. */
+  /** The SQL of field changes and custom migrations that deploys began to run since this was recorded, by name: one of those deploys may have failed. */
   fieldChangesTried?: Record<string, string>;
   /** Story 14.44: the entity tables as the database had them when Studio last had to read them, and what had run by then. */
   tablesRead?: { migrations: string[]; tables: Record<string, string> };

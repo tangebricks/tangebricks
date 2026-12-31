@@ -105,6 +105,22 @@ describe("exportOmit: columns a privacy export leaves out (story 14.17)", () => 
     expect(parse(omit()).success).toBe(false);
   });
 
+  test("no brick exports a column that is named as an encrypted value or a hash, or a hashed SCIM token (story 14.15)", () => {
+    const exported: string[] = [];
+    const omitted: string[] = [];
+    for (const [id, brick] of Object.entries(catalog.bricks)) {
+      const tables = columnsOf(brick.manifest.migrations.map((path) => brick.files[path] ?? ""));
+      for (const [table, rule] of Object.entries(brick.manifest.privacy?.tables ?? {})) {
+        if (!rule.export) continue;
+        const left = new Set(rule.exportOmit?.map(({ column }) => column));
+        for (const column of tables.get(table) ?? [])
+          if (/sealed|cipher|_hash$|^iv_|^scim_token$/.test(column)) (left.has(column) ? omitted : exported).push(`${id}: ${table}.${column}`);
+      }
+    }
+    expect(exported).toEqual([]);
+    expect(omitted).toContain("integration-connections: int_connections.sealed_credentials");
+  });
+
   test("an app without such a column gets the export it had", () => {
     // Story 14.47: multi-workspace's own rule for the invites' token is taken away here.
     const with_ = emit([{ column: "cost_micro", reason: REASON }], false);

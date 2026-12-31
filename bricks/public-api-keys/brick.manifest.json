@@ -502,7 +502,13 @@
       "key_api_keys": {
         "subject": "workspace",
         "erase": "delete",
-        "export": true
+        "export": true,
+        "exportOmit": [
+          {
+            "column": "key_hash",
+            "reason": "The value the app recognises the key by. The key itself is not kept"
+          }
+        ]
       }
     }
   }

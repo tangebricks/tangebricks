@@ -3,6 +3,7 @@ import { recordRestorePoint } from "../restore-points.ts";
 import { recordDeploymentStep, recordOnEnvironment } from "../unrecorded-deployment.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
 import { recordedAfter } from "../recorded-after.ts";
+import { accountAsSeen } from "../audit-details.ts";
 import { recordStudioAuditLog } from "../auth.ts";
 import type { StudioCaller } from "../auth.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
@@ -10,7 +11,7 @@ import { changedUploadSecrets } from "../deploy-secrets.ts";
 import { composedBundleParts, kitRecordOf, promotedKitHash } from "../deploy-kits.ts";
 import type { DeployContext } from "./context.ts";
 import type { PersistedDeployedState } from "./deployed-state.ts";
-import { noteFieldChanges } from "./deployed-state-writes.ts";
+import { noteMigrations } from "./deployed-state-writes.ts";
 import { enrichEnvironmentWithDriftAndHistory } from "./environment-status.ts";
 import { planMustFit } from "./account-tables.ts";
 import type { Confirmed } from "./account-tables.ts";
@@ -36,6 +37,8 @@ interface Execution {
   actionOverride?: "apply" | "promote";
   promotedFromEnv?: DeployEnvName;
   reusedCachedBuild?: boolean;
+  /** Whether the caller sees the name of the account (seesPrivateDetails). */
+  privateDetails: boolean;
   move?: Confirmed; // a sandbox moved here: what its body confirms
 }
 
@@ -206,7 +209,9 @@ async function deployHeldEnvironment(params: Execution, claim: EnvironmentClaim,
       onPreMigrationBookmark: async ({ databaseId, bookmark }) => recordRestorePoint(db, { orgId, project, envName, deployId, databaseId, bookmark }),
       onDatabaseRead: async (live) => {
         await planMustFit(db, ctx, live, params.move);
-        await noteFieldChanges(db, ctx.envRecord, ctx.entityChanges, claim);
+        const ofBuild = new Set(ctx.shipping.assembled.map((m) => m.name)); // their SQL is kept with the build
+        const others = ctx.allMigrations.filter((m) => !ofBuild.has(m.name));
+        await noteMigrations(db, ctx.envRecord, others, claim);
       },
       onStep: async (step) => {
         doneSteps.push({ stepName: step.stepName, action: step.action, resourceName: step.resourceName });
@@ -358,6 +363,7 @@ async function deployHeldEnvironment(params: Execution, claim: EnvironmentClaim,
     history: { action: applyResult.action, reusedCachedBuild, liveWithoutRedeploy: applyResult.liveWithoutRedeploy, noChanges: applyResult.noChanges },
     made: applyResult,
     claim,
+    privateDetails: params.privateDetails,
   });
 
   await stub
@@ -506,6 +512,6 @@ async function deployHeldEnvironment(params: Execution, claim: EnvironmentClaim,
       assembleCount: ctx.assembleCount,
     },
     plan: ctx.plan,
-    environment: enrichedEnvRecord,
+    environment: accountAsSeen(enrichedEnvRecord, params.privateDetails),
   };
 }

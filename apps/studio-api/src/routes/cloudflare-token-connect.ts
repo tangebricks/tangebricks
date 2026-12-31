@@ -203,7 +203,7 @@ async function discardedWhileChecked(
 }
 
 /** A check's report for somebody who may not see the account's name: its sentence says it too, and it can list other accounts. */
-function withoutAccountNames({ accounts: _accounts, ...report }: CloudflareTokenVerificationReport): CloudflareTokenVerificationReport {
+export function withoutAccountNames({ accounts: _accounts, ...report }: CloudflareTokenVerificationReport): CloudflareTokenVerificationReport {
   const seen = accountAsSeen(report, false);
   return {
     ...seen,

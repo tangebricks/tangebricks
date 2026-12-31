@@ -17,6 +17,11 @@
 - Exports `emailReadiness`, `sendWithCloudflare`, `emailBindingOf`, `cloudflareFromName`, `CLOUDFLARE_PROVIDER`, `EMAIL_BINDING`,
   `EMAIL_BINDING_MISSING` and `OUTBOX_ONLY_WARNING`.
 
+### Changed
+
+- A privacy export lists `msg_channels` without `credentials_ciphertext`, the encrypted key of a channel, and
+  `verify_code_hash`, and says so under `$omitted_columns` with the reason. An erasure still deletes the whole row.
+
 ### Security
 
 - hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this

@@ -44,6 +44,7 @@ import type { PlannedOnRecord } from "./account-tables.ts";
 import { planWithReservedNames } from "../reserved-secret-names.ts";
 import { customMigrations } from "./custom-migrations.ts";
 import { entityMigrations } from "./entity-migrations.ts";
+import { stateInAccount } from "./other-account.ts";
 import { isDeployFallbackToken } from "./fallback-token.ts";
 import { promotedRevision } from "./promoted-revision.ts";
 import type { PromotedBuild } from "./promoted-revision.ts";
@@ -70,6 +71,8 @@ export async function buildEnvironmentPlanContext(
     acknowledgeUpgrades?: readonly string[];
     /** Plan for this account and token, which are not the saved ones yet; no environment is bound to them. */
     destination?: DeployTokenMetadata | null;
+    /** The token itself, when it came with the request: it is not stored yet. */
+    destinationToken?: string | undefined;
   },
   deployContext: DeployContext,
 ): Promise<
@@ -98,6 +101,8 @@ export async function buildEnvironmentPlanContext(
       graphs: Record<string, string>;
       configuredSecretValues: Record<string, string>;
       deployedState: PersistedDeployedState;
+      /** Connected to another account, whose database could not be read: some of the migrations may have run there. */
+      databaseNotRead?: true;
       /** Story 6.1: the lock of the build live in this environment (null when nothing is deployed there yet). */
       previousLock: ProjectLock | null;
       /** Story 6.1: the lock of the build this plan deploys. */
@@ -162,7 +167,8 @@ export async function buildEnvironmentPlanContext(
     });
   }
 
-  const envRecord = plannedEnvironment(environments.find((e) => e.envName === envName) ?? null, params.destination, project, envName);
+  const saved = environments.find((e) => e.envName === envName) ?? null;
+  const envRecord = plannedEnvironment(saved, params.destination, project, envName);
   if (!envRecord) {
     return {
       ok: false,
@@ -193,7 +199,6 @@ export async function buildEnvironmentPlanContext(
   if (!shipped.ok) return shipped;
   const { current } = shipped;
 
-  const deployedState: PersistedDeployedState = (envRecord.deployedState as PersistedDeployedState | null) ?? {};
   // Story 6.1: the lock of the build live here now; the new build is assembled and checked against it. A fresh
   // environment has none, so nothing below changes for a first deploy.
   const deployedLock = await deployedLockOf(db, project, envRecord.buildHash);
@@ -344,6 +349,19 @@ export async function buildEnvironmentPlanContext(
     if (refusals.length > 0) return { ok: false, status: 422, error: upgradeRefusalError(refusals) };
   }
 
+  const {
+    state: deployedState,
+    databaseExists,
+    databaseNotRead,
+  } = await stateInAccount({
+    env,
+    deploy: deployContext.appOptions.deploy,
+    saved,
+    planned: envRecord,
+    token: params.destinationToken,
+    assembled: assembledMigrations,
+  });
+
   // The field changes: from what this environment's database has to the entities that ship
   const shipping = { next: current.state.entities ?? [], assembled: assembledMigrations };
   const evolved = await entityMigrations({ record: deployedState, ...shipping });
@@ -471,7 +489,7 @@ export async function buildEnvironmentPlanContext(
     currentBuildHash: envRecord.buildHash,
     currentCodeHash: envRecord.codeHash,
     currentGraphHash: envRecord.graphHash,
-    databaseExists: envRecord.deployedRev !== null && envRecord.deployedRev !== undefined,
+    databaseExists: databaseExists ?? (envRecord.deployedRev !== null && envRecord.deployedRev !== undefined),
     appliedMigrations: deployedState.appliedMigrations ?? [],
     existingQueues: deployedState.queues ?? [],
     currentCrons: deployedState.cronTriggers ?? [],
@@ -558,6 +576,7 @@ export async function buildEnvironmentPlanContext(
     graphs,
     configuredSecretValues,
     deployedState,
+    ...(databaseNotRead ? { databaseNotRead } : {}),
     previousLock,
     nextLock,
     upgradeBaseline: nextLock ? checkedAgainst((nextLock.bricks ?? []).map((b) => b.id)) : null,
