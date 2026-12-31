@@ -113,6 +113,7 @@
     "check:brick-claims": "node scripts/check-brick-claims.ts",
     "auth:hash-bench": "node scripts/measure-password-hash.ts",
     "auth:cpu-bench": "node scripts/measure-auth-cpu.ts",
+    "cron:cpu-bench": "node scripts/measure-cron-cpu.ts",
     "catalog:tiers": "node scripts/catalog-tiers.ts",
     "studio:scorecard": "node scripts/check-parity-scorecard.ts",
     "mcp:parity": "node scripts/mcp-parity.ts",

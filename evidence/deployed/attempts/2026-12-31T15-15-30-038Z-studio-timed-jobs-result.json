@@ -1,0 +1,319 @@
+{
+  "commandStartedAt": "2026-12-31T15:15:30.038Z",
+  "finishedAt": "2026-12-31T15:38:44.665Z",
+  "completed": true,
+  "paused": false,
+  "stoppedBecause": null,
+  "project": "tangebricks-test-f127f595",
+  "prefix": "px-tangebricks-test-f127f595-",
+  "steps": {
+    "olderBuild": {
+      "how": "In Studio's own database the line `scheduled.skipsMissedSlots = true;` was removed from the build that preview runs (builds.files_json and bundle_code), and that build was promoted: Production had no deploy before, so nothing was asked and Studio recorded no timed jobs. The Worker's wrapper is today's, which leaves such jobs off. A Worker from before the story had a wrapper without a scheduled handler, which comes to the same.",
+      "overdueSince": "2026-07-01T09:00:00.000Z",
+      "askedAnything": false,
+      "timedJobsOnRecord": null
+    },
+    "firstWatch": {
+      "preview": {
+        "clock": null,
+        "nextSlot": "2026-12-31T15:17:00.000Z",
+        "slots": [],
+        "slotsTwice": 0,
+        "answers": [],
+        "grants": [
+          {
+            "key": "plan-credits:free:0",
+            "milli": 100000
+          }
+        ],
+        "tail": []
+      },
+      "production": {
+        "clock": null,
+        "nextSlot": "2026-07-01T09:00:00.000Z",
+        "slots": [],
+        "slotsTwice": 0,
+        "answers": [],
+        "grants": [
+          {
+            "key": "plan-credits:free:0",
+            "milli": 100000
+          }
+        ],
+        "tail": []
+      },
+      "until": "2026-12-31T15:22:35.010Z"
+    },
+    "freshApp": {
+      "askedAnything": false,
+      "minutes": 16,
+      "clock": {
+        "at": "2026-12-31T15:24:44.000Z",
+        "firesFrom": {
+          "cron-alarms/due-schedules": "2026-12-31T15:22:44.000Z",
+          "subscription-plans/plan-credits": "2026-12-31T15:22:44.000Z"
+        }
+      },
+      "nextSlot": "2026-12-31T15:32:00.000Z",
+      "slots": [
+        "2026-12-31T15:25:00.000Z",
+        "2026-12-31T15:26:00.000Z",
+        "2026-12-31T15:27:00.000Z",
+        "2026-12-31T15:28:00.000Z",
+        "2026-12-31T15:29:00.000Z",
+        "2026-12-31T15:30:00.000Z",
+        "2026-12-31T15:31:00.000Z"
+      ],
+      "slotsTwice": 0,
+      "answers": [
+        "failure: HTTP 404"
+      ],
+      "grants": [
+        {
+          "key": "plan-credits:free:0",
+          "milli": 100000
+        },
+        {
+          "key": "plan-credits:free:1",
+          "milli": 100000
+        }
+      ]
+    },
+    "whileOld": {
+      "minutes": 16,
+      "clock": null,
+      "nextSlot": "2026-07-01T09:00:00.000Z",
+      "slots": [],
+      "slotsTwice": 0,
+      "answers": [],
+      "grants": [
+        {
+          "key": "plan-credits:free:0",
+          "milli": 100000
+        }
+      ],
+      "tail": [
+        {
+          "at": "2026-12-31T15:32Z",
+          "outcome": "exception",
+          "cpuMs": 0,
+          "errors": [
+            "Handler does not export a scheduled() function"
+          ]
+        }
+      ]
+    },
+    "refused": {
+      "status": 422,
+      "code": "TIMED_JOBS_CONFIRMATION_REQUIRED",
+      "requiredTimedJobs": [
+        "cron-alarms/due-schedules",
+        "subscription-plans/plan-credits",
+        "app/run-retention"
+      ],
+      "writes": 0
+    },
+    "upgraded": {
+      "confirmedAt": "2026-12-31T15:32:57.528Z",
+      "clock": {
+        "at": "2026-12-31T15:33:32.000Z",
+        "firesFrom": {
+          "cron-alarms/due-schedules": "2026-12-31T15:31:32.000Z",
+          "subscription-plans/plan-credits": "2026-12-31T15:31:32.000Z"
+        }
+      },
+      "nextSlot": "2026-12-31T15:38:00.000Z",
+      "slots": [
+        "2026-12-31T15:34:00.000Z",
+        "2026-12-31T15:36:00.000Z"
+      ],
+      "slotsTwice": 0,
+      "answers": [
+        "failure: HTTP 404"
+      ],
+      "grants": [
+        {
+          "key": "plan-credits:free:0",
+          "milli": 100000
+        },
+        {
+          "key": "plan-credits:free:5",
+          "milli": 100000
+        }
+      ],
+      "tail": [
+        {
+          "at": "2026-12-31T15:32Z",
+          "outcome": "exception",
+          "cpuMs": 0,
+          "errors": [
+            "Handler does not export a scheduled() function"
+          ]
+        },
+        {
+          "at": "2026-12-31T15:33Z",
+          "outcome": "ok",
+          "cpuMs": 12,
+          "errors": []
+        },
+        {
+          "at": "2026-12-31T15:34Z",
+          "outcome": "ok",
+          "cpuMs": 12,
+          "errors": []
+        },
+        {
+          "at": "2026-12-31T15:35Z",
+          "outcome": "ok",
+          "cpuMs": 2,
+          "errors": []
+        },
+        {
+          "at": "2026-12-31T15:36Z",
+          "outcome": "ok",
+          "cpuMs": 11,
+          "errors": []
+        }
+      ]
+    },
+    "freshAppLater": {
+      "clock": {
+        "at": "2026-12-31T15:32:44.000Z",
+        "firesFrom": {
+          "cron-alarms/due-schedules": "2026-12-31T15:22:44.000Z",
+          "subscription-plans/plan-credits": "2026-12-31T15:22:44.000Z"
+        }
+      },
+      "nextSlot": "2026-12-31T15:37:00.000Z",
+      "slots": [
+        "2026-12-31T15:25:00.000Z",
+        "2026-12-31T15:26:00.000Z",
+        "2026-12-31T15:27:00.000Z",
+        "2026-12-31T15:28:00.000Z",
+        "2026-12-31T15:29:00.000Z",
+        "2026-12-31T15:30:00.000Z",
+        "2026-12-31T15:31:00.000Z",
+        "2026-12-31T15:32:00.000Z",
+        "2026-12-31T15:33:00.000Z",
+        "2026-12-31T15:34:00.000Z",
+        "2026-12-31T15:35:00.000Z",
+        "2026-12-31T15:36:00.000Z"
+      ],
+      "slotsTwice": 0,
+      "answers": [
+        "failure: HTTP 404"
+      ],
+      "grants": [
+        {
+          "key": "plan-credits:free:0",
+          "milli": 100000
+        },
+        {
+          "key": "plan-credits:free:1",
+          "milli": 100000
+        }
+      ],
+      "tail": [
+        {
+          "at": "2026-12-31T15:31Z",
+          "outcome": "ok",
+          "cpuMs": 7,
+          "errors": []
+        },
+        {
+          "at": "2026-12-31T15:32Z",
+          "outcome": "ok",
+          "cpuMs": 6,
+          "errors": []
+        },
+        {
+          "at": "2026-12-31T15:33Z",
+          "outcome": "ok",
+          "cpuMs": 10,
+          "errors": []
+        },
+        {
+          "at": "2026-12-31T15:34Z",
+          "outcome": "ok",
+          "cpuMs": 9,
+          "errors": []
+        },
+        {
+          "at": "2026-12-31T15:35Z",
+          "outcome": "ok",
+          "cpuMs": 12,
+          "errors": []
+        },
+        {
+          "at": "2026-12-31T15:36Z",
+          "outcome": "ok",
+          "cpuMs": 10,
+          "errors": []
+        }
+      ]
+    },
+    "atCloudflare": {
+      "note": "Queries are all of the database in that minute. The drill's own are in the minutes when it read or wrote it.",
+      "preview": {
+        "runs": 0,
+        "outcomes": {},
+        "cpuMs": null,
+        "overFreeCpu": 0,
+        "queriesInAMinute": null,
+        "minutesOverFreeQueries": 0,
+        "each": []
+      },
+      "productionBefore": {
+        "runs": 0,
+        "outcomes": {},
+        "cpuMs": null,
+        "overFreeCpu": 0,
+        "queriesInAMinute": null,
+        "minutesOverFreeQueries": 0,
+        "each": []
+      },
+      "productionAfter": {
+        "runs": 0,
+        "outcomes": {},
+        "cpuMs": null,
+        "overFreeCpu": 0,
+        "queriesInAMinute": null,
+        "minutesOverFreeQueries": 0,
+        "each": []
+      }
+    }
+  },
+  "teardown": {
+    "removed": [
+      {
+        "kind": "workflow",
+        "name": "px-tangebricks-test-f127f595-preview-graphs"
+      },
+      {
+        "kind": "workflow",
+        "name": "px-tangebricks-test-f127f595-production-graphs"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-f127f595-preview"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-f127f595-production"
+      },
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-f127f595-preview-db"
+      },
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-f127f595-production-db"
+      }
+    ],
+    "alreadyGone": [],
+    "leftBehind": []
+  },
+  "blueprint": "timed-jobs",
+  "callsFile": "studio-timed-jobs-calls.json",
+  "callsSha256": "6ef22df13ce05d1757e578038b631d0932ab6bee113d064ed15c680b30183024"
+}

@@ -36,6 +36,7 @@ and each is a Worker with its own D1 database once deployed. Against the account
   30 members needs more queries for one dunning email than Free allows; its members get none, and the other workspaces go on.
   A Worker on Free also makes at most 50 outgoing requests in one run, and a schedule with a web address takes up to three. When more
   than about 15 are due in the same minute, the rest fail and are not repeated: give them different minutes, or use Paid.
+- **Timed jobs and CPU time.** A cron run on Free gets 10 ms of CPU, and [real runs go over it](#timed-jobs-belong-on-paid).
 - **Workers AI.** Staging's AI calls are billed to the same account as production's, from the same 10,000 free Neurons a
   day.
 - **Restore points.** `npm run deploy` takes a D1 Time Travel bookmark before it migrates. Time Travel keeps 7 days on
@@ -46,6 +47,7 @@ and each is a Worker with its own D1 database once deployed. Against the account
 | Limit | Workers Free | Workers Paid |
 |---|---|---|
 | CPU time per HTTP request | 10 ms | 30 seconds by default, up to 5 minutes |
+| CPU time per cron run | 10 ms | 30 seconds by default, up to 5 minutes; 15 minutes for a cron that runs hourly or less often |
 | Requests | 100,000 a day | no daily limit (10 million a month included) |
 | Subrequests per request | 50 | 10,000 |
 | D1 databases per account | 10 | 1,000,000 (100,000 included) |
@@ -63,7 +65,7 @@ What happens at a limit on Free:
   midnight UTC.
 - **D1.** Past the daily reads or writes, queries fail until 00:00 UTC. Every route of the app that uses the database
   fails with them, sign-in included.
-- **CPU.** A Worker that keeps going over its CPU time is stopped with error 1102.
+- **CPU.** A Worker may go over its CPU time now and then. One that does it all the time is stopped, a request with error 1102.
 - **Workers Logs.** Logs are on by default in every app. Free includes 0.5 GB of logs and traces a day per account, kept
   7 days; past that Cloudflare stops ingesting logs until 00:00 UTC, and the app keeps serving. Paid includes 50 GB
   ingested and 10 GB-month stored per billing cycle, then $0.25 per GB and $0.10 per GB-month. To turn logs off or
@@ -94,6 +96,21 @@ and no daily request cap. The measurements are in the core-auth README (`bricks/
 When you deploy through Studio, its deploy plan reads the account's plan with the deploy token. On Workers Paid it
 suggests `authProfile: paid`; it never changes the setting for you.
 
+## Timed jobs belong on Paid
+
+On Workers Free a cron run gets 10 ms of CPU. In two live tests on 2026-12-31, with a small app that has one workspace and one
+schedule, 20 of 32 successful runs took more: about 11.5 ms in the middle, 2.3 at least and 18.9 at most. Cloudflare stopped none. It says that
+it allows this now and then, and ends a Worker that goes over all the time. So do not count on it.
+
+- **Where the time goes.** Cloudflare often starts the app anew for a cron run, and the code of the jobs is compiled when it is first used.
+  Measured on one developer machine, the first run after a start took about 5 ms with a schedule to run and 2.4 ms with none; when the code was
+  warm, 0.3 ms and 0.04 ms. The app's size makes no difference: the same jobs without the rest of the app took as long. The work of the
+  jobs grows with your workspaces and schedules. `pnpm cron:cpu-bench` in this repository repeats the measurement.
+- **What a stopped run does.** The jobs after that point wait for the next minute, and no credits are added twice. But a schedule of cron-alarms moves to
+  its next time before its address is called. If the run is stopped in between, that call is not made and is not in the history.
+- **What to do.** If your app has schedules, plan credits or dunning emails that people rely on, use Workers Paid. On Free, look at the cron
+  runs of your Worker in Cloudflare's dashboard for `Exceeded CPU`.
+
 ## Workers AI
 
 `reference-ai-saas` calls Workers AI through its LLM gateway, and the calls are billed to your Cloudflare account. The
@@ -121,6 +138,8 @@ Checked 2026-12-03:
 - Observability pricing (checked 2026-12-20, in effect from 2026-12-01):
   <https://developers.cloudflare.com/observability/pricing/>; Workers Logs:
   <https://developers.cloudflare.com/workers/observability/logs/workers-logs/>.
+- Checked 2026-12-31: CPU time per Cron Trigger and what happens above it, on the Workers limits page above. The two live tests are
+  described in [live-deploy.md](live-deploy.md#the-timed-jobs-drill---blueprint-timed-jobs).
 - Checked 2026-12-21: Workers per account and Cron Triggers per account on the Workers limits page above (updated
   2026-12-17); D1 Time Travel retention: <https://developers.cloudflare.com/d1/reference/time-travel/> (updated
   2026-12-08).

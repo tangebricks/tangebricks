@@ -536,29 +536,21 @@ export async function runTimedJobsDrill(deps: TimedJobsDeps): Promise<TimedJobsR
           await sleep(15_000);
         /** Whether a schedule was run in that minute: such a run makes a call, a quiet one only looks. */
         const withSlot = (runs: CronRun[], o: Observed) => runs.map((r) => ({ ...r, slot: o.slots.some((slot) => slot.slice(0, 16) === r.at.slice(0, 16)) }));
-        const cpu = (runs: ReturnType<typeof withSlot>) => ({
-          withASlot: summary(runs.filter((r) => r.slot)).cpuMs,
-          quiet: summary(runs.filter((r) => !r.slot)).cpuMs,
-        });
         const older = (r: CronRun) => Date.parse(r.at) < Date.parse(confirmedAt) - MINUTE;
+        const [before, afterwards] = [
+          ofProduction.filter(older),
+          withSlot(
+            ofProduction.filter((r) => !older(r)),
+            after,
+          ),
+        ];
+        const succeeded = [...withSlot(ofPreview, later), ...afterwards].filter((r) => r.status === "success");
         steps.atCloudflare = {
           note: "Queries are all of the database in that minute. The drill's own are in the minutes when it read or wrote it.",
-          preview: { ...summary(ofPreview), each: ofPreview },
-          productionBefore: { ...summary(ofProduction.filter(older)), each: ofProduction.filter(older) },
-          productionAfter: {
-            ...summary(ofProduction.filter((r) => !older(r))),
-            each: withSlot(
-              ofProduction.filter((r) => !older(r)),
-              after,
-            ),
-          },
-          cpuMs: cpu([
-            ...withSlot(ofPreview, later),
-            ...withSlot(
-              ofProduction.filter((r) => !older(r)),
-              after,
-            ),
-          ]),
+          preview: { ...summary(ofPreview), each: withSlot(ofPreview, later) },
+          productionBefore: { ...summary(before), each: before },
+          productionAfter: { ...summary(afterwards), each: afterwards },
+          cpuMs: { withASlot: summary(succeeded.filter((r) => r.slot)).cpuMs, quiet: summary(succeeded.filter((r) => !r.slot)).cpuMs },
         };
         say(`8t. at Cloudflare: preview ${JSON.stringify(summary(ofPreview))}`);
       } catch (cause) {

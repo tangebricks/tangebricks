@@ -77,6 +77,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Going back to a version from before this release leaves the jobs off again. A queue handler of an app is still not called in a Studio deploy.
 - **cron-alarms 2.0.0: all five fields of a cron expression count.** Until now only the minute did: `0 9 * * *` ran every hour. It now
   runs once a day at 09:00 UTC. Look at your schedules that have an hour, day, month or weekday.
+- **What a deployed app fetches goes over the public internet, also on its own zone.** An app gets Cloudflare's flag
+  `global_fetch_strictly_public`: from Studio with the next deploy that uploads code, and in a new or ejected app in `wrangler.jsonc`.
+  Until now a schedule, webhook or workflow step that called the app's own `workers.dev` address, or another one of your account, got 404.
+  - **Look at it only if your app is on a domain of your own** and calls another address of that domain. The call no longer goes straight to
+    the server behind Cloudflare: your firewall, Access and Worker routes apply to it. A route such as `example.com/*` that leads
+    to the app itself then answers the call with the app.
+  - An app made before this release keeps its `wrangler.jsonc`. To get the same, add the flag to `compatibility_flags`.
 
 ### Removed
 

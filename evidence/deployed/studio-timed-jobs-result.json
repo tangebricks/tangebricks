@@ -1,11 +1,11 @@
 {
-  "commandStartedAt": "2026-12-31T15:15:30.038Z",
-  "finishedAt": "2026-12-31T15:38:44.665Z",
+  "commandStartedAt": "2026-12-31T16:16:40.451Z",
+  "finishedAt": "2026-12-31T16:40:33.355Z",
   "completed": true,
   "paused": false,
   "stoppedBecause": null,
-  "project": "tangebricks-test-f127f595",
-  "prefix": "px-tangebricks-test-f127f595-",
+  "project": "tangebricks-test-46da9de8",
+  "prefix": "px-tangebricks-test-46da9de8-",
   "steps": {
     "olderBuild": {
       "how": "In Studio's own database the line `scheduled.skipsMissedSlots = true;` was removed from the build that preview runs (builds.files_json and bundle_code), and that build was promoted: Production had no deploy before, so nothing was asked and Studio recorded no timed jobs. The Worker's wrapper is today's, which leaves such jobs off. A Worker from before the story had a wrapper without a scheduled handler, which comes to the same.",
@@ -16,7 +16,7 @@
     "firstWatch": {
       "preview": {
         "clock": null,
-        "nextSlot": "2026-12-31T15:17:00.000Z",
+        "nextSlot": "2026-12-31T16:18:00.000Z",
         "slots": [],
         "slotsTwice": 0,
         "answers": [],
@@ -42,31 +42,32 @@
         ],
         "tail": []
       },
-      "until": "2026-12-31T15:22:35.010Z"
+      "until": "2026-12-31T16:23:43.985Z"
     },
     "freshApp": {
       "askedAnything": false,
-      "minutes": 16,
+      "minutes": 19,
       "clock": {
-        "at": "2026-12-31T15:24:44.000Z",
+        "at": "2026-12-31T16:27:57.000Z",
         "firesFrom": {
-          "cron-alarms/due-schedules": "2026-12-31T15:22:44.000Z",
-          "subscription-plans/plan-credits": "2026-12-31T15:22:44.000Z"
+          "cron-alarms/due-schedules": "2026-12-31T16:25:57.000Z",
+          "subscription-plans/plan-credits": "2026-12-31T16:25:57.000Z"
         }
       },
-      "nextSlot": "2026-12-31T15:32:00.000Z",
+      "nextSlot": "2026-12-31T16:36:00.000Z",
       "slots": [
-        "2026-12-31T15:25:00.000Z",
-        "2026-12-31T15:26:00.000Z",
-        "2026-12-31T15:27:00.000Z",
-        "2026-12-31T15:28:00.000Z",
-        "2026-12-31T15:29:00.000Z",
-        "2026-12-31T15:30:00.000Z",
-        "2026-12-31T15:31:00.000Z"
+        "2026-12-31T16:28:00.000Z",
+        "2026-12-31T16:29:00.000Z",
+        "2026-12-31T16:30:00.000Z",
+        "2026-12-31T16:31:00.000Z",
+        "2026-12-31T16:32:00.000Z",
+        "2026-12-31T16:33:00.000Z",
+        "2026-12-31T16:34:00.000Z",
+        "2026-12-31T16:35:00.000Z"
       ],
       "slotsTwice": 0,
       "answers": [
-        "failure: HTTP 404"
+        "success: Called URL https://px-tangebricks-test-46da9de8-preview.<account-subdomain>.workers.dev/api/auth/sign-out"
       ],
       "grants": [
         {
@@ -80,7 +81,7 @@
       ]
     },
     "whileOld": {
-      "minutes": 16,
+      "minutes": 18,
       "clock": null,
       "nextSlot": "2026-07-01T09:00:00.000Z",
       "slots": [],
@@ -94,7 +95,7 @@
       ],
       "tail": [
         {
-          "at": "2026-12-31T15:32Z",
+          "at": "2026-12-31T16:36:17Z",
           "outcome": "exception",
           "cpuMs": 0,
           "errors": [
@@ -114,22 +115,22 @@
       "writes": 0
     },
     "upgraded": {
-      "confirmedAt": "2026-12-31T15:32:57.528Z",
+      "confirmedAt": "2026-12-31T16:36:49.267Z",
       "clock": {
-        "at": "2026-12-31T15:33:32.000Z",
+        "at": "2026-12-31T16:37:17.000Z",
         "firesFrom": {
-          "cron-alarms/due-schedules": "2026-12-31T15:31:32.000Z",
-          "subscription-plans/plan-credits": "2026-12-31T15:31:32.000Z"
+          "cron-alarms/due-schedules": "2026-12-31T16:35:17.000Z",
+          "subscription-plans/plan-credits": "2026-12-31T16:35:17.000Z"
         }
       },
-      "nextSlot": "2026-12-31T15:38:00.000Z",
+      "nextSlot": "2026-12-31T16:42:00.000Z",
       "slots": [
-        "2026-12-31T15:34:00.000Z",
-        "2026-12-31T15:36:00.000Z"
+        "2026-12-31T16:38:00.000Z",
+        "2026-12-31T16:40:00.000Z"
       ],
       "slotsTwice": 0,
       "answers": [
-        "failure: HTTP 404"
+        "success: Called URL https://px-tangebricks-test-46da9de8-production.<account-subdomain>.workers.dev/api/auth/sign-out"
       ],
       "grants": [
         {
@@ -143,7 +144,7 @@
       ],
       "tail": [
         {
-          "at": "2026-12-31T15:32Z",
+          "at": "2026-12-31T16:36:17Z",
           "outcome": "exception",
           "cpuMs": 0,
           "errors": [
@@ -151,57 +152,71 @@
           ]
         },
         {
-          "at": "2026-12-31T15:33Z",
+          "at": "2026-12-31T16:37:17Z",
           "outcome": "ok",
-          "cpuMs": 12,
+          "cpuMs": 14,
           "errors": []
         },
         {
-          "at": "2026-12-31T15:34Z",
-          "outcome": "ok",
-          "cpuMs": 12,
-          "errors": []
-        },
-        {
-          "at": "2026-12-31T15:35Z",
-          "outcome": "ok",
-          "cpuMs": 2,
-          "errors": []
-        },
-        {
-          "at": "2026-12-31T15:36Z",
+          "at": "2026-12-31T16:38:17Z",
           "outcome": "ok",
           "cpuMs": 11,
           "errors": []
+        },
+        {
+          "at": "2026-12-31T16:39:17Z",
+          "outcome": "ok",
+          "cpuMs": 4,
+          "errors": []
+        },
+        {
+          "at": "2026-12-31T16:40:17Z",
+          "outcome": "ok",
+          "cpuMs": 6,
+          "errors": []
+        }
+      ],
+      "targetCalls": [
+        {
+          "method": "POST",
+          "path": "/api/auth/sign-out",
+          "status": 200,
+          "outcome": "ok"
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/sign-out",
+          "status": 200,
+          "outcome": "ok"
         }
       ]
     },
     "freshAppLater": {
       "clock": {
-        "at": "2026-12-31T15:32:44.000Z",
+        "at": "2026-12-31T16:36:57.000Z",
         "firesFrom": {
-          "cron-alarms/due-schedules": "2026-12-31T15:22:44.000Z",
-          "subscription-plans/plan-credits": "2026-12-31T15:22:44.000Z"
+          "cron-alarms/due-schedules": "2026-12-31T16:25:57.000Z",
+          "subscription-plans/plan-credits": "2026-12-31T16:25:57.000Z"
         }
       },
-      "nextSlot": "2026-12-31T15:37:00.000Z",
+      "nextSlot": "2026-12-31T16:40:00.000Z",
       "slots": [
-        "2026-12-31T15:25:00.000Z",
-        "2026-12-31T15:26:00.000Z",
-        "2026-12-31T15:27:00.000Z",
-        "2026-12-31T15:28:00.000Z",
-        "2026-12-31T15:29:00.000Z",
-        "2026-12-31T15:30:00.000Z",
-        "2026-12-31T15:31:00.000Z",
-        "2026-12-31T15:32:00.000Z",
-        "2026-12-31T15:33:00.000Z",
-        "2026-12-31T15:34:00.000Z",
-        "2026-12-31T15:35:00.000Z",
-        "2026-12-31T15:36:00.000Z"
+        "2026-12-31T16:28:00.000Z",
+        "2026-12-31T16:29:00.000Z",
+        "2026-12-31T16:30:00.000Z",
+        "2026-12-31T16:31:00.000Z",
+        "2026-12-31T16:32:00.000Z",
+        "2026-12-31T16:33:00.000Z",
+        "2026-12-31T16:34:00.000Z",
+        "2026-12-31T16:35:00.000Z",
+        "2026-12-31T16:36:00.000Z",
+        "2026-12-31T16:37:00.000Z",
+        "2026-12-31T16:38:00.000Z",
+        "2026-12-31T16:39:00.000Z"
       ],
       "slotsTwice": 0,
       "answers": [
-        "failure: HTTP 404"
+        "success: Called URL https://px-tangebricks-test-46da9de8-preview.<account-subdomain>.workers.dev/api/auth/sign-out"
       ],
       "grants": [
         {
@@ -215,71 +230,278 @@
       ],
       "tail": [
         {
-          "at": "2026-12-31T15:31Z",
-          "outcome": "ok",
-          "cpuMs": 7,
-          "errors": []
-        },
-        {
-          "at": "2026-12-31T15:32Z",
-          "outcome": "ok",
-          "cpuMs": 6,
-          "errors": []
-        },
-        {
-          "at": "2026-12-31T15:33Z",
-          "outcome": "ok",
-          "cpuMs": 10,
-          "errors": []
-        },
-        {
-          "at": "2026-12-31T15:34Z",
-          "outcome": "ok",
-          "cpuMs": 9,
-          "errors": []
-        },
-        {
-          "at": "2026-12-31T15:35Z",
+          "at": "2026-12-31T16:35:57Z",
           "outcome": "ok",
           "cpuMs": 12,
           "errors": []
         },
         {
-          "at": "2026-12-31T15:36Z",
+          "at": "2026-12-31T16:36:57Z",
+          "outcome": "ok",
+          "cpuMs": 14,
+          "errors": []
+        },
+        {
+          "at": "2026-12-31T16:37:57Z",
+          "outcome": "ok",
+          "cpuMs": 4,
+          "errors": []
+        },
+        {
+          "at": "2026-12-31T16:38:57Z",
+          "outcome": "ok",
+          "cpuMs": 11,
+          "errors": []
+        },
+        {
+          "at": "2026-12-31T16:39:57Z",
           "outcome": "ok",
           "cpuMs": 10,
           "errors": []
+        }
+      ],
+      "targetCalls": [
+        {
+          "method": "POST",
+          "path": "/api/auth/sign-out",
+          "status": 200,
+          "outcome": "ok"
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/sign-out",
+          "status": 200,
+          "outcome": "ok"
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/sign-out",
+          "status": 200,
+          "outcome": "ok"
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/sign-out",
+          "status": 200,
+          "outcome": "ok"
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/sign-out",
+          "status": 200,
+          "outcome": "ok"
         }
       ]
     },
     "atCloudflare": {
       "note": "Queries are all of the database in that minute. The drill's own are in the minutes when it read or wrote it.",
       "preview": {
-        "runs": 0,
-        "outcomes": {},
-        "cpuMs": null,
-        "overFreeCpu": 0,
-        "queriesInAMinute": null,
+        "runs": 11,
+        "outcomes": {
+          "success": 11
+        },
+        "cpuMs": {
+          "min": 4.28,
+          "median": 11.668,
+          "max": 18.815
+        },
+        "overFreeCpu": 6,
+        "queriesInAMinute": {
+          "min": 8,
+          "max": 30
+        },
         "minutesOverFreeQueries": 0,
-        "each": []
+        "each": [
+          {
+            "at": "2026-12-31T16:27Z",
+            "status": "success",
+            "cpuMs": 18.815,
+            "queries": 13
+          },
+          {
+            "at": "2026-12-31T16:28Z",
+            "status": "success",
+            "cpuMs": 11.668,
+            "queries": 11
+          },
+          {
+            "at": "2026-12-31T16:29Z",
+            "status": "success",
+            "cpuMs": 15.995,
+            "queries": 9
+          },
+          {
+            "at": "2026-12-31T16:30Z",
+            "status": "success",
+            "cpuMs": 7.537,
+            "queries": 8
+          },
+          {
+            "at": "2026-12-31T16:31Z",
+            "status": "success",
+            "cpuMs": 12.083,
+            "queries": 8
+          },
+          {
+            "at": "2026-12-31T16:32Z",
+            "status": "success",
+            "cpuMs": 8.25,
+            "queries": 8
+          },
+          {
+            "at": "2026-12-31T16:33Z",
+            "status": "success",
+            "cpuMs": 6.687,
+            "queries": 8
+          },
+          {
+            "at": "2026-12-31T16:34Z",
+            "status": "success",
+            "cpuMs": 6.418,
+            "queries": 8
+          },
+          {
+            "at": "2026-12-31T16:35Z",
+            "status": "success",
+            "cpuMs": 12.001,
+            "queries": 8
+          },
+          {
+            "at": "2026-12-31T16:36Z",
+            "status": "success",
+            "cpuMs": 14.262,
+            "queries": 30
+          },
+          {
+            "at": "2026-12-31T16:37Z",
+            "status": "success",
+            "cpuMs": 4.28,
+            "queries": 11
+          }
+        ]
       },
       "productionBefore": {
-        "runs": 0,
-        "outcomes": {},
-        "cpuMs": null,
+        "runs": 9,
+        "outcomes": {
+          "scriptThrewException": 9
+        },
+        "cpuMs": {
+          "min": 0.052,
+          "median": 0.069,
+          "max": 0.12
+        },
         "overFreeCpu": 0,
         "queriesInAMinute": null,
         "minutesOverFreeQueries": 0,
-        "each": []
+        "each": [
+          {
+            "at": "2026-12-31T16:27Z",
+            "status": "scriptThrewException",
+            "cpuMs": 0.065,
+            "queries": null
+          },
+          {
+            "at": "2026-12-31T16:28Z",
+            "status": "scriptThrewException",
+            "cpuMs": 0.075,
+            "queries": null
+          },
+          {
+            "at": "2026-12-31T16:29Z",
+            "status": "scriptThrewException",
+            "cpuMs": 0.052,
+            "queries": null
+          },
+          {
+            "at": "2026-12-31T16:30Z",
+            "status": "scriptThrewException",
+            "cpuMs": 0.086,
+            "queries": null
+          },
+          {
+            "at": "2026-12-31T16:31Z",
+            "status": "scriptThrewException",
+            "cpuMs": 0.053,
+            "queries": null
+          },
+          {
+            "at": "2026-12-31T16:32Z",
+            "status": "scriptThrewException",
+            "cpuMs": 0.053,
+            "queries": null
+          },
+          {
+            "at": "2026-12-31T16:33Z",
+            "status": "scriptThrewException",
+            "cpuMs": 0.069,
+            "queries": null
+          },
+          {
+            "at": "2026-12-31T16:34Z",
+            "status": "scriptThrewException",
+            "cpuMs": 0.12,
+            "queries": null
+          },
+          {
+            "at": "2026-12-31T16:35Z",
+            "status": "scriptThrewException",
+            "cpuMs": 0.097,
+            "queries": null
+          }
+        ]
       },
       "productionAfter": {
-        "runs": 0,
-        "outcomes": {},
-        "cpuMs": null,
-        "overFreeCpu": 0,
-        "queriesInAMinute": null,
+        "runs": 3,
+        "outcomes": {
+          "scriptThrewException": 1,
+          "success": 2
+        },
+        "cpuMs": {
+          "min": 0.053,
+          "median": 11.477,
+          "max": 14.525
+        },
+        "overFreeCpu": 2,
+        "queriesInAMinute": {
+          "min": 1,
+          "max": 28
+        },
         "minutesOverFreeQueries": 0,
-        "each": []
+        "each": [
+          {
+            "at": "2026-12-31T16:36Z",
+            "status": "scriptThrewException",
+            "cpuMs": 0.053,
+            "queries": 8,
+            "slot": false
+          },
+          {
+            "at": "2026-12-31T16:37Z",
+            "status": "success",
+            "cpuMs": 14.525,
+            "queries": 28,
+            "slot": false
+          },
+          {
+            "at": "2026-12-31T16:38Z",
+            "status": "success",
+            "cpuMs": 11.477,
+            "queries": 1,
+            "slot": true
+          }
+        ]
+      },
+      "cpuMs": {
+        "withASlot": {
+          "min": 4.28,
+          "median": 11.477,
+          "max": 15.995
+        },
+        "quiet": {
+          "min": 0.053,
+          "median": 14.525,
+          "max": 18.815
+        }
       }
     }
   },
@@ -287,27 +509,27 @@
     "removed": [
       {
         "kind": "workflow",
-        "name": "px-tangebricks-test-f127f595-preview-graphs"
+        "name": "px-tangebricks-test-46da9de8-preview-graphs"
       },
       {
         "kind": "workflow",
-        "name": "px-tangebricks-test-f127f595-production-graphs"
+        "name": "px-tangebricks-test-46da9de8-production-graphs"
       },
       {
         "kind": "worker_script",
-        "name": "px-tangebricks-test-f127f595-preview"
+        "name": "px-tangebricks-test-46da9de8-preview"
       },
       {
         "kind": "worker_script",
-        "name": "px-tangebricks-test-f127f595-production"
+        "name": "px-tangebricks-test-46da9de8-production"
       },
       {
         "kind": "d1_database",
-        "name": "px-tangebricks-test-f127f595-preview-db"
+        "name": "px-tangebricks-test-46da9de8-preview-db"
       },
       {
         "kind": "d1_database",
-        "name": "px-tangebricks-test-f127f595-production-db"
+        "name": "px-tangebricks-test-46da9de8-production-db"
       }
     ],
     "alreadyGone": [],
@@ -315,5 +537,5 @@
   },
   "blueprint": "timed-jobs",
   "callsFile": "studio-timed-jobs-calls.json",
-  "callsSha256": "6ef22df13ce05d1757e578038b631d0932ab6bee113d064ed15c680b30183024"
+  "callsSha256": "5cb6666de7e6fb0b51d7026daf39049329701c262be279b895e2861bbd7560a0"
 }
