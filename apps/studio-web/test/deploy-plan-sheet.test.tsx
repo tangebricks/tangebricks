@@ -9,6 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DONE_NOT_RECORDED } from "../src/copy/deploys.ts";
 import { DEFAULT_VIEW } from "../src/navigation.ts";
+import { TIMED_JOBS_COPY } from "../src/copy/timed-jobs.ts";
 import { PLAN_SHEET_COPY } from "../src/copy/deploys.ts";
 import { DeployPlanSheet } from "../src/pages/deploys/plan-sheet.tsx";
 import type { DeployPlanSheetProps } from "../src/pages/deploys/plan-sheet.tsx";
@@ -70,6 +71,17 @@ type Handler = (body: unknown) => { status: number; body: unknown } | Promise<{ 
 let routes: Record<string, Handler> = {};
 let calls: Array<{ method: string; path: string; body: unknown }> = [];
 const fetchBefore = globalThis.fetch;
+
+const TIMED_JOBS = [
+  { id: "subscription-plans/plan-credits", does: "Adds this period's credits, once." },
+  { id: "app/run-retention", does: "Deletes the app's own old run data." },
+];
+const timedJobsRefusal = {
+  code: "TIMED_JOBS_CONFIRMATION_REQUIRED",
+  message: "m",
+  requiredTimedJobs: TIMED_JOBS.map((j) => j.id),
+  timedJobs: TIMED_JOBS,
+};
 
 function route(method: string, path: string, handler: Handler | unknown, status = 200) {
   routes[`${method} ${path}`] = typeof handler === "function" ? (handler as Handler) : () => ({ status, body: handler });
@@ -564,6 +576,86 @@ describe("Deploy plan sheet (story 11.3)", () => {
     await waitFor(() => expect(screen.queryByTestId("deploy-plan-progress")).toBeNull());
     await waitFor(() => expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(true));
     expect(screen.getByTestId("deploy-plan-reason").textContent).toBe(PLAN_SHEET_COPY.destructive.reason);
+  });
+
+  it.each(["preview", "production"] as const)(
+    "Story 14.54: %s starts timed jobs only with the box ticked, and sends exactly the jobs it listed",
+    async (envName) => {
+      signIn("owner");
+      const timedJobs = { jobs: TIMED_JOBS, confirm: true };
+      const action = envName === "production" ? "promote" : "deploy";
+      const cronTriggers = { currentCrons: [], nextCrons: ["* * * * *"] };
+      const promoted = envName === "production" ? { promotedFromEnv: "preview" } : {};
+      route("POST", `/api/projects/acme/environments/${envName}/plan`, planBody({ envName, secrets: [], blockers: [], timedJobs, cronTriggers, ...promoted }));
+      route("POST", `/api/projects/acme/environments/${envName}/${action}`, deployedBody());
+      renderSheet({ envName });
+      const step = await screen.findByRole("group", { name: TIMED_JOBS_COPY.titles.deploy });
+      for (const job of TIMED_JOBS) expect(step.textContent).toContain(job.does);
+      expect(step.textContent).toContain("1 of the 5 Cron Triggers");
+      expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(true);
+      expect(screen.getByTestId("deploy-plan-reason").textContent).toBe(TIMED_JOBS_COPY.reason);
+      const box = within(step).getByRole("checkbox", { name: TIMED_JOBS_COPY.label(envName === "production" ? "Production" : "Preview") });
+      fireEvent.click(box);
+      fireEvent.click(box);
+      expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(true);
+      fireEvent.click(box);
+      fireEvent.click(screen.getByTestId("deploy-plan-deploy"));
+      await waitFor(() => expect(sheet().getAttribute("data-state")).toBe("deployed"));
+      const sent = calls.filter((c) => c.path.endsWith(`/${action}`)).map((c) => c.body as Record<string, unknown>);
+      expect(sent.map((b) => b.confirmTimedJobs)).toEqual([TIMED_JOBS.map((j) => j.id)]);
+      expect(screen.queryByTestId("timed-jobs-confirm")).toBeNull();
+    },
+  );
+
+  it("Story 14.54: jobs that only the deploy's answer names are asked then, beside what was confirmed before, and stay confirmed", async () => {
+    signIn("owner");
+    const warning = { migrationName: "0003_drop.sql", kind: "DROP_TABLE", statement: "DROP TABLE old", message: "m" };
+    const d1 = { databaseName: "d", createDatabase: false, pendingMigrations: ["0003_drop.sql"], pendingMigrationSql: {}, destructiveWarnings: [warning] };
+    route("POST", "/api/projects/acme/environments/preview/plan", planBody({ secrets: [], blockers: [], d1, timedJobs: { jobs: TIMED_JOBS, confirm: false } }));
+    let answers = 0;
+    route("POST", "/api/projects/acme/environments/preview/deploy", (body: unknown) => {
+      answers += 1;
+      if (!(body as { confirmTimedJobs?: string[] }).confirmTimedJobs) return { status: 422, body: { ok: false, error: timedJobsRefusal } };
+      return answers === 2 ? { status: 503, body: { ok: false, error: { code: "DEPLOY_FAILED", message: "x" } } } : { status: 200, body: deployedBody() };
+    });
+    renderSheet();
+    fireEvent.click(await screen.findByTestId("destructive-migration-confirm-checkbox"));
+    expect(screen.queryByTestId("timed-jobs-confirm")).toBeNull();
+    fireEvent.click(screen.getByTestId("deploy-plan-deploy"));
+
+    const step = await screen.findByTestId("timed-jobs-confirm");
+    await waitFor(() => expect(document.activeElement).toBe(step));
+    expect(sheet().getAttribute("data-state")).toBe("ready");
+    expect(screen.queryByTestId("deploy-plan-progress")).toBeNull();
+    expect(screen.getByTestId("deploy-plan-reason").textContent).toBe(TIMED_JOBS_COPY.reason);
+    fireEvent.click(screen.getByTestId("timed-jobs-confirm-checkbox"));
+    fireEvent.click(screen.getByTestId("deploy-plan-deploy"));
+    // It fails for another reason: the yes still holds for the next try.
+    await waitFor(() => expect(sheet().getAttribute("data-state")).toBe("failed"));
+    fireEvent.click(within(screen.getByTestId("deploy-plan-progress")).getByRole("button", { name: "Plan again" }));
+    await waitFor(() => expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(false));
+    fireEvent.click(screen.getByTestId("deploy-plan-deploy"));
+    await waitFor(() => expect(sheet().getAttribute("data-state")).toBe("deployed"));
+    const ids = TIMED_JOBS.map((j) => j.id);
+    const sent = calls.filter((c) => c.path.endsWith("/deploy")).map((c) => c.body as Record<string, unknown>);
+    expect(sent.map((b) => [b.confirmedMigrationNames, b.confirmTimedJobs])).toEqual([
+      [["0003_drop.sql"], undefined],
+      [["0003_drop.sql"], ids],
+      [["0003_drop.sql"], ids],
+    ]);
+  });
+
+  it("Story 14.54: a yes does not carry over to another list of jobs", async () => {
+    signIn("owner");
+    route("POST", "/api/projects/acme/environments/preview/plan", planBody({ secrets: [], blockers: [], timedJobs: { jobs: TIMED_JOBS, confirm: true } }));
+    const timedJobs = [...TIMED_JOBS, { id: "cron-alarms/due-schedules", does: "Calls the web addresses." }];
+    route("POST", "/api/projects/acme/environments/preview/deploy", { ok: false, error: { ...timedJobsRefusal, timedJobs } }, 422);
+    renderSheet();
+    fireEvent.click(await screen.findByTestId("timed-jobs-confirm-checkbox"));
+    fireEvent.click(screen.getByTestId("deploy-plan-deploy"));
+    await waitFor(() => expect(screen.getByTestId("timed-jobs-confirm").textContent).toContain("Calls the web addresses."));
+    expect(screen.getByTestId("timed-jobs-confirm-checkbox").getAttribute("aria-checked")).toBe("false");
+    expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(true);
   });
 
   it("Story 14.15: Production says which secret it gets from Preview", async () => {

@@ -2806,9 +2806,24 @@ function capped(list: string[]): string[] {
  * Story 6.4: a rollback through Studio's own route (a dry run for deploy_plan, which any token scope may review); the
  * owner approves an agent's real one.
  */
+/**
+ * Story 14.54: the app's timed jobs that a deploy or rollback would start for the first time, each with what it does. Only
+ * then, so no other answer grows: the field is left out of the tool list, like confirmDestructive.
+ */
+function timedJobsToConfirm(raw: unknown): Record<string, unknown> {
+  const plan = raw as { confirm?: unknown; jobs?: unknown } | null | undefined;
+  if (plan?.confirm !== true || !Array.isArray(plan.jobs)) return {};
+  return {
+    timedJobs: {
+      starting: plan.jobs,
+      next: "Tell the person what each one does. If they agree, pass every id in deploy_apply's confirmTimedJobs; the approval stays needed.",
+    },
+  };
+}
+
 async function rollbackViaStudio(
   studioRequest: StudioRequestFn,
-  args: { project: string; rollbackTo: string; restoreData?: boolean; approvalId?: string; acknowledgeUpgrades?: string[] },
+  args: { project: string; rollbackTo: string; restoreData?: boolean; approvalId?: string; acknowledgeUpgrades?: string[]; confirmTimedJobs?: string[] },
   env: string,
   dryRun: boolean,
 ): Promise<ToolResult> {
@@ -2821,6 +2836,7 @@ async function rollbackViaStudio(
       ...(args.restoreData === true ? { restoreData: true } : {}),
       ...(args.approvalId !== undefined ? { approvalId: args.approvalId } : {}),
       ...(args.acknowledgeUpgrades !== undefined ? { acknowledgeUpgrades: args.acknowledgeUpgrades } : {}),
+      ...(args.confirmTimedJobs !== undefined ? { confirmTimedJobs: args.confirmTimedJobs } : {}),
     }),
   });
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
@@ -2850,6 +2866,7 @@ async function rollbackViaStudio(
           dataRestored: restored?.restored === true,
         }),
     rollback,
+    ...(dryRun ? timedJobsToConfirm(body.timedJobs) : {}),
   });
 }
 
@@ -2934,6 +2951,7 @@ const deployPlan: Tool = {
               ? (body.d1 as { destructiveWarnings: unknown[] }).destructiveWarnings
               : [],
           ...(Array.isArray((body.d1 as { notes?: unknown[] } | null | undefined)?.notes) ? { databaseNotes: (body.d1 as { notes: unknown[] }).notes } : {}),
+          ...timedJobsToConfirm(body.timedJobs),
           ...upgradesOf(body.upgrades),
         });
       }
@@ -3150,6 +3168,7 @@ const deployApply: Tool = {
     planId: z.string().min(1).max(128).optional(),
     confirmDestructive: z.boolean().optional(),
     confirmedMigrationNames: z.array(z.string()).optional(),
+    confirmTimedJobs: z.array(z.string().max(300)).max(200).optional(),
     approvalId: z.string().min(1).max(128).optional(),
     acknowledgeUpgrades: acknowledgeUpgrades.optional(),
     rollbackTo: z.string().min(1).max(128).optional(),
@@ -3171,6 +3190,7 @@ const deployApply: Tool = {
       planId?: string;
       confirmDestructive?: boolean;
       confirmedMigrationNames?: string[];
+      confirmTimedJobs?: string[];
       approvalId?: string;
       acknowledgeUpgrades?: string[];
       rollbackTo?: string;
@@ -3191,6 +3211,7 @@ const deployApply: Tool = {
         ...(args.rev !== undefined ? { rev: args.rev } : {}),
         ...(args.confirmDestructive !== undefined ? { confirmDestructive: args.confirmDestructive } : {}),
         ...(args.confirmedMigrationNames !== undefined ? { confirmedMigrationNames: args.confirmedMigrationNames } : {}),
+        ...(args.confirmTimedJobs !== undefined ? { confirmTimedJobs: args.confirmTimedJobs } : {}),
         ...(args.approvalId !== undefined ? { approvalId: args.approvalId } : {}),
         ...(args.acknowledgeUpgrades !== undefined ? { acknowledgeUpgrades: args.acknowledgeUpgrades } : {}),
       });
@@ -3522,6 +3543,7 @@ const ALIAS_SCHEMA_PROPS = new Set([
   "scopes",
   "summary",
   "confirmDestructive",
+  "confirmTimedJobs",
 ]);
 
 function trim(node: unknown): Record<string, unknown> {

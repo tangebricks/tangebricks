@@ -1250,7 +1250,8 @@ POST /api/projects/:project/environments/:envName/deploy
     calls buildEnvironmentPlanContext
     calls asShown
     refuses ctx.status if !ctx.ok
-    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "deploy", env: envName, blueprintRev: ctx.current.revision, planFingerprint: await computePlanFingerprint({ envName, action: ctx.plan.action, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, revision: ctx.current.revision, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: deployMigrations, ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}), ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}), extra: { accountId: ctx.envRecord.target.accountId, ...(generateSecrets.length > 0 ? { generateSecrets } : {}), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})}}), summary: { accountId: ctx.envRecord.target.accountId, accountName: ctx.envRecord.accountName, planAction: ctx.plan.action, revision: ctx.current.revision, deployedRev: ctx.envRecord.deployedRev, buildHash: ctx.buildHash, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: deployMigrations, destructiveWarnings: ctx.plan.d1.destructiveWarnings.length, confirmDestructive: bodyData?.confirmDestructive === true, ...(generateSecrets.length > 0 ? { generateSecrets, generate: generateSecrets.map((n) => `generate ${n}`) } : {}), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(ctx.upgradeBaseline, ctx.nextLock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData?.approvalId) -> exits if deployGate with its own answer
+    guard timedJobsRefusal(ctx.plan, bodyData?.confirmTimedJobs) -> exits if jobsRefused with its own answer
+    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "deploy", env: envName, blueprintRev: ctx.current.revision, planFingerprint: await computePlanFingerprint({ envName, action: ctx.plan.action, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, revision: ctx.current.revision, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: deployMigrations, ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}), ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}), extra: { accountId: ctx.envRecord.target.accountId, ...approvedTimedJobs(ctx.plan, bodyData?.confirmTimedJobs), ...(generateSecrets.length > 0 ? { generateSecrets } : {}), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})}}), summary: { accountId: ctx.envRecord.target.accountId, accountName: ctx.envRecord.accountName, planAction: ctx.plan.action, revision: ctx.current.revision, deployedRev: ctx.envRecord.deployedRev, buildHash: ctx.buildHash, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: deployMigrations, destructiveWarnings: ctx.plan.d1.destructiveWarnings.length, confirmDestructive: bodyData?.confirmDestructive === true, ...approvedTimedJobs(ctx.plan, bodyData?.confirmTimedJobs), ...(generateSecrets.length > 0 ? { generateSecrets, generate: generateSecrets.map((n) => `generate ${n}`) } : {}), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(ctx.upgradeBaseline, ctx.nextLock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData?.approvalId) -> exits if deployGate with its own answer
     refuses generated.status if generateSecrets.length > 0
     calls generateApprovedDeploySecrets
     refuses generated.status if !generated.ok [when generateSecrets.length > 0]
@@ -1267,7 +1268,8 @@ POST /api/projects/:project/environments/:envName/promote
     calls buildEnvironmentPlanContext
     calls asShown
     refuses ctx.status if !ctx.ok
-    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote", env: envName, blueprintRev: ctx.current.revision, planFingerprint: await computePlanFingerprint({ envName, action: ctx.plan.action, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, revision: ctx.current.revision, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}), ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}), extra: { accountId: ctx.envRecord.target.accountId, ...secretsFromPreview(ctx.plan), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})}}), summary: { accountId: ctx.envRecord.target.accountId, accountName: ctx.envRecord.accountName, planAction: ctx.plan.action, promotedFromEnv: "preview", ...secretsFromPreview(ctx.plan), revision: ctx.current.revision, deployedRev: ctx.envRecord.deployedRev, buildHash: ctx.buildHash, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, destructiveWarnings: ctx.plan.d1.destructiveWarnings.length, confirmDestructive: bodyData?.confirmDestructive === true, ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(ctx.upgradeBaseline, ctx.nextLock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData?.approvalId) -> exits if promoteGate with its own answer
+    guard timedJobsRefusal(ctx.plan, bodyData?.confirmTimedJobs) -> exits if jobsRefused with its own answer
+    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote", env: envName, blueprintRev: ctx.current.revision, planFingerprint: await computePlanFingerprint({ envName, action: ctx.plan.action, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, revision: ctx.current.revision, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}), ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}), extra: { accountId: ctx.envRecord.target.accountId, ...approvedTimedJobs(ctx.plan, bodyData?.confirmTimedJobs), ...secretsFromPreview(ctx.plan), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})}}), summary: { accountId: ctx.envRecord.target.accountId, accountName: ctx.envRecord.accountName, planAction: ctx.plan.action, promotedFromEnv: "preview", ...secretsFromPreview(ctx.plan), revision: ctx.current.revision, deployedRev: ctx.envRecord.deployedRev, buildHash: ctx.buildHash, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, destructiveWarnings: ctx.plan.d1.destructiveWarnings.length, confirmDestructive: bodyData?.confirmDestructive === true, ...approvedTimedJobs(ctx.plan, bodyData?.confirmTimedJobs), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(ctx.upgradeBaseline, ctx.nextLock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData?.approvalId) -> exits if promoteGate with its own answer
     calls executeEnvironmentDeployment
     calls seesPrivateDetails
 GET /api/projects/:project/environments/:envName/deployments
@@ -1332,7 +1334,7 @@ POST /api/projects/:project/sandbox/promote-to-byoc
     refuses connectRefusal.status if connectRefusal
     calls planMove
     calls moveApprovalOf
-    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote_to_byoc", env: bodyData?.deployProduction ? "production" : "preview", target: byocDestination.accountId, blueprintRev: sandboxSummary.deployedRev, planFingerprint: await sha256Hex(JSON.stringify({ accountId: byocDestination.accountId, token: byocDestination.token, buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, confirmDestructive: bodyData?.confirmDestructive === true, confirmedMigrationNames: [...(bodyData?.confirmedMigrationNames ?? [])].sort(), migrations: move.digests, ...planned.secrets})), summary: { accountId: byocDestination.accountId, accountName: inlineVerification?.accountName ?? existingByocToken?.accountName ?? null, token: byocDestination.token.startsWith("ref:") ? byocDestination.token : "inline token (sha256 bound)", buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, ...move.summary, ...planned.secrets}}, bodyData?.approvalId) -> exits if byocGate with its own answer
+    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote_to_byoc", env: bodyData?.deployProduction ? "production" : "preview", target: byocDestination.accountId, blueprintRev: sandboxSummary.deployedRev, planFingerprint: await sha256Hex(JSON.stringify({ accountId: byocDestination.accountId, token: byocDestination.token, buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, confirmDestructive: bodyData?.confirmDestructive === true, confirmedMigrationNames: [...(bodyData?.confirmedMigrationNames ?? [])].sort(), migrations: move.digests, ...(move.summary.timedJobs ? { timedJobs: move.summary.timedJobs } : {}), ...planned.secrets})), summary: { accountId: byocDestination.accountId, accountName: inlineVerification?.accountName ?? existingByocToken?.accountName ?? null, token: byocDestination.token.startsWith("ref:") ? byocDestination.token : "inline token (sha256 bound)", buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, ...move.summary, ...planned.secrets}}, bodyData?.approvalId) -> exits if byocGate with its own answer
     calls readyToMove
     guard refuseChangedMove(c.req.raw, move, "preview", ctx) -> exits if changed with its own answer
     calls executeEnvironmentDeployment
@@ -1369,7 +1371,8 @@ POST /api/projects/:project/environments/:envName/rollback
     guard refuseRollback(422, "ROLLBACK_NEEDS_DATA_RESTORE", `${schema.note} ${dataRestore.available ? `Roll back with restoreData to restore the data as well. ${dataRestore.lossWindow}` : `The data cannot be restored either: ${dataRestore.reason} Neither rollback runs; deploy a fix forward instead.`} Nothing was changed.`) -> returned [when !restoreData && !schema.codeOnlyAllowed]
     test resolved.caller.kind === "session" -> exits if restorePoint && dataRestore.available && resolved.caller.kind === "session" && bodyData.confirmDataLoss !== envName with "DATA_RESTORE_CONFIRMATION_REQUIRED"
     guard refuseRollback(422, "DATA_RESTORE_CONFIRMATION_REQUIRED", `${dataRestore.lossWindow} To restore the data, confirm by typing the environment's name ("${envName}") as confirmDataLoss. Nothing was changed.`, { lossWindow: dataRestore.lossWindow, takenAt: dataRestore.takenAt }) -> returned [when restorePoint && dataRestore.available && resolved.caller.kind === "session" && bodyData.confirmDataLoss !== envName]
-    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "rollback", env: envName, target: targetRow.deploy_id, blueprintRev: Number(currentSnapshot.revision ?? 0), planFingerprint: await sha256Hex(JSON.stringify({ from: rollbackFromDeploymentId ?? "none", accountId: envRecord.target.accountId, ...(restorePoint ? { restoreData: true, restorePointDeploymentId: restorePoint.deploymentId, bookmark: restorePoint.bookmark } : {}), ...(bodyData.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})})), summary: { accountId: envRecord.target.accountId, accountName: envRecord.accountName, rollback: { kind: review.kind, dataKept: review.dataKept, summary: review.summary }, ...(restorePoint && dataRestore.available ? { restoreData: true, restorePointDeploymentId: restorePoint.deploymentId, dataRestore: { takenAt: dataRestore.takenAt, ago: dataRestore.ago, lossWindow: dataRestore.lossWindow, ...(dataRestore.retentionWarning ? { retentionWarning: dataRestore.retentionWarning } : {})}} : {}), migrationsSinceTarget: schema.migrationsSinceTarget.map((m) => m.name), targetDeploymentId: targetRow.deploy_id, rollbackFromDeploymentId, currentRevision: currentSnapshot.revision, targetRevision: targetSnapshot.revision, from: currentDeployRow ? { deploymentId: currentDeployRow.deploy_id, codeHash: currentDeployRow.code_hash, buildHash: currentDeployRow.build_hash } : null, to: { deploymentId: targetRow.deploy_id, codeHash: targetRow.code_hash, buildHash: targetRow.build_hash }, ...(bodyData.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(liveLock.lock, targetLock.lock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData.approvalId) -> exits if rollbackGate with its own answer
+    guard timedJobsRefusal(jobs, bodyData.confirmTimedJobs) -> exits if jobsRefused with its own answer
+    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "rollback", env: envName, target: targetRow.deploy_id, blueprintRev: Number(currentSnapshot.revision ?? 0), planFingerprint: await sha256Hex(JSON.stringify({ from: rollbackFromDeploymentId ?? "none", accountId: envRecord.target.accountId, ...approvedTimedJobs(jobs, bodyData.confirmTimedJobs), ...(restorePoint ? { restoreData: true, restorePointDeploymentId: restorePoint.deploymentId, bookmark: restorePoint.bookmark } : {}), ...(bodyData.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})})), summary: { accountId: envRecord.target.accountId, accountName: envRecord.accountName, ...approvedTimedJobs(jobs, bodyData.confirmTimedJobs), rollback: { kind: review.kind, dataKept: review.dataKept, summary: review.summary }, ...(restorePoint && dataRestore.available ? { restoreData: true, restorePointDeploymentId: restorePoint.deploymentId, dataRestore: { takenAt: dataRestore.takenAt, ago: dataRestore.ago, lossWindow: dataRestore.lossWindow, ...(dataRestore.retentionWarning ? { retentionWarning: dataRestore.retentionWarning } : {})}} : {}), migrationsSinceTarget: schema.migrationsSinceTarget.map((m) => m.name), targetDeploymentId: targetRow.deploy_id, rollbackFromDeploymentId, currentRevision: currentSnapshot.revision, targetRevision: targetSnapshot.revision, from: currentDeployRow ? { deploymentId: currentDeployRow.deploy_id, codeHash: currentDeployRow.code_hash, buildHash: currentDeployRow.build_hash } : null, to: { deploymentId: targetRow.deploy_id, codeHash: targetRow.code_hash, buildHash: targetRow.build_hash }, ...(bodyData.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(liveLock.lock, targetLock.lock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData.approvalId) -> exits if rollbackGate with its own answer
     refuses error.code if restorePoint
     refuses error.code if error instanceof CloudflareSignInError [when restorePoint]
     guard refuseRollback(403, error.code, error.message) -> returned [when restorePoint && error instanceof CloudflareSignInError]
@@ -1772,6 +1775,7 @@ deployHeldEnvironment
     calls prepareRealWorkerUpload
     calls failRealDeploy
     calls planMustFit
+    guard refuseWokenDatabase(ctx.plan, ctx.deployedState as PersistedDeployedState, live, params.confirmTimedJobs)
     calls recordOnEnvironment
     calls recordStudioAuditLog
 discardedWhileChecked
@@ -1786,6 +1790,7 @@ entityMigrations
     guard typeRefusal(entity.name, there, field) -> returned [when !onlyAdd]
 executeEnvironmentDeployment
     guard refuseUnknownState(ctx.deployedState as PersistedDeployedState, envName)
+    guard requireTimedJobsConfirmed(ctx.plan, params.confirmTimedJobs)
     guard claimEnvironment(env.STUDIO_DB, ctx.envRecord, `dep_${generateUuidV7()}`, true) -> no exit found on its result
     calls deployHeldEnvironment
 explainMemberWriteMiss
@@ -2016,6 +2021,8 @@ memberOf
 missingFields
     calls entityMigrations
 moveApprovalOf
+    refuses { status: built.status } if !built.ok
+    guard timedJobsRefusal({ ...plans[0], ...asked }, body?.confirmTimedJobs) -> exits if refused with its own answer
     test caller.kind !== "mcp_token" -> exits if caller.kind !== "mcp_token" with its own answer
     refuses { status: built.status } if !built.ok
 normalizeOrgRole
@@ -2159,6 +2166,9 @@ refuseUnseenMove
     guard refuseUnseen(body, sandbox, { what: "the sandbox ran when you opened the move", how: "Look at the sandbox, then move it." }) -> no exit found on its result
 refuseUsedNames
     body 58a9a932
+refuseWokenDatabase
+    body c3cdb80e
+    guard requireTimedJobsConfirmed({ timedJobs: { ...plan.timedJobs, confirm: true } }, confirmed) [when live && plan.timedJobs && state.timedJobs === undefined]
 refusedDownload
     refuses 403 if !(age >= 0 && age < FRESH_SIGN_IN_MS)
 refusedMeanwhile
@@ -2191,6 +2201,8 @@ requireApproval
     refuses "APPROVAL_REJECTED" if now && rowStatus(now, nowMs) === "approved" [when (consumed.meta?.changes ?? 0) !== 1]
 requireStudioSecret
     body c2bfd803
+requireTimedJobsConfirmed
+    body a179ae23
 reservedNameRefusal
     body 6c29f87e
 resolveRunDataDb
@@ -2259,6 +2271,9 @@ studioMcpInitializeResult
     test caller.kind === "mcp_token" -> returned
 studioMcpToolList
     test caller.kind === "mcp_token" -> returned
+timedJobsRefusal
+    body 8cf757f6
+    guard requireTimedJobsConfirmed(plan, confirmed)
 typeRefusal
     body 76b81fa4
 unfinishedSignIn

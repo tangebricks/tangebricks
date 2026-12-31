@@ -45,6 +45,8 @@ import { planWithReservedNames } from "../reserved-secret-names.ts";
 import { customMigrations } from "./custom-migrations.ts";
 import { entityMigrations } from "./entity-migrations.ts";
 import { stateInAccount } from "./other-account.ts";
+import { recordedTimedJobs, timedJobsPlan } from "./timed-jobs.ts";
+import type { TimedJobsPlan } from "./timed-jobs.ts";
 import { isDeployFallbackToken } from "./fallback-token.ts";
 import { usableBuild } from "./outdated-build.ts";
 import { promotedRevision } from "./promoted-revision.ts";
@@ -81,7 +83,9 @@ export async function buildEnvironmentPlanContext(
 ): Promise<
   | {
       ok: true;
-      plan: ProvisionerPlanResult;
+      plan: ProvisionerPlanResult & { timedJobs?: TimedJobsPlan };
+      /** What the environment's state says of its timed jobs once this is deployed. */
+      recordedTimedJobs: { timedJobs?: string[] };
       envRecord: ProjectEnvironmentTargetRecord;
       tokenMeta: DeployTokenMetadata;
       /** The revision that ships: the draft's, or for a promotion the one the promoted build was made from. */
@@ -449,15 +453,6 @@ export async function buildEnvironmentPlanContext(
       className: "GraphRunner",
     });
     graphs[wf.id] = JSON.stringify(wf);
-    for (const node of wf.nodes ?? []) {
-      const cronVal = node.data?.cron;
-      if (typeof cronVal === "string" && cronVal.trim().length > 0) {
-        const cronStr = cronVal.trim();
-        if (!cronTriggers.includes(cronStr)) {
-          cronTriggers.push(cronStr);
-        }
-      }
-    }
   }
 
   // Inspect studio_secret_vault to determine which required secrets are present
@@ -536,10 +531,11 @@ export async function buildEnvironmentPlanContext(
     },
     envState,
   );
-  const plan = planWithReservedNames(
-    planWithPreviewSecrets(planWithSecretScopes(computedPlan, envName, elsewhere), envName, matched),
-    current.state.secretRefs ?? [],
-  );
+  const known = { state: deployedState, deployedRev: envRecord.deployedRev, databaseExists, databaseNotRead };
+  const plan = {
+    ...planWithReservedNames(planWithPreviewSecrets(planWithSecretScopes(computedPlan, envName, elsewhere), envName, matched), current.state.secretRefs ?? []),
+    ...timedJobsPlan(nextFiles, known),
+  };
   if (evolved.notes.length > 0) plan.d1 = { ...plan.d1, notes: evolved.notes };
 
   const preflight = {
@@ -583,6 +579,7 @@ export async function buildEnvironmentPlanContext(
     graphs,
     configuredSecretValues,
     deployedState,
+    recordedTimedJobs: recordedTimedJobs(nextFiles, known),
     ...(databaseNotRead ? { databaseNotRead } : {}),
     previousLock,
     nextLock,

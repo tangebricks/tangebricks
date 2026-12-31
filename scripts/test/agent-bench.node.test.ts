@@ -422,11 +422,14 @@ async function deployPreview(agent: Agent): Promise<ToolAnswer> {
   expect(valid.isError).toBe(false);
   const plan = await agent.tool("deploy_plan", { env: "preview" });
   expect(plan.isError, JSON.stringify(plan.body)).toBe(false);
-  let answer = await agent.tool("deploy_apply", { env: "preview" });
+  // Story 14.54: a change that brings the app's first timed jobs has to name them.
+  const starting = (plan.body.timedJobs?.starting ?? []) as Array<{ id: string }>;
+  const input = { env: "preview", ...(starting.length > 0 ? { confirmTimedJobs: starting.map((job) => job.id) } : {}) };
+  let answer = await agent.tool("deploy_apply", input);
   const approvalId = answer.body.error?.approvalId as string | undefined;
   for (let i = 0; i < 400 && answer.isError && ["APPROVAL_REQUIRED", "APPROVAL_PENDING"].includes(answer.body.error?.code); i += 1) {
     await pause(10);
-    answer = await agent.tool("deploy_apply", { env: "preview", ...(approvalId ? { approvalId } : {}) });
+    answer = await agent.tool("deploy_apply", { ...input, ...(approvalId ? { approvalId } : {}) });
   }
   return answer;
 }

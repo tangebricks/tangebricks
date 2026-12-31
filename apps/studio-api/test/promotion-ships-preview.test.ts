@@ -13,15 +13,17 @@ const evolutionOf = (names: string[]) => names.filter((n) => n.startsWith("9"));
 describe("a promotion after the blueprint was edited", () => {
   it("plans, runs and records Preview's revision", async () => {
     const p = await startProject("ships-preview");
+    await p.edit({ type: "enable_brick", brickId: "cron-alarms", config: {} }); // the app's one cron (a step's own cron is none, story 14.54)
     expect((await p.ship("preview")).status).toBe(200);
     expect((await p.ship("production")).status).toBe(200);
     await p.edit({ type: "update_entity", entity: notes("title", "body") });
     const preview = await p.ship("preview");
     expect(preview.status).toBe(200);
 
-    // The draft moves on: a field dropped, one added, another cron, a new graph and a secret bound to another value.
+    // The draft moves on: a field dropped, one added, no cron any more, a new graph and a secret bound to another value.
     await p.edit(
       { type: "update_entity", entity: notes("body", "draft_only") },
+      { type: "remove_brick", brickId: "cron-alarms" },
       { type: "remove_workflow", workflowId: "wf-first" },
       { type: "add_workflow", workflow: cronWorkflow("wf-draft", "30 6 * * *") },
     );
@@ -31,7 +33,7 @@ describe("a promotion after the blueprint was edited", () => {
     expect(plan.revision).toBe(preview.body.revision);
     expect(evolutionOf(plan.d1.pendingMigrations)).toEqual(["9004_add_column__notes_body.sql"]);
     expect(plan.d1.destructiveWarnings).toEqual([]);
-    expect(plan.cronTriggers.nextCrons).toEqual(["0 5 * * *"]);
+    expect(plan.cronTriggers.nextCrons).toEqual(["* * * * *"]);
     expect(plan.workflows.map((w: { workflowName: string }) => w.workflowName)).toEqual(["wf-first"]);
     expect(plan.secrets.find((s: { name: string }) => s.name === "GITHUB_CLIENT_ID").ref).toBe("sec_github_client_id");
     expect(plan.headRevision).toBeGreaterThan(preview.body.revision);
@@ -44,7 +46,7 @@ describe("a promotion after the blueprint was edited", () => {
     expect({ rev, buildHash }).toEqual({ rev: preview.body.revision, buildHash: preview.body.buildHash });
     expect(fieldsOf(state)).toEqual(["title", "body"]);
     expect(state.graphs).toEqual(onPreview.state.graphs);
-    expect(state.cronTriggers).toEqual(["0 5 * * *"]);
+    expect(state.cronTriggers).toEqual(["* * * * *"]);
     expect(evolutionOf(state.appliedMigrations)).toEqual(["9004_add_column__notes_body.sql"]);
   });
 });
@@ -52,10 +54,15 @@ describe("a promotion after the blueprint was edited", () => {
 describe("a move from the sandbox after the blueprint was edited", () => {
   it("plans and records the sandbox's revision on both environments", async () => {
     const p = await startProject("moves-sandbox");
+    await p.edit({ type: "enable_brick", brickId: "cron-alarms", config: {} }); // the app's one cron (a step's own cron is none, story 14.54)
     const sandbox = await p.ok(`/api/projects/${p.project}/sandbox/deploy`, {});
     await p.edit({ type: "update_entity", entity: notes("title", "body") });
     expect((await p.ship("preview")).status).toBe(200); // Preview is ahead of the sandbox, with a column the sandbox lacks
-    await p.edit({ type: "update_entity", entity: notes("draft_only") }, { type: "remove_workflow", workflowId: "wf-first" });
+    await p.edit(
+      { type: "update_entity", entity: notes("draft_only") },
+      { type: "remove_workflow", workflowId: "wf-first" },
+      { type: "remove_brick", brickId: "cron-alarms" },
+    );
 
     // Going back to the sandbox's fields deletes "body" on Preview, so it is confirmed by name (story 14.44).
     const confirmed = { confirmDestructive: true, confirmedMigrationNames: ["9002_drop_column__notes_body.sql"] };
@@ -66,7 +73,7 @@ describe("a move from the sandbox after the blueprint was edited", () => {
       expect({ rev, buildHash }).toEqual({ rev: sandbox.revision, buildHash: sandbox.buildHash });
       expect(fieldsOf(state)).toEqual(["title"]);
       expect(Object.keys(state.graphs)).toEqual(["wf-first"]);
-      expect(state.cronTriggers).toEqual(["0 5 * * *"]);
+      expect(state.cronTriggers).toEqual(["* * * * *"]);
     }
   });
 });
@@ -89,12 +96,13 @@ describe("Production's checks", () => {
 describe("a promotion that removes the last cron", () => {
   it("removes it from the app in Cloudflare", async () => {
     const p = await startProject("last-cron");
+    await p.edit({ type: "enable_brick", brickId: "cron-alarms", config: {} });
     await p.ship("preview");
     await p.ship("production");
     const { accountId } = (await p.plan("production")).body.target;
     const fake = getStudioFakeControlPlane(accountId, TEST_ENV);
     const put = vi.spyOn(fake, "putCronTriggers");
-    await p.edit({ type: "remove_workflow", workflowId: "wf-first" }, { type: "update_entity", entity: notes("title", "body") });
+    await p.edit({ type: "remove_brick", brickId: "cron-alarms" }, { type: "update_entity", entity: notes("title", "body") });
     expect((await p.ship("preview")).status).toBe(200);
     expect((await p.ship("production")).status).toBe(200);
     expect(put.mock.calls.map((c) => c[3])).toEqual([[], []]);

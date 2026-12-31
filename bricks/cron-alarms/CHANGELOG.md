@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.0.0 — a schedule runs at the time it says
+
+### Breaking
+
+- **All five fields of a cron expression count.** Until now only the minute did: `0 9 * * *` ran every hour, and `0 0 1 * *` too.
+  It now runs once a day at 09:00 UTC, and the other on the first of the month. An expression with only a minute (`*/5 * * * *`)
+  runs as before.
+  - What to change: look at your schedules with an hour, day, month or weekday in them. If one was meant to run every hour,
+    write `0 * * * *`.
+  - A stored next run that the expression does not name is moved to the right one, without a run.
+- **After a sleep nothing old is run.** When the app did not run its jobs for more than a day, a schedule that is overdue moves to its
+  next slot, whatever its catch-up policy. A shorter gap follows the policy as before. The assembled app of this release tells
+  the brick; code that calls `CronService` itself can pass `firesFrom`.
+- A schedule that was paused and is switched on again waits for its next time. It used to run once at once for the time it was off.
+- `POST /schedules` refuses a date that never comes (`0 0 31 2 *`) with 400. A stored one is switched off when it is due.
+
+### Added
+
+- `POST /schedules` with a `timezone` other than UTC answers with a `notice`: the zone is stored and does not change when the schedule
+  runs. That was so before, and nothing said it.
+- `matchesCron` and `nextRunOrNull`.
+
 ## 1.0.2 — hono 4.13.28
 
 ### Changed

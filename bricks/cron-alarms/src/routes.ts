@@ -35,6 +35,8 @@ const ToggleScheduleSchema = z.object({
   active: z.boolean(),
 });
 
+const isUtc = (zone: string) => /^(etc\/)?(utc|gmt|z)$/i.test(zone.trim());
+
 export function createScheduleRoutes(options: CronRouteOptions = {}): Hono<CronEnv> {
   const app = new Hono<CronEnv>();
 
@@ -83,7 +85,11 @@ export function createScheduleRoutes(options: CronRouteOptions = {}): Hono<CronE
       return c.json({ error: result.error, ...(result.errorCode ? { code: result.errorCode } : {}) }, result.code as 400 | 403 | 500);
     }
 
-    return c.json({ schedule: result.schedule }, 201);
+    // Said at once: until now the zone was stored without a word, and the schedule ran at another hour than was meant.
+    const notice = isUtc(parsed.data.timezone)
+      ? {}
+      : { notice: `This schedule runs in UTC. The time zone "${parsed.data.timezone}" is stored, and does not change when it runs.` };
+    return c.json({ schedule: result.schedule, ...notice }, 201);
   });
 
   // Get schedule details

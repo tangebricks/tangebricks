@@ -212,4 +212,66 @@ test.describe("Deploy plan sheet (story 11.3)", () => {
     expect(deploys).toBe(1);
     await page.unroute(`**/api/projects/${project}/environments/preview/deploy**`);
   });
+
+  test("story 14.54: an answer that asks about the timed jobs is confirmed with the keyboard, and the deploy goes on", async ({ page }) => {
+    test.setTimeout(240_000);
+    await signIn(page, "alice@example.com", "password12345");
+    await newProject(page);
+    const project = await currentProject(page);
+    const seeded = await e2eOwnerApi(`/api/projects/${project}/ops`, {
+      summary: "Schedules",
+      ops: ["multi-workspace", "cron-alarms"].map((brickId) => ({ opId: `j-${brickId}`, type: "enable_brick", brickId, config: {} })),
+    });
+    expect(seeded.status, JSON.stringify(seeded.body)).toBeLessThan(300);
+    const orgs = (await e2eOwnerApi("/api/orgs", undefined, "GET")).body as { orgs?: Array<{ id: string; slug?: string }> };
+    const acme = orgs.orgs?.find((o) => o.slug === "acme") ?? orgs.orgs?.[0];
+    await holdAcmeCloudflareTokens();
+    const saved = await e2eOwnerApi(`/api/orgs/${acme!.id}/cloudflare-tokens/verify-and-save`, {
+      token: "cf_scoped_valid_token_e2e_story1454_7713",
+      accountName: "E2E Story 14.54 Account",
+      projectId: project,
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBeLessThan(300);
+
+    // The refusal of an account that has the app's database already, with the jobs as this server words them; the rest is real.
+    const { timedJobs } = (await e2eOwnerApi(`/api/projects/${project}/environments/preview/plan`, {})).body as {
+      timedJobs: { jobs: Array<{ id: string; does: string }>; confirm: boolean };
+    };
+    expect(timedJobs.confirm).toBe(false);
+    const sent: Array<{ confirmTimedJobs?: string[] }> = [];
+    await page.route(`**/api/projects/${project}/environments/preview/deploy`, async (route) => {
+      const body = route.request().postDataJSON() as { confirmTimedJobs?: string[] };
+      sent.push(body);
+      if (body.confirmTimedJobs) return route.continue();
+      return route.fulfill({
+        status: 422,
+        json: { ok: false, error: { code: "TIMED_JOBS_CONFIRMATION_REQUIRED", message: "Not confirmed.", timedJobs: timedJobs.jobs } },
+      });
+    });
+
+    await page.goto(`/p/${project}/deploys`);
+    await page.getByTestId("deploy-button").click();
+    const sheet = page.getByTestId("deploy-plan-sheet");
+    await expect(sheet).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
+    await expect(page.getByTestId("timed-jobs-confirm")).toHaveCount(0);
+    await page.getByTestId("deploy-plan-deploy").click();
+
+    const jobs = page.getByRole("group", { name: "This deploy starts timed jobs of the app" });
+    await expect(jobs).toBeFocused({ timeout: 15_000 });
+    await expect(jobs).toBeInViewport();
+    for (const job of timedJobs.jobs) await expect(jobs).toContainText(job.does);
+    await expect(page.getByTestId("deploy-plan-deploy")).toBeDisabled();
+    await expect(page.getByTestId("deploy-plan-reason")).toHaveText("Read and confirm the timed jobs first");
+    await checkSheet(page);
+
+    // The tells check moves the focus around; back to where the answer had put it.
+    await jobs.focus();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("checkbox", { name: "Start these timed jobs in Preview" })).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(page.getByTestId("deploy-plan-deploy")).toBeEnabled();
+    await page.getByTestId("deploy-plan-deploy").press("Enter");
+    await expect(sheet).toHaveAttribute("data-state", "deployed", { timeout: 60_000 });
+    expect(sent.map((body) => body.confirmTimedJobs)).toEqual([undefined, timedJobs.jobs.map((job) => job.id)]);
+  });
 });

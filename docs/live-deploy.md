@@ -493,6 +493,11 @@ approval. Only such a member can confirm a data restore: by typing the environme
 request. The review (`dryRun: true`, or MCP's `deploy_plan` with `rollbackTo`) changes nothing. Any builder or above may
 run it, and so may an MCP token with any scope, including `read`.
 
+**Timed jobs.** When the version you go back or forward to runs the app's timed jobs and the live one does not, the review lists
+them and the rollback needs `confirmTimedJobs` (story 14.54). A version from before 0.7 runs none, so going back to one stops them.
+A rollback that also restores the data takes back the record of what the jobs did since. Emails about a failed payment and calls of
+schedules from that time can then go out a second time.
+
 - **Code only, the default.** The previous Worker build is re-uploaded. No migration runs and no SQL is generated: the
   database keeps every migration and every row. Destructive migrations are blocked at deploy, so the schema normally only
   grows, and the older code runs on the current schema. The plan (`dryRun: true`) says so in `rollback`:

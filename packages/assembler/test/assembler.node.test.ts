@@ -608,11 +608,12 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 4.29: audit-trail 1.3.2 (D1 read retries, a version bump) changes the same two again.
       // Story 14.8: multi-workspace 2.2.0 (its migration 0003, which moves the later ones up by one) changes this and the entry.
       // Story 14.46: multi-workspace 3.0.0 (a version bump only, no migration) changes both again.
-      "project.json": "0a6f48684d9d484afd2a0e8889c0eb4c6b239d1169f9ea9d890de045b78d60fe",
+      // Story 14.54: cron-alarms 2.0.0, and the scheduled handler is the SDK's runAppSchedules.
+      "project.json": "5fdb2a5c1633467aea37eb4588f3918c984fe478b966f48b321c1fab72aafbeb",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 6.5: the scheduled handler's env types DB as D1Like (it was unknown), with its type-only import.
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "cb5398879257639d74e3030f6feef377dfea9b7f0cec5ba97b2e54fd231ae070",
+      "src/index.ts": "52fb39a47feb57a1fe07566fc2426affa9f1042ea8599c20e8fb00be43b7cb42",
       "src/privacy.generated.ts": "d6a5c5ca60cf0d99689e9b432206ac2e776aaee32d2028593a515f151000a866",
       "wrangler.jsonc": "edfde60865bf4b0ebeb37ec86f0139ab5a7387e404e68579d299348abf065fa5",
     });
@@ -759,8 +760,9 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
     const entry = out.files["src/index.ts"]!;
     expect(entry).toContain('import { handleSweepA, handleSweepB } from "@x/sched-brick";');
     expect(entry).toContain('import { consumeAlpha, consumeBeta } from "@x/queue-brick";');
-    expect(entry).toContain("FROM px_schedules WHERE active = 1 AND datetime(next_run_at) <= datetime(?)");
-    expect(entry).toContain("AND next_run_at = ?");
+    // Story 14.54: the dispatcher itself is the SDK's runAppSchedules (its claims are tested there).
+    expect(entry).toContain("await runAppSchedules({");
+    expect(entry).toContain('{ brickId: "sched-brick", id: "sweep-a", run: (input) => handleSweepA(input) },');
     expect(entry).toContain('case "alpha-jobs":');
     expect(entry).toContain('case "beta-jobs":');
     expect(entry).toContain("fetch: app.fetch,");

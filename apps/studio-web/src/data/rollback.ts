@@ -96,6 +96,8 @@ export interface RollbackRequest {
   /** The typed environment name: sent as the data-loss confirmation, and asks for the data restore. */
   restoreDataConfirmation?: string;
   acknowledgeUpgrades?: readonly string[];
+  /** The timed jobs that start, by id. */
+  confirmTimedJobs?: readonly string[];
 }
 
 /**
@@ -113,6 +115,7 @@ export function useRollbackEnvironment(projectId: string | null, envName: Rollba
           ...(request.restoreDataConfirmation !== undefined ? { restoreData: true, confirmDataLoss: request.restoreDataConfirmation } : {}),
           ...(orgId ? { orgId } : {}),
           ...(request.acknowledgeUpgrades && request.acknowledgeUpgrades.length > 0 ? { acknowledgeUpgrades: [...request.acknowledgeUpgrades] } : {}),
+          ...(request.confirmTimedJobs?.length ? { confirmTimedJobs: [...request.confirmTimedJobs] } : {}),
           ...(request.expectedCurrentDeploymentId !== undefined ? { expectedCurrentDeploymentId: request.expectedCurrentDeploymentId } : {}),
         });
       } catch (error) {

@@ -48,7 +48,7 @@ describe("plan credits in an assembled app (story 1.20)", () => {
       import.meta.glob("../../../out/plan-credits/src/index.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>,
     )[0]!;
     expect(entry).toContain('createPlanRoutes({ defaultTier: "free", planCredits: "free:100,pro:1000", creditPeriod: "month", charger: walletCharger })');
-    expect(entry).toContain('options: { planCredits: "free:100,pro:1000", creditPeriod: "month", charger: walletCharger } });');
+    expect(entry).toContain('options: { planCredits: "free:100,pro:1000", creditPeriod: "month", charger: walletCharger } }) },');
   });
 
   test("a new free workspace is credited exactly 100 once on its first read, under five concurrent reads", async () => {

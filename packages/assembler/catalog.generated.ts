@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "8a6ef2bc4535aa75fcd04836df948ec06c03ab680b095751c12663a821ae77db",
+  "catalogVersion": "05320326d055e12a3bd4669824c1709c3e56d475cd60335a0e03a0aad75bdcc6",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -3222,7 +3222,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "cron-alarms",
-        "version": "1.0.2",
+        "version": "2.0.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [

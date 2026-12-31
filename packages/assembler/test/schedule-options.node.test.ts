@@ -23,7 +23,7 @@ describe("subscription-plans plan credits wiring (story 1.20)", () => {
     expect(entry).toMatch(/import \{ createPlanRoutes, runPlanCreditSweep, subscriptionDeletionGuard \} from "@tangebricks\/subscription-plans";/);
     expect(entry).toContain('createPlanRoutes({ defaultTier: "free", planCredits: "free:100", creditPeriod: "year", charger: walletCharger })');
     expect(entry).toContain(
-      'await runPlanCreditSweep({ controller, env, ctx, dueRows: dueRows.filter((r) => r.brick_id === "subscription-plans"), options: { planCredits: "free:100", creditPeriod: "year", charger: walletCharger } });',
+      'run: (input) => runPlanCreditSweep({ ...input, options: { planCredits: "free:100", creditPeriod: "year", charger: walletCharger } }) },',
     );
     expect(entry).toContain("  scheduled,");
     expect(files["wrangler.jsonc"]).toContain('"crons"');
@@ -129,7 +129,7 @@ describe("subscription-plans past-due wiring (story 14.11)", () => {
     const files = app({ dunningEmails: true, publicOrigin: "https://app.example.com" }, "core-auth", "rbac-policy", "audit-trail", "omnichannel-outbound");
     const entry = files["src/index.ts"]!;
     expect(entry).toContain(
-      'await runDunningSweep({ controller, env, ctx, dueRows: dueRows.filter((r) => r.brick_id === "subscription-plans"), options: { dunningEmails: true, defaultTier: "free", publicOrigin: "https://app.example.com", mailer: transactionalEmail, permissions: permissionResolverFor, auditRecorder: auditRecorder } });',
+      'run: (input) => runDunningSweep({ ...input, options: { dunningEmails: true, defaultTier: "free", publicOrigin: "https://app.example.com", mailer: transactionalEmail, permissions: permissionResolverFor, auditRecorder: auditRecorder } }) },',
     );
     expect(entry).toMatch(/import \{[^}]*\btransactionalEmail\b[^}]*\} from "@tangebricks\/omnichannel-outbound";/);
     expect(entry).toMatch(/import \{[^}]*\bpermissionResolverFor\b[^}]*\} from "@tangebricks\/rbac-policy";/);
@@ -141,14 +141,14 @@ describe("subscription-plans past-due wiring (story 14.11)", () => {
     expect(app(pay)["src/index.ts"]).not.toContain("runSubscriptionStartSweep");
     const files = app({ ...pay, recurringSubscriptions: true }, "core-auth", "omnichannel-outbound", "audit-trail");
     expect(files["src/index.ts"]).toMatch(
-      /runSubscriptionStartSweep\(\{.*options: \{ recurringSubscriptions: true, paymentProvider: "stripe", paymentEnvironment: "sandbox", gatewayResolver: resolvePaymentGateway, pastDueGraceDays: 3, auditRecorder: auditRecorder \} \}\);/,
+      /runSubscriptionStartSweep\(\{ \.\.\.input, options: \{ recurringSubscriptions: true, paymentProvider: "stripe", paymentEnvironment: "sandbox", gatewayResolver: resolvePaymentGateway, pastDueGraceDays: 3, auditRecorder: auditRecorder \} \}\) \},/,
     );
     expect(files["wrangler.jsonc"]).toContain('"crons"');
   });
 
   test("dunningEmails without a mail brick still assembles: the schedule runs without a mailer, and says so in the log", () => {
     const entry = app({ dunningEmails: true })["src/index.ts"]!;
-    expect(entry).toMatch(/runDunningSweep\(\{.*options: \{ dunningEmails: true, defaultTier: "free", publicOrigin: "" \} \}\);/);
+    expect(entry).toMatch(/runDunningSweep\(\{ \.\.\.input, options: \{ dunningEmails: true, defaultTier: "free", publicOrigin: "" \} \}\) \},/);
     for (const name of ["transactionalEmail", "permissionResolverFor"]) expect(entry).not.toContain(name);
   });
 });
@@ -163,11 +163,9 @@ describe("schedule options and enabledWhen (story 1.20)", () => {
   };
   const cronApp = { project: "cron-app", bricks: ["multi-workspace", "cron-alarms"] };
 
-  test("a schedule without options is called exactly as before, and `options: {}` changes no byte", () => {
+  test("a schedule without options gets the input alone, and `options: {}` changes no byte", () => {
     const files = filesOf(cronApp);
-    expect(files["src/index.ts"]).toContain(
-      '  await runScheduledCronAlarms({ controller, env, ctx, dueRows: dueRows.filter((r) => r.brick_id === "cron-alarms") });\n',
-    );
+    expect(files["src/index.ts"]).toContain('{ brickId: "cron-alarms", id: "due-schedules", run: (input) => runScheduledCronAlarms(input) },\n');
     expect(
       filesOf(
         cronApp,
@@ -193,7 +191,7 @@ describe("schedule options and enabledWhen (story 1.20)", () => {
       };
     });
     const entry = filesOf({ ...cronApp, bricks: [...cronApp.bricks, "credit-wallet"] }, c)["src/index.ts"]!;
-    expect(entry).toContain('options: { max: 50, label: "x", on: true, charger: walletCharger } });');
+    expect(entry).toContain('options: { max: 50, label: "x", on: true, charger: walletCharger } }) },');
     expect(entry).toMatch(/import \{[^}]*\bwalletCharger\b[^}]*\} from "@tangebricks\/credit-wallet";/);
     const refused = assemble(cronApp, c);
     expect(refused.ok).toBe(false);

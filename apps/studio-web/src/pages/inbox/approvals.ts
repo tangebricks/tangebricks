@@ -286,6 +286,15 @@ export function dataRestoreOf(approval: ApprovalRequestRecord, now: number): { s
   return { sentence, retentionWarning: typeof restore.retentionWarning === "string" ? restore.retentionWarning : null };
 }
 
+/**
+ * Story 14.54: the timed jobs that start with the request, each in the words the agent was given: what the approver says yes
+ * to is that they run. Empty when none start.
+ */
+export function timedJobsOf(approval: ApprovalRequestRecord): Array<{ id: string; does: string }> {
+  const jobs = approval.summary.timedJobs;
+  return Array.isArray(jobs) ? jobs.map(asRecord).map((j) => ({ id: String(j.id ?? ""), does: String(j.does ?? j.id ?? "") })) : [];
+}
+
 /** Public page files change: the reviewer should read the code (story 3.1). */
 export function asksForCodeReview(approval: ApprovalRequestRecord): boolean {
   return asRecord(asRecord(approval.summary.diff).assets).requiresHumanApproval === true;

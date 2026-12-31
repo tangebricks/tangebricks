@@ -128,7 +128,15 @@ import {
 import type { AssembledSchema, ProjectDataSchemas, ProjectEnvironmentDataDescription } from "./project-data-store.ts";
 import { defaultSandboxIdFor } from "./project-purge.ts";
 import { OWNER_DELETED, isOwnerDeleted } from "./stored-data.ts";
-import { claimEnvironment, heldBy, lastDeployOf, releaseEnvironmentClaim, withLiveMigrations, withMigrations } from "./deploy/environment-claim.ts";
+import {
+  claimEnvironment,
+  heldBy,
+  isOfAnother,
+  lastDeployOf,
+  releaseEnvironmentClaim,
+  withLiveMigrations,
+  withMigrations,
+} from "./deploy/environment-claim.ts";
 import { moveSandboxEnd, stillEndsAt } from "./sandbox-end.ts";
 import { claimSandboxDeploy, guardSandboxUpload, releaseUnstartedSandboxDeployClaim, sandboxDeployStarted } from "./sandbox-deploy-guard.ts";
 import type { SandboxPlatform } from "../../../packages/deploy/src/sandbox-dispatcher.ts";
@@ -163,6 +171,7 @@ import type { DeployContext } from "./deploy/context.ts";
 import { deployedLockHistory, deployedLockOf, deployedLockUnreadable } from "./deploy/deployed-locks.ts";
 import { generateApprovedDeploySecrets } from "./deploy/approved-secrets.ts";
 import { executeEnvironmentDeployment } from "./deploy/execute.ts";
+import { approvedTimedJobs, rollbackTimedJobs, timedJobsRefusal } from "./deploy/timed-jobs.ts";
 import type { PersistedDeployedState } from "./deploy/deployed-state.ts";
 import { saveReconciled } from "./deploy/deployed-state-writes.ts";
 import { computeCurrentBlueprintArtifactHashes, enrichEnvironmentWithDriftAndHistory, loadEnvironmentDeploymentHistory } from "./deploy/environment-status.ts";
@@ -1547,6 +1556,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     })
     .optional();
 
+  const ConfirmTimedJobsSchema = z.array(z.string().max(300)).max(200).optional(); // story 14.54, deploy/timed-jobs.ts
   const EnvironmentDeployBodySchema = z
     .object({
       rev: z.number().int().min(0).optional(),
@@ -1555,6 +1565,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       approvalId: z.string().min(1).max(128).optional(),
       confirmDestructive: z.boolean().optional(),
       confirmedMigrationNames: z.array(z.string()).optional(),
+      confirmTimedJobs: ConfirmTimedJobsSchema,
       acknowledgeUpgrades: AcknowledgeUpgradesSchema.optional(),
       migrations: z
         .array(
@@ -1947,6 +1958,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     }
 
+    const jobsRefused = timedJobsRefusal(ctx.plan, bodyData?.confirmTimedJobs);
+    if (jobsRefused) return jobsRefused;
     // AD-V8: an MCP token's deploy needs a Studio approval bound to this environment, revision and plan (including each
     // migration's SQL, since custom migration SQL comes from the request body, and the destructive confirmations).
     const deployMigrations = await summarizePlanMigrations({
@@ -1982,6 +1995,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}),
           extra: {
             accountId: ctx.envRecord.target.accountId,
+            ...approvedTimedJobs(ctx.plan, bodyData?.confirmTimedJobs),
             ...(generateSecrets.length > 0 ? { generateSecrets } : {}),
             // Story 6.1: the major upgrades this deploy acknowledges are part of what is approved.
             ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {}),
@@ -1998,6 +2012,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           migrations: deployMigrations,
           destructiveWarnings: ctx.plan.d1.destructiveWarnings.length,
           confirmDestructive: bodyData?.confirmDestructive === true,
+          ...approvedTimedJobs(ctx.plan, bodyData?.confirmTimedJobs),
           ...(generateSecrets.length > 0 ? { generateSecrets, generate: generateSecrets.map((n) => `generate ${n}`) } : {}),
           ...(bodyData?.acknowledgeUpgrades?.length
             ? {
@@ -2056,6 +2071,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         envName,
         caller: resolved.caller,
         ctx: deployCtx,
+        confirmTimedJobs: bodyData?.confirmTimedJobs,
         privateDetails: seesPrivateDetails(resolved.caller, authz.role),
         actionOverride: "apply",
       },
@@ -2194,6 +2210,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     }
 
+    const jobsRefused = timedJobsRefusal(ctx.plan, bodyData?.confirmTimedJobs);
+    if (jobsRefused) return jobsRefused;
     // AD-V8: an MCP token's promotion needs a Studio approval bound to this environment, revision and plan (including
     // each migration's SQL and the destructive confirmations).
     const promoteMigrations = await summarizePlanMigrations({
@@ -2224,6 +2242,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}),
           extra: {
             accountId: ctx.envRecord.target.accountId,
+            ...approvedTimedJobs(ctx.plan, bodyData?.confirmTimedJobs),
             ...secretsFromPreview(ctx.plan),
             ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {}),
           },
@@ -2241,6 +2260,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           migrations: promoteMigrations,
           destructiveWarnings: ctx.plan.d1.destructiveWarnings.length,
           confirmDestructive: bodyData?.confirmDestructive === true,
+          ...approvedTimedJobs(ctx.plan, bodyData?.confirmTimedJobs),
           // Story 6.2: the majors this promotion acknowledges, shown to the owner in the approval.
           ...(bodyData?.acknowledgeUpgrades?.length
             ? {
@@ -2262,6 +2282,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         envName,
         caller: resolved.caller,
         ctx,
+        confirmTimedJobs: bodyData?.confirmTimedJobs,
         privateDetails: seesPrivateDetails(resolved.caller, authz.role),
         actionOverride: "promote",
         promotedFromEnv: "preview",
@@ -2870,19 +2891,10 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     const workflows: Array<{ name: string; className: string }> = [];
     const graphs: Record<string, string> = {};
-    const cronTriggers: string[] = [];
+    const cronTriggers: string[] = []; // Cloudflare runs no Cron Trigger in a sandbox
     for (const wf of current.state.workflows ?? []) {
       workflows.push({ name: wf.id, className: "GraphRunner" });
       graphs[wf.id] = JSON.stringify(wf);
-      for (const node of wf.nodes ?? []) {
-        const cronVal = node.data?.cron;
-        if (typeof cronVal === "string" && cronVal.trim().length > 0) {
-          const cronStr = cronVal.trim();
-          if (!cronTriggers.includes(cronStr)) {
-            cronTriggers.push(cronStr);
-          }
-        }
-      }
     }
 
     const sandboxTarget: PlatformSandboxDeployTarget = {
@@ -3191,6 +3203,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       deployProduction: z.boolean().optional(),
       confirmDestructive: z.boolean().optional(),
       confirmedMigrationNames: z.array(z.string()).optional(),
+      confirmTimedJobs: ConfirmTimedJobsSchema,
       approvalId: z.string().min(1).max(128).optional(),
     })
     .optional();
@@ -3369,6 +3382,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             confirmDestructive: bodyData?.confirmDestructive === true,
             confirmedMigrationNames: [...(bodyData?.confirmedMigrationNames ?? [])].sort(),
             migrations: move.digests,
+            ...(move.summary.timedJobs ? { timedJobs: move.summary.timedJobs } : {}),
             ...planned.secrets,
           }),
         ),
@@ -3449,6 +3463,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         ctx,
         privateDetails,
         move: bodyData ?? {},
+        confirmTimedJobs: bodyData?.confirmTimedJobs,
         actionOverride: "apply",
         reusedCachedBuild,
       },
@@ -3486,6 +3501,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             ctx: prodCtx,
             privateDetails,
             move: bodyData ?? {},
+            confirmTimedJobs: bodyData?.confirmTimedJobs,
             actionOverride: "promote",
             promotedFromEnv: "preview",
             reusedCachedBuild: true,
@@ -3716,6 +3732,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
      */
     confirmDestructive: z.boolean().optional(),
     confirmedMigrationNames: z.array(z.string()).optional(),
+    confirmTimedJobs: ConfirmTimedJobsSchema,
     dryRun: z.boolean().optional(),
     /** Opt-in: also restore the environment's D1 to the bookmark taken before the first migration after the target deployment. */
     restoreData: z.boolean().optional(),
@@ -4177,6 +4194,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const foundPoint = await findRestorePoint(db, { orgId: authz.orgId, project, envName, databaseId: currentDeployedState.databaseId ?? null }, targetRow);
     const dataRestore = dataRestoreOptionOf(foundPoint, envName, targetRow.deploy_id, currentDeployedState.databaseId ?? null, Date.now());
     const review = rollbackReviewOf(restoreData, schema, dataRestore);
+    const sameAccount = !isOfAnother(currentDeployedState, envRecord.target.accountId);
+    const jobs = rollbackTimedJobs(JSON.parse(cachedBuild.files_json || "{}") as Record<string, string>, currentDeployedState, sameAccount);
     const { left: secretsLeft } = await secretsOfRollback(db, project, envName, currentDeployedState.secretRefs);
     const refuseRollback = async (status: 403 | 409 | 422, code: string, message: string, extra: Record<string, unknown> = {}) => {
       await recordStudioAuditLog(db, {
@@ -4234,6 +4253,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           assembleCount: getProjectAssembleCount(project),
           plan: rollbackPlan,
           rollback: review,
+          ...jobs,
           secretsLeft,
           ...(restorePoint && dataRestore.available
             ? { restoreData: { fromDeploymentId: restorePoint.deploymentId, takenAt: restorePoint.createdAt, lossWindow: dataRestore.lossWindow } }
@@ -4263,6 +4283,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       );
     }
 
+    const jobsRefused = timedJobsRefusal(jobs, bodyData.confirmTimedJobs);
+    if (jobsRefused) return jobsRefused;
     // AD-V8: an MCP token's rollback needs a Studio approval bound to this environment, the target deployment and
     // the deployment live now (a newer deploy since approval makes it stale).
     const rollbackGate = await gateDestructiveAction(
@@ -4281,6 +4303,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           JSON.stringify({
             from: rollbackFromDeploymentId ?? "none",
             accountId: envRecord.target.accountId,
+            ...approvedTimedJobs(jobs, bodyData.confirmTimedJobs),
             // A data restore is another plan: an approval for the code rollback alone does not cover it.
             ...(restorePoint ? { restoreData: true, restorePointDeploymentId: restorePoint.deploymentId, bookmark: restorePoint.bookmark } : {}),
             ...(bodyData.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {}),
@@ -4289,6 +4312,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         summary: {
           accountId: envRecord.target.accountId,
           accountName: envRecord.accountName,
+          ...approvedTimedJobs(jobs, bodyData.confirmTimedJobs),
           // Story 6.4: what the owner approves, in plain words: code only (data kept), or the data restore and its loss window.
           rollback: { kind: review.kind, dataKept: review.dataKept, summary: review.summary },
           ...(restorePoint && dataRestore.available
@@ -4719,6 +4743,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       ...(migrationsOnRecord.tablesRead ? { tablesRead: migrationsOnRecord.tablesRead } : {}),
       queues: targetState.queues ?? [],
       cronTriggers: targetState.cronTriggers ?? [],
+      ...(jobs.timedJobs ? { timedJobs: jobs.timedJobs.inBuild ?? jobs.timedJobs.jobs.map((j) => j.id) } : {}),
       workflows: targetState.workflows ?? [],
       graphs: targetState.graphs ?? {},
       entities: targetState.entities ?? [],

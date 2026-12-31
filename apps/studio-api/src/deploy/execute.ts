@@ -18,6 +18,7 @@ import { planMustFit } from "./account-tables.ts";
 import type { Confirmed } from "./account-tables.ts";
 import { buildEnvironmentPlanContext } from "./plan-context.ts";
 import { StudioDeployRefusal } from "./refusal.ts";
+import { refuseWokenDatabase, requireTimedJobsConfirmed } from "./timed-jobs.ts";
 import { claimEnvironment } from "./environment-claim.ts";
 import type { EnvironmentClaim } from "./environment-claim.ts";
 import { createStudioTokenResolver, generateUuidV7, listProjectDeployEnvironments, recordStudioOnboardingEvent } from "../security/token-vault.ts";
@@ -40,6 +41,8 @@ interface Execution {
   reusedCachedBuild?: boolean;
   /** Whether the caller sees the name of the account (seesPrivateDetails). */
   privateDetails: boolean;
+  /** The timed jobs whoever deploys said yes to, by id (timed-jobs.ts). Checked here for every deploy, promotion and move. */
+  confirmTimedJobs: readonly string[] | undefined;
   move?: Confirmed; // a sandbox moved here: what its body confirms
 }
 
@@ -47,6 +50,7 @@ interface Execution {
 export async function executeEnvironmentDeployment(params: Execution, deployContext: DeployContext) {
   const { env, ctx, envName } = params;
   refuseUnknownState(ctx.deployedState as PersistedDeployedState, envName);
+  requireTimedJobsConfirmed(ctx.plan, params.confirmTimedJobs);
   const claim = await claimEnvironment(env.STUDIO_DB, ctx.envRecord, `dep_${generateUuidV7()}`, true);
   try {
     return await deployHeldEnvironment(params, claim, deployContext);
@@ -210,6 +214,7 @@ async function deployHeldEnvironment(params: Execution, claim: EnvironmentClaim,
       onPreMigrationBookmark: async ({ databaseId, bookmark }) => recordRestorePoint(db, { orgId, project, envName, deployId, databaseId, bookmark }),
       onDatabaseRead: async (live) => {
         await planMustFit(db, ctx, live, params.move);
+        refuseWokenDatabase(ctx.plan, ctx.deployedState as PersistedDeployedState, live, params.confirmTimedJobs);
         const ofBuild = new Set(ctx.shipping.assembled.map((m) => m.name)); // their SQL is kept with the build
         const others = ctx.allMigrations.filter((m) => !ofBuild.has(m.name));
         await noteMigrations(db, ctx.envRecord, others, claim);
@@ -308,6 +313,7 @@ async function deployHeldEnvironment(params: Execution, claim: EnvironmentClaim,
     ...(ctx.deployedState.tablesRead ? { tablesRead: ctx.deployedState.tablesRead } : {}),
     queues: ctx.queues,
     cronTriggers: ctx.cronTriggers,
+    ...ctx.recordedTimedJobs,
     workflows: deployWorkflows,
     graphs: ctx.graphs,
     entities: (ctx.current.state.entities ?? []).map((e) => ({
