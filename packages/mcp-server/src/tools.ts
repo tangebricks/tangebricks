@@ -1346,7 +1346,7 @@ async function proposalRequiredRefusal(
 const applyOpsTool: Tool = {
   name: "apply_ops",
   description:
-    'Propose (default) or apply blueprint operations. add_entity/update_entity field types: text, longtext (<=100000 chars), number, boolean, enum, date (YYYY-MM-DD), money ({amount, currency}: integer minor units, currency one of the declared ISO-4217 currencies, e.g. ["INR"]) and relation, to a declared entity: {"name":"customer_id","type":"relation","relation":"customer"}. ' +
+    'Propose (default) or apply blueprint operations. add_entity/update_entity field types: text, longtext (<=100000 chars), number, boolean, enum, date (YYYY-MM-DD), money ({amount, currency}: integer minor units, currency one of the declared ISO-4217 currencies, e.g. ["INR"]) and relation (relation key: a declared entity): {"name":"customer_id","type":"relation","relation":"customer"}. ' +
     TRIGGERS_WHEN_DEPLOYED,
   input: z.object({
     project: projectName,

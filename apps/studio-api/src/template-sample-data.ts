@@ -74,6 +74,7 @@ export const STARTER_TEMPLATE_SAMPLE_DATA: Record<StarterTemplateId, TemplateSam
       seller_payouts: [
         { title: "Handmade ceramic mug", amount_cents: 2400, status: "due" },
         { title: "Vintage film camera", amount_cents: 18500, status: "paid" },
+        { title: "Wool knit scarf", amount_cents: 4500, status: "due" },
       ],
     },
   },
