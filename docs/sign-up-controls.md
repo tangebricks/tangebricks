@@ -17,7 +17,7 @@ Set these on the `studio-api` Worker.
 | `PX_EMAIL_FROM` and an `EMAIL` binding | Studio sends its codes, and the invitations of its operators, through Cloudflare Email Sending. Set up the domain of the address there, and add `"send_email": [{ "name": "EMAIL" }]` to `wrangler.jsonc`. |
 | `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` (a secret) | A Cloudflare Turnstile bot check on sign-up and the waiting list. Sign-in with GitHub has no bot check of its own. Set it for any Studio that strangers can reach: without it, one person with many network addresses can use up the daily request limit below. |
 | `PX_STUDIO_LIMITS` | How much one person, one organization and the whole Studio may use. See [Usage limits](#usage-limits). |
-| `PX_STUDIO_CONTACT` | How a suspended person, or one who forgot their password and wants to delete their account, reaches you: an email address, a link or a short sentence. Studio shows it as text. Not needed: without it Studio only says that the account is suspended. |
+| `PX_STUDIO_CONTACT` | How a suspended person, or one who forgot their password where your Studio can't send email, reaches you: an email address, a link or a short sentence. Studio shows it as text. Not needed: without it Studio only says that the account is suspended. |
 | `PX_STUDIO_CLOSED` | Any text but `off` closes Studio for everybody but its operators, for example while you put its database back. See [Close Studio](bad-days.md#close-studio). |
 | `PX_TERMS_URL`, `PX_TERMS_VERSION`, `PX_PRIVACY_URL`, `PX_LEAST_AGE` | Your terms and privacy policy. See [Terms and privacy policy](#terms-and-privacy-policy). |
 | `PX_PLATFORM_OPERATORS` | The user ids, separated by commas, of the people who may use the operator routes below. |
@@ -40,6 +40,24 @@ Somebody who knows an invited address can ask for codes for it, or use up the fi
 
 Two kinds of invitation work: yours (below), and the one an owner or admin of an organization gives on its members page. Anyone you let in can make an organization and invite others to it. [Usage limits](#usage-limits) say how many.
 
+## A forgotten password
+
+The sign-in page has **Forgot your password?** as soon as Studio can send email (`PX_EMAIL_FROM` and the `EMAIL` binding), also when none of the other settings is on. Without email it tells people to ask you, with `PX_STUDIO_CONTACT` if you set it.
+
+1. The person gives their address, and passes the bot check if you have one. The page answers the same for every address.
+2. They get an email. For an account with a password it has a code, which works once, for 15 minutes, and five wrong tries end it. It also ends when the password or the address changes meanwhile. Nobody else can use up these tries: a code works only in the browser page that asked for it. Otherwise the email says why there is no code: the account signs in with GitHub only, or it is suspended. An address without an account gets no email, so nobody can make Studio write to strangers this way.
+3. With the code they set a new password, then sign in with it.
+
+It is a code and not a link, as when somebody joins: nothing secret stands in an address or in the history of a browser, and a mail scanner that opens links uses nothing up.
+
+**A new password ends every sign-in of the person**, and turns off notifications on their devices. Their agent tokens go on working, because agents would otherwise stop without a reason for most people. If somebody else was in the account, end the tokens on the page of the organization. An email tells the person that the password was changed and what to do if it was not them.
+
+**An address that was never confirmed** can belong to somebody else than the person who made the account. The code shows who has the mailbox. So for such an account the new password also ends its agent tokens, its sign-in with GitHub and the invitations it sent, and the address counts as confirmed from then on. The email says so before and after. Members and connections of its organizations stay: the person should look at them.
+
+A new password is not a new account, so it works while new accounts are stopped, and before somebody accepted your terms. It does not work while Studio is closed.
+
+Signed in, people change their password under **Your account**. They give the present one, and every other browser is signed out. Both ways send the email about the change.
+
 ## Terms and privacy policy
 
 Studio comes with no terms and no privacy policy. If you run it for other people, write your own and put them on a web page. Then set:
@@ -60,7 +78,7 @@ The sign-in page then links both. Whoever makes an account ticks one box: "I am 
 - look at their projects and download their data;
 - delete projects, organizations and their account, and take away what belongs to an organization, such as members, agent tokens and Cloudflare accounts, if their role allows it;
 - change the role of a member, so that somebody else can be the owner, and decline an invitation;
-- sign in and out, change their password and end their other sessions.
+- sign in and out, change their password, set a new one when they forgot it, and end their other sessions.
 
 Everything else is refused with `TERMS_NOT_ACCEPTED`, also a deploy plan. Their agents and apps go on as before. Suspend a person if you want to stop those too.
 
@@ -97,6 +115,7 @@ A suspended person:
 
 - can sign in and out, and sees one page that says their account is suspended and, with `PX_STUDIO_CONTACT`, how to ask about it. Everything else is refused, on the pages, through the API and for their agents;
 - loses their live connections at once;
+- can't change their password or set a new one;
 - cannot use a token they made for somebody else, bring people in with an invitation they sent, or have something run that they approved. Another member can make a new token, send the invitation again or approve again;
 - cannot make a new account with the same address, also when the old one was deleted. With another address they can, unless your Studio is invite-only. This rests on `BETTER_AUTH_SECRET`: when you change that secret, addresses of accounts deleted before are free again. For an account that still exists, [suspend the person once more](running-a-studio.md#the-other-keys).
 
@@ -165,6 +184,12 @@ Not limited here, because it costs you little: deploys to a person's own Cloudfl
 | `sign-up-start-all` | 1000 a day for the whole Studio |
 | `confirm-email-account` | 5 an hour for one account, to confirm its address |
 | `confirm-email-ip` | 10 an hour from one network address, to confirm the address of an account |
+| `forgot-password-ip` | 10 requests for a new password an hour from one network address |
+| `forgot-password-address` and `forgot-password-address-day` | 6 an hour and 12 a day for one email address |
+| `forgot-password-asker` | 3 an hour for one email address from one network address |
+| `forgot-password-all` | 1000 a day for the whole Studio |
+| `reset-password-ip` | 20 tries with a code an hour from one network address |
+| `change-password` | 10 tries an hour for one person, to change their password |
 | `export` | 30 an hour for one person, to [download what Studio keeps](export-your-data.md) |
 | `export-part` | 300 an hour for one person, for one list or one project that did not fit into a file |
 | `delete-account` | 10 tries an hour for one person, to delete their account |
@@ -192,7 +217,7 @@ People download what Studio keeps about them themselves: [Export your data](expo
 
 An entry whose time is over has no effect from that moment. The [daily clean-up](running-a-studio.md#daily-clean-up) deletes it within a day. Turn that on if you promise people a date.
 
-Without the daily clean-up, such an entry goes only when somebody does something: the list and the codes when somebody asks for a code or signs in while these settings are on, the usage limits' rows of a day at the next counted action, and all of them when an operator calls `GET /api/admin/sign-up`.
+Without the daily clean-up, such an entry goes only when somebody does something: the list and the codes when somebody asks for a code, or signs in while these settings are on, the usage limits' rows of a day at the next counted action, and all of them when an operator calls `GET /api/admin/sign-up`.
 
 ### When an organization is deleted
 
@@ -209,7 +234,7 @@ An owner deletes it on the organization's page (account menu, **Your account**, 
 
 ### When a person deletes their account
 
-A signed-in person deletes their own account in Studio: account menu, **Your account**, **Delete your account**. The page sends `POST /api/me/delete`, with the id of the account it shows as `account`: when the browser is signed in to another one meanwhile, the answer is 409 (`ACCOUNT_OTHER`) and nothing is deleted. It also sends the ids of the organizations it named as `organizations`: when another one would go too, the answer is 409 (`ACCOUNT_ORGANIZATIONS_CHANGED`). Without the page, send `{"password": "..."}`. Somebody who has no password, because they sign in with GitHub, sends `{}` within ten minutes after signing in. An agent token can't do it, and neither can an operator for somebody else. Studio can't reset a password, so somebody who forgot theirs can't delete the account; the page tells them to ask you, with `PX_STUDIO_CONTACT` if you set it.
+A signed-in person deletes their own account in Studio: account menu, **Your account**, **Delete your account**. The page sends `POST /api/me/delete`, with the id of the account it shows as `account`: when the browser is signed in to another one meanwhile, the answer is 409 (`ACCOUNT_OTHER`) and nothing is deleted. It also sends the ids of the organizations it named as `organizations`: when another one would go too, the answer is 409 (`ACCOUNT_ORGANIZATIONS_CHANGED`). Without the page, send `{"password": "..."}`. Somebody who has no password, because they sign in with GitHub, sends `{}` within ten minutes after signing in. An agent token can't do it, and neither can an operator for somebody else. Somebody who forgot their password [sets a new one](#a-forgotten-password) first. Where Studio can't send email, the page tells them to ask you, with `PX_STUDIO_CONTACT` if you set it.
 
 - **Organizations they are alone in are deleted too**, as described above.
 - **Where other people are in an organization and they are its only owner, the answer is 409 and nothing is deleted.** The answer lists these organizations. They make somebody else an owner there, or delete the organization, and try again.

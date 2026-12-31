@@ -140,6 +140,9 @@ export interface SignInMethods {
   /** What somebody who signs up has to accept, and the privacy policy, where this Studio has them. */
   terms?: StudioTerms;
   privacyUrl?: string;
+  /** This Studio can send a code for a new password. Without it `contact`, if set, says whom to ask. */
+  passwordReset?: boolean;
+  contact?: string;
 }
 
 /** What this Studio's sign-in page offers and asks for. No answer counts as nothing special: the email form works without it. */
@@ -153,6 +156,8 @@ export async function fetchSignInMethods(): Promise<SignInMethods> {
       botCheck: body?.botCheck,
       terms: body?.terms,
       privacyUrl: body?.privacyUrl,
+      passwordReset: body?.passwordReset === true,
+      contact: body?.contact,
     };
   } catch {
     return { github: false };
@@ -179,6 +184,31 @@ export const startSignUp = (email: string, botToken: string | null) => postOrThr
 /** False when there is nothing to confirm any more, so no code was sent. */
 export const sendConfirmCode = async () => ((await postOrThrow("/api/me/email/start", {})) as { needed?: boolean } | null)?.needed !== false;
 export const confirmEmail = (code: string) => postOrThrow("/api/me/email/confirm", { code });
+/** The answer is the same for every address. */
+export const askForNewPassword = async (email: string, botToken: string | null) =>
+  ((await postOrThrow("/api/password/forgot", { email }, botHeader(botToken))) as { request?: string } | null)?.request ?? "";
+export const setNewPassword = (input: { email: string; request: string; code: string; newPassword: string }) => postOrThrow("/api/password/reset", input);
+/** Never throws: without an answer nobody knows whether the password was changed. */
+export async function changePassword(input: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<{ kind: "changed" } | { kind: "refused"; code: string } | { kind: "unknown" }> {
+  try {
+    const res = await studioFetch("/api/auth/change-password", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ ...input, revokeOtherSessions: true }),
+    });
+    if (res.ok) return { kind: "changed" };
+    if (res.status === 429) return { kind: "refused", code: "RATE_LIMITED" };
+    const body = (await res.json().catch(() => null)) as { code?: string; error?: { code?: string } } | null;
+    const code = body?.error?.code ?? body?.code;
+    return code && res.status < 500 ? { kind: "refused", code } : { kind: "unknown" };
+  } catch {
+    return { kind: "unknown" };
+  }
+}
 /** `version`: the one this page showed. */
 export const acceptTerms = (version: string) => postOrThrow("/api/me/terms", { version });
 

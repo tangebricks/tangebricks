@@ -32,7 +32,7 @@ import {
   suspendNewTokenStatement,
   suspendedNote,
 } from "./suspensions.ts";
-import { passwordHelp, passwordRules } from "./password.ts";
+import { SESSION_OVER, passwordHelp, passwordOnce, passwordRules } from "./password.ts";
 import { termsNote } from "./terms.ts";
 import { deleteOrganization } from "./organization-deletion.ts";
 import { AUDIT_LOG_NO_UPDATE_DDL, jsonWithoutAddress } from "./stored-data.ts";
@@ -197,7 +197,7 @@ export function createStudioBetterAuth(env: StudioApiEnv, requestUrl?: string, s
 
   return betterAuth({
     ...providerSignInOptions,
-    database: linkedOnce(hashedSessionDatabase(getAdapter, env.STUDIO_DB)) as unknown as Record<string, unknown>,
+    database: passwordOnce(linkedOnce(hashedSessionDatabase(getAdapter, env.STUDIO_DB))) as unknown as Record<string, unknown>,
     baseURL: origin,
     basePath: "/api/auth",
     secret,
@@ -2446,6 +2446,14 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
       c.env,
     );
     if (invite && "error" in invite) return c.json({ error: invite.error }, invite.status);
+    const ended =
+      invite &&
+      resolved.caller.kind === "session" &&
+      (await db
+        .prepare(`UPDATE studio_org_invites SET status = 'cancelled', responded_at = ?1 WHERE id = ?2 AND status = 'pending' AND ${SESSION_OVER("?3")}`)
+        .bind(new Date().toISOString(), invite.id, resolved.caller.sessionId)
+        .run());
+    if (ended && (ended.meta.changes ?? 0) > 0) return c.json({ error: { code: "UNAUTHORIZED", message: "Your sign-in has ended. Sign in again." } }, 401);
     if (!invite) {
       await recordStudioAuditLog(db, {
         orgId,
@@ -3111,9 +3119,10 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
       // Story 16.8: whoever made it may have deleted their account meanwhile, which finds such a token by the entry above.
       db
         .prepare(
-          "UPDATE studio_mcp_tokens SET revoked_at = ?1 WHERE id = ?2 AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ?3 AND user_id = ?4)",
+          `UPDATE studio_mcp_tokens SET revoked_at = ?1 WHERE id = ?2
+             AND (NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ?3 AND user_id = ?4) OR ${SESSION_OVER("?5")})`,
         )
-        .bind(nowIso, tokenId, orgId, resolved.caller.userId),
+        .bind(nowIso, tokenId, orgId, resolved.caller.userId, resolved.caller.sessionId),
     ]);
     if ((written.at(-1)?.meta.changes ?? 0) > 0)
       return c.json({ error: { code: "FORBIDDEN_ORG", message: "Caller is not a member of this organization" } }, 403);

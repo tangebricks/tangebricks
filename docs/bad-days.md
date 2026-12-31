@@ -208,7 +208,7 @@ Without the full list an operator cannot delete an account for somebody. Those p
    await send("POST", "/api/auth/change-password", { currentPassword: "...", newPassword: "...", revokeOtherSessions: true });
    ```
 
-   Until they have done it, somebody who knows the old password can sign in too, so do it together and look at the sessions once more after it. Studio cannot reset a password. Whoever signs in only with GitHub has none here, and secures the GitHub account.
+   Until they have done it, somebody who knows the old password can sign in too, so do it together and look at the sessions once more after it. If they do not know it and nobody else reads their mail, they set a new one with **Forgot your password?** on the sign-in page, which works only after the suspension has ended. Whoever signs in only with GitHub has none here, and secures the GitHub account.
 5. They make new agent tokens, look at the members of their organizations, and replace at the service itself every secret and Cloudflare token the account could use.
 
 **An operator's account:** take the id out of `PX_PLATFORM_OPERATORS` and deploy, before all else. An operator cannot be suspended while the id is there. Then look at `log` in `GET /api/admin/sign-up`, and at the suspensions and switches.

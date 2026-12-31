@@ -56,9 +56,15 @@ class Browser {
   }
   signUp = (email: string) => this.send("POST", "/api/auth/sign-up/email", { email, password: OLD, name: "Someone" });
   signIn = async (email: string, password: string) => (await this.send("POST", "/api/auth/sign-in/email", { email, password })).status;
-  forgot = (email: string, more = {}) => this.send("POST", "/api/password/forgot", { email }, more);
-  reset = (email: string, code: string, newPassword = NEW) => this.send("POST", "/api/password/reset", { email, code, newPassword });
-  change = (currentPassword: string, newPassword = NEW, more = {}) => this.send("POST", "/api/auth/change-password", { currentPassword, newPassword, ...more });
+  forgot = async (email: string, more = {}) => {
+    const answer = await this.send("POST", "/api/password/forgot", { email }, more);
+    if (answer.json?.request) lastRequest = answer.json.request;
+    return answer;
+  };
+  reset = (email: string, code: string, newPassword = NEW, request = lastRequest) =>
+    this.send("POST", "/api/password/reset", { email, request, code, newPassword });
+  change = (currentPassword: string, newPassword = NEW, more = {}, headers = {}) =>
+    this.send("POST", "/api/auth/change-password", { currentPassword, newPassword, ...more }, headers);
   me = async () => (await this.send("GET", "/api/auth/me")).json?.user ?? null;
   startGithub = async (path = "sign-in/social") => {
     const begin = await this.send("POST", `/api/auth/${path}`, { provider: "github", callbackURL: "/home", errorCallbackURL: "/sign-in" });
@@ -69,6 +75,7 @@ class Browser {
     return this.send("GET", await this.startGithub());
   }
 }
+let lastRequest = "";
 let github = { id: 5000, email: "" };
 let onGithub: () => Promise<unknown> = async () => undefined;
 let n = 0;
@@ -99,7 +106,7 @@ async function withToken(made: { browser: Browser }) {
   const works = async () =>
     (await new Browser().send("GET", "/api/auth/me", undefined, { cookie: "", authorization: `Bearer ${token.json.token}` })).status === 200;
   expect(await works()).toBe(true);
-  return { org, works };
+  return { org, works, bearer: { cookie: "", authorization: `Bearer ${token.json.token}` } };
 }
 
 beforeEach(() => {
@@ -152,13 +159,12 @@ describe("a forgotten password", () => {
       const asker = new Browser();
       const asked = await asker.forgot(email);
       const wrong = await asker.reset(email, "00000000");
-      answers.push([asked.status, asked.text, wrong.status, wrong.text]);
-      expect(mails(email)).toHaveLength(1);
+      answers.push([asked.status, asked.text.replace(lastRequest, "id"), wrong.status, wrong.text]);
+      expect(mails(email)).toHaveLength(email === nobody ? 0 : 1);
     }
     expect(new Set(answers.map((answer) => JSON.stringify(answer))).size).toBe(1);
     expect(mails(suspended.email)[0]!.text).toContain("suspended");
     expect(mails(onlyGithub)[0]!.text).toContain("sign in with GitHub");
-    expect(mails(nobody)[0]!.text).toContain("no account");
     for (const email of [suspended.email, onlyGithub, nobody]) expect(codeFor(email)).toBe("none");
     const { id } = await gh.me();
     expect(await db.prepare(`SELECT count(*) AS n FROM "account" WHERE "userId" = ? AND "password" IS NOT NULL`).bind(id).first()).toEqual({ n: 0 });
@@ -226,16 +232,55 @@ describe("a forgotten password", () => {
     await new Browser().forgot(email);
     await db.prepare("UPDATE studio_sign_up_codes SET expires_at = '2020-01-01T00:00:00.000Z'").run();
     expect((await new Browser().reset(email, codeFor(email))).status).toBe(403);
-    await answerForgotten(STUDIO, fresh("other"));
+    await answerForgotten(STUDIO, fresh("other"), "r");
     expect((await db.prepare("SELECT count(*) AS n FROM studio_sign_up_codes WHERE expires_at < '2021'").first<{ n: number }>())!.n).toBe(0);
   });
 
-  it("sends at most three emails an hour to an address, whoever asks", async () => {
+  it("sends at most six emails an hour to an address, three of them for one asker", async () => {
     const { email } = await account();
-    const answers = [];
-    for (let i = 0; i < 4; i++) answers.push((await new Browser().forgot(email)).status);
-    expect(answers).toEqual([202, 202, 202, 429]);
-    expect(mails(email)).toHaveLength(3);
+    const asked = async (browser: Browser) => (await browser.forgot(email)).status;
+    const one = new Browser();
+    expect([await asked(one), await asked(one), await asked(one), await asked(one)]).toEqual([202, 202, 202, 429]);
+    expect([await asked(new Browser()), await asked(new Browser()), await asked(new Browser()), await asked(new Browser())]).toEqual([202, 202, 202, 429]);
+    expect(mails(email)).toHaveLength(6);
+  });
+
+  it("counts nothing for an address that is none", async () => {
+    const settings = { ...STUDIO, PX_RATE_LIMITS: '{"forgot-password-all":{"limit":1,"windowSeconds":3600}}' } as StudioApiEnv;
+    await db.prepare("DELETE FROM px_rate_limits").run();
+    for (let i = 0; i < 3; i++) expect((await new Browser(settings).forgot(`junk${i}`)).status).toBe(400);
+    expect((await new Browser(settings).forgot(fresh("real"))).status).toBe(202);
+    expect((await new Browser(settings).forgot(fresh("real"))).status).toBe(429);
+  });
+
+  it("keeps the owner's code good, whatever a stranger asks for and tries", async () => {
+    const { email } = await account();
+    await new Browser().forgot(email);
+    const [code, request] = [codeFor(email), lastRequest];
+    const stranger = new Browser();
+    await stranger.forgot(email);
+    expect((await stranger.reset(email, code)).status).toBe(403);
+    for (let i = 0; i < 6; i++) await stranger.reset(email, "00000000");
+    expect((await new Browser().reset(email, code, NEW, request)).status).toBe(200);
+  });
+
+  it("tells the person also when something after the change fails", async () => {
+    const { browser, email } = await account();
+    await withToken({ browser });
+    await new Browser().forgot(email);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const failing = new Proxy(db, {
+      get: (target, key) =>
+        key === "prepare"
+          ? (sql: string) => {
+              if (sql.startsWith("SELECT p.project_id FROM projects p JOIN")) throw new Error("no answer");
+              return target.prepare(sql);
+            }
+          : (Reflect.get(target, key) as () => unknown).bind(target),
+    });
+    expect((await new Browser({ ...STUDIO, STUDIO_DB: failing } as unknown as StudioApiEnv).reset(email, codeFor(email))).status).toBe(200);
+    vi.restoreAllMocks();
+    expect(mails(email).at(-1)!.subject).toContain("password was changed");
   });
 
   it("asks for the bot check where it is on, before an address is counted", async () => {
@@ -343,39 +388,104 @@ describe("a sign-in with the old password that is under way", () => {
     await new Browser().forgot(email);
     const code = codeFor(email);
     // The new password arrives after Better Auth has checked the old one and before it writes the session.
-    let once = true;
-    const slow = new Proxy(db, {
+    const { settings, happened } = before(/^insert into "session"/i, async () => expect((await new Browser().reset(email, code)).status).toBe(200));
+    expect(await new Browser(settings).signIn(email, OLD)).toBe(401);
+    expect(happened()).toBe(true);
+    expect(await count("session", id)).toBe(0);
+  });
+});
+
+/** The database, where `meanwhile` happens once, right before the first statement like `what` runs. */
+function before(what: RegExp, meanwhile: () => Promise<unknown>) {
+  let waiting = true;
+  const statement = (inner: object, sql: string): object =>
+    new Proxy(inner, {
       get(target, key) {
-        if (key !== "prepare") return Reflect.get(target, key).bind?.(target) ?? Reflect.get(target, key);
-        return (sql: string) => {
-          const statement = target.prepare(sql);
-          if (!once || !/insert into "session"/i.test(sql)) return statement;
-          once = false;
-          return new Proxy(statement, {
-            get(inner, name) {
-              if (name !== "bind") return Reflect.get(inner, name);
-              return (...values: unknown[]) => {
-                const bound = inner.bind(...values);
-                const after = (run: () => Promise<unknown>) => async (): Promise<unknown> => {
-                  expect((await new Browser().reset(email, code)).status).toBe(200);
-                  return run();
-                };
-                return new Proxy(bound, {
-                  get: (b, m) =>
-                    ["all", "run", "first", "raw"].includes(String(m))
-                      ? after(() => (b as never as Record<string, () => Promise<unknown>>)[String(m)]!())
-                      : Reflect.get(b, m),
-                });
-              };
-            },
-          });
+        const value = Reflect.get(target, key) as unknown;
+        if (typeof value !== "function") return value;
+        if (key === "bind") return (...values: unknown[]) => statement(value.apply(target, values) as object, sql);
+        return async (...values: unknown[]) => {
+          if (waiting && what.test(sql)) {
+            waiting = false;
+            await meanwhile();
+          }
+          return value.apply(target, values);
         };
       },
     });
-    const late = new Browser({ ...STUDIO, STUDIO_DB: slow } as unknown as StudioApiEnv);
-    expect(await late.signIn(email, OLD)).toBe(401);
-    expect(once).toBe(false);
-    expect(await count("session", id)).toBe(0);
+  const slow = new Proxy(db, {
+    get: (target, key) =>
+      key === "prepare"
+        ? (sql: string) => (what.test(sql) ? statement(target.prepare(sql), sql) : target.prepare(sql))
+        : (Reflect.get(target, key) as () => unknown).bind(target),
+  });
+  return { settings: { ...STUDIO, STUDIO_DB: slow } as unknown as StudioApiEnv, happened: () => !waiting };
+}
+
+describe("a request that began before the new password", () => {
+  for (const confirm of [true, false])
+    it(`can't write another password over it (${confirm ? "confirmed" : "unconfirmed"} address)`, async () => {
+      const { browser, email, id } = await account({ confirm });
+      await new Browser().forgot(email);
+      const { settings, happened } = before(/^update "account"/i, async () => expect((await new Browser().reset(email, codeFor(email))).status).toBe(200));
+      browser.settings = settings;
+      expect((await browser.change(OLD, "the-strangers-password")).json.code).toBe("PASSWORD_CHANGED");
+      expect(happened()).toBe(true);
+      expect(await count("session", id)).toBe(0);
+      expect(await new Browser().signIn(email, "the-strangers-password")).toBe(401);
+      expect(await new Browser().signIn(email, NEW)).toBe(200);
+    });
+
+  it("leaves no agent token, invitation or device behind when its body comes late", async () => {
+    const made = await account({ confirm: false });
+    const { org } = await withToken(made);
+    const project = (await db.prepare("SELECT project_id AS p FROM projects WHERE org_id = ?").bind(org).first<{ p: string }>())!.p;
+    const late: Array<[string, unknown]> = [
+      ["mcp-tokens", { clientName: "Late", projectId: project, scopes: ["read"] }],
+      ["members", { email: fresh("late"), role: "admin" }],
+    ];
+    const cookie = [...made.browser.jar].map(([k, v]) => `${k}=${v}`).join("; ");
+    const open = late.map(([path, body]) => {
+      const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+      const answer = Promise.resolve(
+        studioApp.fetch(
+          new Request(`${ORIGIN}/api/orgs/${org}/${path}`, {
+            method: "POST",
+            headers: { origin: ORIGIN, cookie, "content-type": "application/json", "cf-connecting-ip": "198.51.100.250" },
+            body: readable,
+            duplex: "half",
+          } as RequestInit),
+          STUDIO,
+        ),
+      );
+      return {
+        answer,
+        finish: async () => {
+          const writer = writable.getWriter();
+          await writer.write(new TextEncoder().encode(JSON.stringify(body)));
+          await writer.close();
+        },
+      };
+    });
+    // Long enough for both to have asked for the session.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Browser().forgot(made.email);
+    expect((await new Browser().reset(made.email, codeFor(made.email))).status).toBe(200);
+    const statuses = [];
+    for (const { answer, finish } of open) {
+      const [res] = await Promise.all([answer, finish()]);
+      statuses.push(`${res.status} ${((await res.json()) as { error: { message: string } }).error.message}`);
+    }
+    // The words of the check at the end, so both had got past the one at the beginning.
+    expect(statuses).toEqual(["403 Caller is not a member of this organization", "401 Your sign-in has ended. Sign in again."]);
+    const left = await db
+      .prepare(
+        `SELECT (SELECT count(*) FROM studio_mcp_tokens WHERE org_id = ?1 AND revoked_at IS NULL) AS tokens,
+           (SELECT count(*) FROM studio_org_invites WHERE org_id = ?1 AND status = 'pending') AS invites`,
+      )
+      .bind(org)
+      .first();
+    expect(left).toEqual({ tokens: 0, invites: 0 });
   });
 });
 
@@ -408,7 +518,7 @@ describe("changing the password", () => {
     expect((await browser.change(OLD)).status).toBe(400);
   });
 
-  it("is refused to a suspended person and to an agent, and after ten tries an hour", async () => {
+  it("is refused to a suspended person, to nobody in particular, and after too many tries", async () => {
     const { browser, id } = await account();
     const limited = { ...STUDIO, PX_RATE_LIMITS: '{"change-password":{"limit":2,"windowSeconds":3600}}' } as StudioApiEnv;
     browser.settings = limited;
@@ -419,5 +529,11 @@ describe("changing the password", () => {
     await suspend(id);
     expect((await browser.change(OLD)).status).toBe(401);
     expect((await new Browser().change(OLD)).status).toBe(401);
+  });
+
+  it("is refused to an agent", async () => {
+    const { browser } = await account();
+    const { bearer } = await withToken({ browser });
+    expect((await new Browser().change(OLD, NEW, {}, bearer)).status).toBe(401);
   });
 });

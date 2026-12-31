@@ -3,12 +3,12 @@
 // A forgotten password goes the way a sign-up goes: a code by email, not a link. Nothing secret stands in an address or a
 // browser's history, a mail scanner that opens links uses nothing up, and the email needs no address of this Studio in it.
 //
-// The code belongs to the account, its address AND its present password (the owner of the code, `resetKey`), so it ends by
-// itself when any of these changes. The new password, and the end of everything that rests on the old one, are one D1 batch.
+// The code belongs to one request, the account, its address AND its present password (the owner of the code, `resetKey`). So it
+// ends by itself when any of these changes, and a stranger, who has a request of their own, can't use up its five tries. The new password, and the end of everything that rests on the old one, are one D1 batch.
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { hashPassword } from "better-auth/crypto";
 import { effectiveRateLimit, hitRateLimit, rateLimitStorageKey } from "@tangebricks/sdk";
-import type { D1Like, D1Statement, RateLimitRule } from "@tangebricks/sdk";
+import type { D1Like, D1Statement, RateLimitRule, hashedSessionDatabase } from "@tangebricks/sdk";
 import { recordStudioAuditLog } from "./auth.ts";
 import type { StudioApiEnv } from "./blueprint-do.ts";
 import { canSendEmail, deleteExpired, makeCode, sendCode, sendEmail, useCode } from "./sign-up-controls.ts";
@@ -48,15 +48,16 @@ const personWith = (db: D1Like, email: string): Promise<Known | null> =>
     .first<Known>();
 
 /** Whose code it is. A sign-up code and one that confirms an address have other owners, so none works in place of another. */
-const resetKey = (email: string, person: Known | null): string => JSON.stringify(["new password", email, person?.id ?? "", person?.password ?? ""]);
+const resetKey = (request: string, email: string, person: Known | null): string =>
+  JSON.stringify(["new password", request, email, person?.id ?? "", person?.password ?? ""]);
 
 const NOT_YOU = "If it was not you, there is nothing to do.";
 
 /** One request for a new password. Who gets what is only ever said by email, so only the owner of the address reads it. */
-export async function answerForgotten(env: StudioApiEnv, email: string): Promise<void> {
+export async function answerForgotten(env: StudioApiEnv, email: string, request: string): Promise<void> {
   await deleteExpired(env.STUDIO_DB);
   const person = await personWith(env.STUDIO_DB, email);
-  const key = resetKey(email, person);
+  const key = resetKey(request, email, person);
   const asked = "Someone asked for a new password in Tangebricks Studio for this address.";
   if (person && !person.suspended && person.password) {
     const first = person.confirmed
@@ -66,12 +67,12 @@ export async function answerForgotten(env: StudioApiEnv, email: string): Promise
   }
   // The same work as for a code that is sent, so a wrong guess takes as long for every address.
   await makeCode(env, key);
+  // Nothing is sent to an address without an account: a stranger could have Studio write to anybody. The page says what it can mean.
+  if (!person) return;
   const contact = contactOf(env);
-  const text = !person
-    ? `${asked} There is no account with it. Perhaps you signed up with another address.`
-    : person.suspended
-      ? `${asked} Your account is suspended by the people who run this Studio, so its password can't be changed now.${contact ? ` To ask about it: ${contact}` : ""}`
-      : `${asked} Your account has no password: sign in with GitHub, as you did before.`;
+  const text = person.suspended
+    ? `${asked} Your account is suspended by the people who run this Studio, so its password can't be changed now.${contact ? ` To ask about it: ${contact}` : ""}`
+    : `${asked} Your account has no password: sign in with GitHub, as you did before.`;
   await sendEmail(env, email, "Your Tangebricks Studio account", `${text}\n\n${NOT_YOU}`);
 }
 
@@ -97,11 +98,11 @@ const tellChanged = (env: StudioApiEnv, email: string, tokensEnded: boolean) =>
  */
 export async function setForgotten(
   env: StudioApiEnv,
-  input: { email: string; code: string; newPassword: string; request: Request },
+  input: { requestId: string; email: string; code: string; newPassword: string; request: Request },
 ): Promise<(() => Promise<void>) | false> {
   const db = env.STUDIO_DB;
   const person = await personWith(db, input.email);
-  if (!(await useCode(env, resetKey(input.email, person), input.code)) || !person?.password) return false;
+  if (!(await useCode(env, resetKey(input.requestId, input.email, person), input.code)) || !person?.password) return false;
   const hash = await hashPassword(input.newPassword);
   const { id } = person;
   const now = new Date().toISOString();
@@ -130,20 +131,26 @@ export async function setForgotten(
   if (!results[0]?.meta.changes) return false;
   const sessionIds = idsOf(results.at(-2));
   return async () => {
-    const tokens = person.confirmed ? [] : await endedTokens(db, id, now);
-    await closeSockets(env, id, { sessionIds, tokenIds: tokens.map((token) => token.id) });
+    // Each on its own: one that fails must not keep the person from hearing of the change.
     await tellChanged(env, person.email, !person.confirmed);
-    for (const token of tokens)
-      await recordStudioAuditLog(db, {
-        orgId: token.org_id,
-        actorType: "human",
-        actorId: id,
-        action: "org.mcp_token.revoke",
-        status: "succeeded",
-        targetRef: token.id,
-        details: { tokenId: token.id, reason: "password_reset" },
-        request: input.request,
-      });
+    const tokens = person.confirmed ? [] : await endedTokens(db, id, now);
+    const done = await Promise.allSettled([
+      closeSockets(env, id, { sessionIds, tokenIds: tokens.map((token) => token.id) }),
+      ...tokens.map((token) =>
+        recordStudioAuditLog(db, {
+          orgId: token.org_id,
+          actorType: "human",
+          actorId: id,
+          action: "org.mcp_token.revoke",
+          status: "succeeded",
+          targetRef: token.id,
+          details: { tokenId: token.id, reason: "password_reset" },
+          request: input.request,
+        }),
+      ),
+    ]);
+    for (const step of done)
+      if (step.status === "rejected") console.error("after a new password:", step.reason instanceof Error ? step.reason.name : "unknown error");
   };
 }
 
@@ -196,8 +203,9 @@ export function passwordRules(env: StudioApiEnv) {
   let checkedAgainst: string | null = null;
 
   /** A link that was begun by whoever had the account before: the new password took their sign-ins away, so it takes this too. */
-  const dropLateLink = async (account: { id: string; userId: string; providerId: string }) => {
-    if (account.providerId === "credential") return;
+  const dropLateLink = async (account: { id: string; userId: string; providerId: string } | null) => {
+    // Null: another user has this provider account (provider-sign-in.ts), so nothing was linked.
+    if (!account || account.providerId === "credential") return;
     const dropped = await db
       .prepare(
         `DELETE FROM "account" WHERE "id" = ?1 AND EXISTS
@@ -264,5 +272,42 @@ export function passwordRules(env: StudioApiEnv) {
         },
       ],
     },
+  };
+}
+
+/**
+ * For the end of a route that gives access: true when the session it was asked with is over. A request can begin before a new
+ * password and be finished after it, so the session is asked once more when the row is written, and the row goes again.
+ */
+export const SESSION_OVER = (session: string): string => `NOT EXISTS (SELECT 1 FROM "session" WHERE "id" = ${session})`;
+
+type Database = ReturnType<typeof hashedSessionDatabase>;
+type Adapter = ReturnType<Database>;
+
+/**
+ * Writes a password only over the one that was there when it was checked. Better Auth reads the password, takes its time to
+ * check it, and then writes the new one whatever is there: a change that began before a reset would undo the reset.
+ * Wraps the database of ONE request's Better Auth instance.
+ */
+export function passwordOnce(database: Database): Database {
+  return (options) => {
+    const seen = new Map<unknown, unknown>();
+    const wrap = (inner: Adapter): Adapter => ({
+      ...inner,
+      findOne: async (query: { model: string }) => {
+        const row = (await inner.findOne(query)) as Record<string, unknown> | null;
+        if (query.model === "account" && row?.password) seen.set(row.id, row.password);
+        return row;
+      },
+      update: async (input: { model: string; where: Array<{ field: string; value: unknown }>; update: Record<string, unknown> }) => {
+        if (input.model !== "account" || !input.update.password) return inner.update(input);
+        const id = input.where.find((clause) => clause.field === "id")?.value;
+        const written = await inner.updateMany({ ...input, where: [...input.where, { field: "password", value: seen.get(id) ?? "" }] });
+        if (Number(written) !== 1) throw new APIError("CONFLICT", { code: "PASSWORD_CHANGED", message: "The password was changed meanwhile. Sign in again." });
+        return inner.findOne({ model: "account", where: [{ field: "id", value: id }] });
+      },
+      transaction: (callback) => inner.transaction((trx) => callback(wrap(trx as Adapter))),
+    });
+    return wrap(database(options));
   };
 }
