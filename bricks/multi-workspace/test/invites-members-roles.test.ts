@@ -279,6 +279,10 @@ describe("an email the identity step marked unverified is not trusted", () => {
     const refused = await unverified("POST", `/workspaces/invites/${emailed.json.token}/accept`);
     expect(refused.status).toBe(403);
     expect(refused.json.error.code).toBe("INVITE_EMAIL_MISMATCH");
+    // The address is right, so the message says what is missing; with another address it says nothing about that.
+    expect(refused.json.error.message).toContain("not proven to be yours yet");
+    const other = await appAs({ uid: "usr_o", email: "o@x.io", emailVerified: false })("POST", `/workspaces/invites/${emailed.json.token}/accept`);
+    expect(other.json.error).toEqual({ code: "INVITE_EMAIL_MISMATCH", message: "This invite was sent to another email address" });
     expect(await roleOf("usr_u")).toBeUndefined();
 
     const verified = appAs({ uid: "usr_u", email: "u@x.io", emailVerified: true });

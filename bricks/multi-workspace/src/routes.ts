@@ -269,8 +269,14 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
       if (isExpired(invite.expires_at)) return c.json(err("INVITE_EXPIRED", "Invite has expired"), 410);
       // An emailed invite is for that address only: the caller's verified email must match, ignoring case. An email the
       // identity step marked unverified (`emailVerified: false`) matches nothing.
-      if (invite.email && (user.emailVerified === false || invite.email.toLowerCase() !== callerEmail(user))) {
+      if (invite.email && invite.email.toLowerCase() !== callerEmail(user)) {
         return c.json(err("INVITE_EMAIL_MISMATCH", "This invite was sent to another email address"), 403);
+      }
+      if (invite.email && user.emailVerified === false) {
+        return c.json(
+          err("INVITE_EMAIL_MISMATCH", "This invite was sent to your email address, which is not proven to be yours yet: prove it, then accept again"),
+          403,
+        );
       }
 
       // An existing member cannot accept (it would change their own role); the invite stays open.

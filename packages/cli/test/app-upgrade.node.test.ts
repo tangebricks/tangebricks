@@ -11,6 +11,7 @@ import { readSpec, withHono } from "../src/app-hono.ts";
 import { moveKind, needsAcknowledgement } from "../src/app-upgrade-plan.ts";
 import { parseUpgradeArgs, upgradeEnv, UPGRADE_SCRIPT, withUpgradeScript } from "../src/app-upgrade.ts";
 import {
+  EJECTED_PACKAGE_JSON,
   MAJOR,
   PATCH,
   app,
@@ -164,6 +165,58 @@ describe("tangebricks upgrade --apply", () => {
     expect(after.dependencies[PATCH]).toBe(patch.version);
     expect(after.dependencies["@tangebricks/outbound-webhooks"]).toBe(pinned("@tangebricks/outbound-webhooks"));
     expect(after.dependencies["@tangebricks/in-app-notifications"]).toBe(pinned("@tangebricks/in-app-notifications"));
+  });
+
+  test("an ejected app, whose deploy script is wrangler's own, is told to apply the migrations first", () => {
+    const dir = app({ envBlocks: false });
+    writeFileSync(join(dir, "package.json"), EJECTED_PACKAGE_JSON);
+    expect((JSON.parse(EJECTED_PACKAGE_JSON) as { scripts: Record<string, string> }).scripts.deploy).toBe("wrangler deploy");
+    const r = run(dir, ["--apply"], fakeRegistry({ [PATCH]: patch }));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("first run `npx wrangler d1 migrations apply DB --remote`, then deploy");
+    expect(r.out).not.toContain("applies the migrations remotely");
+  });
+
+  test.each([
+    ["npm run build && wrangler deploy --env production", "first run `npx wrangler d1 migrations apply DB --remote --env production`, then deploy"],
+    ["wrangler d1 migrations apply DB --remote && wrangler deploy", "`npm run deploy` applies the migrations remotely"],
+  ])("a deploy script of the app's own, %s, gets the advice that fits it", (deploy, advice) => {
+    const dir = app({ envBlocks: false });
+    writeFileSync(join(dir, "package.json"), EJECTED_PACKAGE_JSON.replace('"deploy": "wrangler deploy"', `"deploy": "${deploy}"`));
+    const r = run(dir, ["--apply"], fakeRegistry({ [PATCH]: patch }));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(advice);
+  });
+
+  test("a new optional secret holds nothing back: it is a follow-up with how to set it; the same secret made required does", () => {
+    const name = "@tangebricks/outbound-webhooks";
+    const withSecret = (secret: unknown): Release => ({
+      version: bump(pinned(name), 2),
+      // In front of the ones it has: their order says nothing.
+      manifest: (m) => void (m.secrets = [secret, ...((m.secrets as unknown[]) ?? [])]),
+    });
+    const dir = app();
+    const r = run(dir, ["--apply"], fakeRegistry({ [name]: withSecret({ name: "FIXTURE_CLIENT_ID", optional: true }) }));
+    expect(r.code).toBe(0);
+    expect(r.out).not.toContain("held back");
+    expect(r.out).toContain("follow-up: it can use a new optional secret, FIXTURE_CLIENT_ID; without it nothing changes.");
+    expect(r.out).toContain("npx wrangler secret put");
+    expect((JSON.parse(read(dir, "package.json")) as typeof pkg).dependencies[name]).toBe(bump(pinned(name), 2));
+
+    for (const needed of ["FIXTURE_CLIENT_ID", { name: "FIXTURE_CLIENT_ID" }, { name: "FIXTURE_CLIENT_ID", generate: "random-32-bytes" }]) {
+      const refused = run(app(), ["--apply"], fakeRegistry({ [name]: withSecret(needed) }));
+      expect(refused.out).toContain("held back: its manifest changes secrets");
+    }
+    // One it had as optional and now needs, and one it no longer reads.
+    current.manifest[name] = (m) => void (m.secrets = [{ name: "FIXTURE_OLD", optional: true }]);
+    try {
+      for (const secrets of [[{ name: "FIXTURE_OLD" }], []]) {
+        const release: Release = { version: bump(pinned(name), 2), manifest: (m) => void (m.secrets = secrets) };
+        expect(run(app(), ["--apply"], fakeRegistry({ [name]: release })).out).toContain("held back: its manifest changes secrets");
+      }
+    } finally {
+      delete current.manifest[name];
+    }
   });
 
   test("new migrations take the next counters after add-entity's and the user's own, in project.json order, registered with their sha256", () => {
