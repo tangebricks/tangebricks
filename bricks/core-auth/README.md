@@ -467,7 +467,7 @@ Ask the people concerned whose it is. The other one unlinks it (`GET /auth/list-
 
 ### Passkeys (story 6.18)
 
-Better Auth's `@better-auth/passkey` (1.7.27, MIT), on SimpleWebAuthn (WebCrypto only; it runs in workerd, and the bundled
+Better Auth's `@better-auth/passkey` (1.7.32, MIT), on SimpleWebAuthn (WebCrypto only; it runs in workerd, and the bundled
 reference app's register and sign-in round trip is tested there). On both profiles; no secret, no setting.
 
 ```sh
