@@ -284,7 +284,15 @@ export async function callOperation(
 
     while (paginationState.pagesFetched < paginationState.maxPages) {
       const decoded = await executeSinglePageFetch(paginationState.currentPageUrl);
-      const shouldContinue = updatePaginationOnPage(paginationState, manifest, operation, decoded.status, decoded.body, decoded.headers);
+      const shouldContinue = updatePaginationOnPage(
+        paginationState,
+        manifest,
+        operation,
+        decoded.status,
+        decoded.body,
+        decoded.headers,
+        options.imported === true,
+      );
       if (!shouldContinue) {
         break;
       }

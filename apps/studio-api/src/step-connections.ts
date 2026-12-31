@@ -146,7 +146,12 @@ export async function needsWithSavedConnections<N extends Need>(
     ];
   });
   const failed = new Set(failing.map((need) => need.path));
-  const lastOf = (app: string) => liveRows.find((row) => row.app === app && !row.production);
+  // As the runtime picks it: one called like the app, then the one saved last. A run's own workspace is not known here, so the
+  // shared ones count first.
+  const lastOf = (app: string) => {
+    const ofApp = liveRows.filter((row) => row.app === app && !row.production);
+    return rows.get(app) ?? ofApp.find((row) => row.workspace_id === "default") ?? ofApp[0];
+  };
   const moved = [...steps.map((step) => ({ step, row: rows.get(step.ref) })), ...unnamed.map((step) => ({ step, row: lastOf(step.app) }))].flatMap(
     ({ step, row }): Need[] => {
       const why = row && step.app && !failed.has(step.path) ? savedForOther(state, row, catalog) : null;

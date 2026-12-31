@@ -366,25 +366,18 @@ export async function ensureConnectionsTable(db: D1Like): Promise<void> {
     .run();
   // Connection refs are per project. A table created before the composite key still has `ref` as its primary key; this
   // index lets the upsert below name (project_id, ref) as its conflict target there too.
-  await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_px_connections_project_ref ON px_connections(project_id, ref)").run();
-  await addSavedForColumn(db);
-}
-
-const withSavedFor = new WeakSet<object>();
-
-/** Story 14.48: a table made before a key's address was kept gets the column, empty. */
-async function addSavedForColumn(db: D1Like): Promise<void> {
-  if (withSavedFor.has(db as object)) return;
-  const columns = await db.prepare("PRAGMA table_info(px_connections)").all<{ name: string }>();
-  if (!(columns.results ?? []).some((column) => column.name === "saved_for")) {
-    try {
-      await db.prepare("ALTER TABLE px_connections ADD COLUMN saved_for TEXT").run();
-    } catch (error) {
-      // Another isolate added it first.
-      if (!/duplicate column/i.test(error instanceof Error ? error.message : String(error))) throw error;
-    }
+  const [, columns] = await db.batch([
+    db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_px_connections_project_ref ON px_connections(project_id, ref)"),
+    db.prepare("PRAGMA table_info(px_connections)"),
+  ]);
+  // Story 14.48: a table made before a key's address was kept gets the column, empty.
+  if (((columns?.results ?? []) as Array<{ name: string }>).some((column) => column.name === "saved_for")) return;
+  try {
+    await db.prepare("ALTER TABLE px_connections ADD COLUMN saved_for TEXT").run();
+  } catch (error) {
+    // Another isolate added it first.
+    if (!/duplicate column/i.test(error instanceof Error ? error.message : String(error))) throw error;
   }
-  withSavedFor.add(db as object);
 }
 
 export const ensurePxConnectionsTable = ensureConnectionsTable;

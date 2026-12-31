@@ -2,8 +2,8 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ConnectionUse, D1Like } from "@tangebricks/sdk";
-import { ensurePxConnectionsTable, fitsAddress, resolveCaseAConnection, savedForApi, upsertSealedConnection } from "../src/index.ts";
-import { continueFromPageUrl } from "../src/integration/pagination.ts";
+import { ensurePxConnectionsTable, fitsAddress, resolveCaseAConnection, savedForApi, upsertSealedConnection, validateAndBuildTargetUrl } from "../src/index.ts";
+import { continueFromPageUrl, initPaginationState, updatePaginationOnPage } from "../src/integration/pagination.ts";
 
 const db = (env as unknown as { DB: D1Like }).DB;
 const KEY = "saved-address-test-key-2026";
@@ -67,7 +67,8 @@ describe("the address a key is saved for", () => {
   it("a key without an address is used only where the host keeps none", async () => {
     await save(null);
     await expect(open(home)).rejects.toThrow("CONNECTION_ADDRESS_CHANGED");
-    await expect(open(undefined)).rejects.toThrow("CONNECTION_ADDRESS_CHANGED");
+    // A brick's own code, which says no address.
+    await expect(open(undefined)).resolves.toMatchObject({ apiKey: "pets-key-value-0001" });
     await expect(open(home, false)).resolves.toMatchObject({ apiKey: "pets-key-value-0001" });
     await save(saved);
     await expect(open(away, false)).rejects.toThrow("CONNECTION_ADDRESS_CHANGED");
@@ -89,7 +90,7 @@ describe("the address a key is saved for", () => {
   });
 
   it("a page address a step gives stays below the base address of a project's own API", () => {
-    const manifest = { baseUrl: home.baseUrl, allowedHosts: ["api.pets.example"] } as never;
+    const manifest = { auth: { type: "apiKey" }, baseUrl: home.baseUrl, allowedHosts: ["api.pets.example"] } as never;
     const go = (url: string, imported: boolean) =>
       continueFromPageUrl(
         manifest,
@@ -102,5 +103,24 @@ describe("the address a key is saved for", () => {
     for (const url of ["https://api.pets.example/v2/pets", "https://api.pets.example/v1/../v2"])
       expect(() => go(url, true)).toThrow("INTEGRATION_HOST_FORBIDDEN");
     expect(() => go("https://api.pets.example/v2/pets", false)).not.toThrow();
+  });
+
+  it("no spelling of a path leaves the base address", () => {
+    const manifest = { app: "pets", baseUrl: home.baseUrl, allowedHosts: ["api.pets.example"] } as never;
+    for (const path of ["/.%2e/v2/pets", "/%2e./v2/pets", "/%2E%2E/v2/pets", "/.\t./v2/pets", "/a/../../v2"])
+      expect(() => validateAndBuildTargetUrl(manifest, path), path).toThrow("INTEGRATION_HOST_FORBIDDEN");
+    expect(validateAndBuildTargetUrl(manifest, "/pets/./1").pathname).toBe("/v1/pets/1");
+  });
+
+  it("a next page read from a field of the answer stays below it too", () => {
+    const manifest = { auth: { type: "apiKey" }, baseUrl: home.baseUrl, allowedHosts: ["api.pets.example"] } as never;
+    const operation = { pagination: { style: "bodyNextUrl", nextUrlPath: "next" }, response: {} } as never;
+    const next = (url: string, imported: boolean) => {
+      const state = initPaginationState(operation, new URL("https://api.pets.example/v1/pets"));
+      return updatePaginationOnPage(state, manifest, operation, 200, { next: url }, new Headers(), imported);
+    };
+    expect(next("https://api.pets.example/v1/pets?page=2", true)).toBe(true);
+    expect(() => next("https://api.pets.example/v2/pets", true)).toThrow("INTEGRATION_HOST_FORBIDDEN");
+    expect(next("https://api.pets.example/v2/pets", false)).toBe(true);
   });
 });

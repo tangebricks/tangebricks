@@ -74,13 +74,14 @@ export function otherAddress(ref: string, savedFor: string | null | undefined, u
   return `the key "${ref}" ${saved}, and ${use.app} in this project now goes to ${now}. Nothing was sent. If you trust the new address, save the key again in Connections.`;
 }
 
-/** Refuses a key saved for another address. Called before the key is opened, so it is never renewed or sent either. */
+/**
+ * Refuses a key saved for another address. Called before the key is opened, so it is never renewed or sent either. Every
+ * operation of an API says its address (`use`), an imported one always; a brick's own code that asks for a connection has none.
+ */
 export function requireSavedFor(row: { ref: string; saved_for?: string | null }, use: ConnectionUse | undefined, required: boolean): void {
+  if (!use || fitsAddress(row.saved_for, use)) return;
   // A host that does not keep addresses (an app with connections of its own making) has rows without one.
   if (!required && (row.saved_for === undefined || row.saved_for === null)) return;
-  if (use && fitsAddress(row.saved_for, use)) return;
-  const why = use
-    ? otherAddress(row.ref, row.saved_for, use)
-    : `the step does not say which address it sends the key "${row.ref}" to, so it was given none. Nothing was sent.`;
+  const why = otherAddress(row.ref, row.saved_for, use);
   throw new IntegrationCallError(`${CONNECTION_ADDRESS_CHANGED}: ${why}`, { code: CONNECTION_ADDRESS_CHANGED, retryable: false });
 }

@@ -210,6 +210,18 @@ describe("a saved key is used only for the address it was saved for", () => {
     await isRefusedUntilSavedAgain(w);
   });
 
+  it("readiness judges the key a run uses: one called like the app before one saved later", async () => {
+    const w = await world();
+    await saveKey(w, "pets-named-key-0003", "pets");
+    await ops(w, moveOps(AWAY));
+    await saveKey(w, "pets-later-key-0004", "sec_later");
+    for (const error of await threeWays(w)) expect(error).toMatch(/CONNECTION_ADDRESS_CHANGED.*"pets"/);
+    expect((await needsOf(w)).map((n) => n.message)).toEqual([expect.stringContaining('"pets"')]);
+    await saveKey(w, "pets-named-key-0005", "pets");
+    expect(await threeWays(w)).toEqual([null, null, null]);
+    expect(await needsOf(w)).toEqual([]);
+  });
+
   it("one more host, or another path of the same host, is another address; a path below it is not", async () => {
     const w = await world();
     for (const [url, hosts] of [
@@ -258,6 +270,11 @@ describe("keys saved before addresses were kept", () => {
     const w = await world();
     await asBefore(w);
     await ops(w, moveOps(AWAY));
+    // The object starts again after the change: what was noted stays.
+    await runInDurableObject(getBlueprintStub(TEST_ENV, w.project), (instance) => {
+      (instance as unknown as { tablesInitialized: boolean }).tablesInitialized = false;
+      (instance as unknown as { ensureTables(): void }).ensureTables();
+    });
     await isRefusedUntilSavedAgain(w);
   });
 
