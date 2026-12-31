@@ -112,8 +112,8 @@ const OWN_CURRENCY =
  */
 function addsOwnField(name: string, raw: string, added: Set<string>): boolean {
   const stmt = raw.trim();
-  const field = OWN_FIELD.exec(stmt);
-  const [, entity, column] = field ?? OWN_CURRENCY.exec(stmt) ?? [];
+  const field = stmt.match(OWN_FIELD);
+  const [, entity, column] = field ?? stmt.match(OWN_CURRENCY) ?? [];
   if (entity === undefined || column === undefined) return false;
   const base = `add_column__${entity}_${column}${field ? "" : "__currency"}`;
   if (!migrationKey(name).startsWith(base) || !/^(?:\.\d+)?\.sql$/.test(migrationKey(name).slice(base.length))) return false;
