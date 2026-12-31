@@ -9,7 +9,15 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
-import { changelogExcerpt, checkBrickConfig, checkSettingsUpgrade, parseChangelog, upgradeAckKey, versionChangeKind } from "@tangebricks/assembler";
+import {
+  changelogExcerpt,
+  checkBrickConfig,
+  checkSettingsUpgrade,
+  parseChangelog,
+  secretDeclarations,
+  upgradeAckKey,
+  versionChangeKind,
+} from "@tangebricks/assembler";
 import type { BrickManifestFile, Catalog, ChangelogExcerptEntry, ProjectLock } from "@tangebricks/assembler";
 import { lintMigration } from "@tangebricks/assembler/migration-lint";
 import { planHono, withHono } from "./app-hono.ts";
@@ -97,6 +105,8 @@ export interface UpgradePlan {
   full: FullUpgrade | undefined;
   /** package.json has a `test` script (an app made before it came in has none). */
   testScript: boolean;
+  /** `npm run deploy` runs wrangler's own deploy (what eject writes) and no migrations; `env` is the --env it names. */
+  plainDeploy: { env: string | undefined } | undefined;
   /** wrangler.jsonc has 4.30's env.staging and env.production. */
   envBlocks: boolean;
   /** The D1 binding `npm run dev` migrates (wrangler.jsonc's first). */
@@ -156,12 +166,35 @@ export function needsAcknowledgement(from: string, kind: MoveKind): boolean {
   return kind === "minor" && splitVersion(from)?.release.startsWith("0.") === true;
 }
 
+/** A deploy script that runs `wrangler deploy` itself and applies no migrations, and the environment it names. */
+function plainDeploy(script: string): { env: string | undefined } | undefined {
+  if (!/\bwrangler\s+deploy\b/.test(script) || /\bmigrations\s+apply\b/.test(script)) return undefined;
+  return { env: /\s(?:--env|-e)[\s=]+([\w-]+)/.exec(script)?.[1] };
+}
+
 /** The manifest keys whose change needs something the command does not write (wrangler.jsonc, .dev.vars, who may do what). */
-const HELD_KEYS = ["bindings", "secrets", "requires", "routePrefixes", "isolation", "nodes", "adapters"] as const;
+const HELD_KEYS = ["bindings", "requires", "routePrefixes", "isolation", "nodes", "adapters"] as const;
 /** The keys whose change shows only in the generated sources, which app-wiring.ts brings to the new release. */
 const WIRED_KEYS = ["provides", "globalTables", "worker", "privacy", "workspaceData", "rateLimits"] as const;
 /** What a changed route leaves for the user: the command does not write the list of MCP tools. */
 const ROUTES_CHANGED = "its routes (and so the app's OpenAPI operations and MCP tools) changed; mcp-tools.json is not regenerated";
+
+/**
+ * A secret the new release can do without (`optional`) needs nothing from the app: it is only named. One it needs, one that
+ * was optional and no longer is, and one it no longer reads are the user's to deal with first.
+ */
+function secretChanges(before: Partial<BrickManifestFile>, after: BrickManifestFile): { held: boolean; offered: string[] } {
+  const was = new Map(secretDeclarations(before).map((d) => [d.name, JSON.stringify(d)]));
+  const is = secretDeclarations(after);
+  const added = is.filter((d) => !was.has(d.name));
+  const kept = is.filter((d) => was.has(d.name));
+  const held = kept.length !== was.size || kept.some((d) => was.get(d.name) !== JSON.stringify(d)) || added.some((d) => !d.optional);
+  return { held, offered: held ? [] : added.map((d) => d.name) };
+}
+
+const offeredSecrets = (names: readonly string[]) =>
+  `it can use ${names.length === 1 ? "a new optional secret" : "new optional secrets"}, ${names.join(", ")}; without ${names.length === 1 ? "it" : "them"} nothing changes. ` +
+  "To use one, put it in .dev.vars and run npx wrangler secret put <NAME>. An app that already has a secret of that name gives it to the brick";
 
 const normal = (value: unknown) =>
   value === undefined || value === null || (Array.isArray(value) && value.length === 0) || (typeof value === "object" && Object.keys(value).length === 0)
@@ -179,6 +212,9 @@ function manifestChanges(
   const followUps: string[] = [];
   const why = (key: string) => `its manifest changes ${key}, which the app's generated wiring has to match`;
   for (const key of HELD_KEYS) if (normal(before[key]) !== normal(after[key])) held.push(why(key));
+  const secrets = secretChanges(before, after);
+  if (secrets.held) held.push(why("secrets"));
+  if (secrets.offered.length > 0) followUps.push(offeredSecrets(secrets.offered));
   const triggers = triggerChanges(before, after, lockEntry.settings ?? {});
   if (triggers.held) held.push(why("triggers"));
   for (const { id, setting } of triggers.off) followUps.push(`it adds the schedule ${id}, which stays off until the setting ${setting} turns it on`);
@@ -561,6 +597,7 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
       misfits: chosen.set.misfits,
       full,
       testScript: pkg.scripts?.test !== undefined,
+      plainDeploy: plainDeploy(pkg.scripts?.deploy ?? ""),
       envBlocks: Boolean(config.env && typeof config.env === "object" && "staging" in config.env && "production" in config.env),
       binding: config.d1_databases?.[0]?.binding,
       files: upgradeFiles({ packageText, lockText, lock, entryText, migrations, moves, hono, wiring: chosen.wiring, wired: chosen.wired }),

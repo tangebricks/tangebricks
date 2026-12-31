@@ -33,7 +33,7 @@ named in the path gets 404, so a workspace's existence never leaks. Writes on a 
 | `POST /workspaces/invites/:token/accept` | anyone | Joins the workspace with the invite's role. |
 
 - **Invites.** `email` (optional) is stored lower-cased; only a caller whose `user.email` matches it, ignoring
-  case, can accept (403 `INVITE_EMAIL_MISMATCH`), and it shows in that caller's `/workspaces/invites/mine`.
+  case, and is proven to be theirs, can accept (403 `INVITE_EMAIL_MISMATCH`; the message says which of the two it is), and it shows in that caller's `/workspaces/invites/mine`.
   `expiresInSeconds` (optional, 60 seconds to 90 days) sets `expiresAt` (ISO-8601, UTC); past it, accept answers 410
   `INVITE_EXPIRED`. Without them an invite is open to anyone with the token and never expires. An invite whose inviter
   is no longer a member at or above its role is revoked (403 `INVITE_REVOKED`). So when an admin becomes a member, their
