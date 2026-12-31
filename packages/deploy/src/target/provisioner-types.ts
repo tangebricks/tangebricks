@@ -220,7 +220,7 @@ export interface ProvisionerPlanInput {
   acknowledgeUpgrades?: readonly string[];
   /** Bindings the uploaded Worker gets besides its D1 database (see CloudflareApiClient.putScript deployBindings). */
   workerBindings?: Array<Record<string, unknown>>;
-  /** Compatibility flags of the uploaded Worker (appCompatibilityFlags). They are not part of its hash: a new flag comes with the next upload. */
+  /** Compatibility flags of the uploaded Worker (appCompatibilityFlags). Not part of the hash Studio compares: a new flag comes with the next upload. */
   compatibilityFlags?: string[];
   /** Version ids Studio made itself (see GetScriptOptions): newer versions with these ids are not out-of-band changes. */
   trustedVersionIds?: readonly string[];

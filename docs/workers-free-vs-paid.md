@@ -98,14 +98,14 @@ suggests `authProfile: paid`; it never changes the setting for you.
 
 ## Timed jobs belong on Paid
 
-On Workers Free a cron run gets 10 ms of CPU. In two live tests on 2026-12-31, with a small app that has one workspace and one
-schedule, 20 of 32 successful runs took more: about 11.5 ms in the middle, 2.3 at least and 18.9 at most. Cloudflare stopped none. It says that
+On Workers Free a cron run gets 10 ms of CPU. In a live test on 2026-12-31, with a small app that has one workspace and one
+schedule, 8 of 13 successful runs took more: 11.7 ms in the middle, 4.3 at least and 18.8 at most. Cloudflare stopped none. It says that
 it allows this now and then, and ends a Worker that goes over all the time. So do not count on it.
 
 - **Where the time goes.** Cloudflare often starts the app anew for a cron run, and the code of the jobs is compiled when it is first used.
   Measured on one developer machine, the first run after a start took about 5 ms with a schedule to run and 2.4 ms with none; when the code was
-  warm, 0.3 ms and 0.04 ms. The app's size makes no difference: the same jobs without the rest of the app took as long. The work of the
-  jobs grows with your workspaces and schedules. `pnpm cron:cpu-bench` in this repository repeats the measurement.
+  warm, 0.3 ms and 0.04 ms. `pnpm cron:cpu-bench` in this repository measures it again. A Worker with only these jobs in it, built once to
+  compare, took as long, so a smaller app does not help. The work of the jobs grows with your workspaces and schedules.
 - **What a stopped run does.** The jobs after that point wait for the next minute, and no credits are added twice. But a schedule of cron-alarms moves to
   its next time before its address is called. If the run is stopped in between, that call is not made and is not in the history.
 - **What to do.** If your app has schedules, plan credits or dunning emails that people rely on, use Workers Paid. On Free, look at the cron
@@ -138,7 +138,7 @@ Checked 2026-12-03:
 - Observability pricing (checked 2026-12-20, in effect from 2026-12-01):
   <https://developers.cloudflare.com/observability/pricing/>; Workers Logs:
   <https://developers.cloudflare.com/workers/observability/logs/workers-logs/>.
-- Checked 2026-12-31: CPU time per Cron Trigger and what happens above it, on the Workers limits page above. The two live tests are
+- Checked 2026-12-31: CPU time per Cron Trigger and what happens above it, on the Workers limits page above. The live test is
   described in [live-deploy.md](live-deploy.md#the-timed-jobs-drill---blueprint-timed-jobs).
 - Checked 2026-12-21: Workers per account and Cron Triggers per account on the Workers limits page above (updated
   2026-12-17); D1 Time Travel retention: <https://developers.cloudflare.com/d1/reference/time-travel/> (updated

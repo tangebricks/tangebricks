@@ -1,3 +1,4 @@
+import { appCompatibilityFlags } from "./compatibility-flags.ts";
 import { scrubValuePatterns, signTelemetryPayload, TELEMETRY_SIGNATURE_HEADER } from "@tangebricks/telemetry";
 
 export interface TailTraceItem {
@@ -150,6 +151,8 @@ export function renderTailWrangler(project: string): string {
         name: `${project}-tail`,
         main: "src/index.ts",
         compatibility_date: "2026-10-01",
+        // The address for alerts may be another Worker of the same account.
+        compatibility_flags: appCompatibilityFlags(false),
       },
       null,
       2,
