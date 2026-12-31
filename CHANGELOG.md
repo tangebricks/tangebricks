@@ -78,6 +78,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The workflow steps Create Entity Record and Send In-App Notification do what they say** (dynamic-entities 1.2.0,
+  in-app-notifications 3.2.0). In a deployed app they failed with `NOT_CONFIGURED`; the executors of the packages answered
+  "created" and "delivered" and stored nothing. Now they store the record or the notification as the brick's route does: with
+  the same checks, in the workspace of the run, and once per step of a run, also when the step is repeated.
+  - **Before you deploy**, look at the workflows that have these steps: their runs start to write rows and to notify people. No
+    person's permission is asked, because a run has no signed-in user.
+  - An app that runs workflows itself wires Create Entity Record with `createEntityRecordExecutor({ entities })`; the plain
+    `executeEntityCreateRecord` fails with `NOT_CONFIGURED`.
+  - The experimental step Run Sandboxed Script handed its input back as the output of a script. It now fails with
+    `NOT_CONFIGURED`. So does Batch without a database, where it counted jobs that were stored nowhere.
 - **An app of 0.6 can be upgraded with the command alone.** `npx @tangebricks/cli@latest upgrade` stopped at core-auth 3.0.0,
   because it can use new secrets, for Microsoft and Apple. They are optional, so the command now only names them. In an app from
   `tangebricks eject` it also says to apply the migrations before you deploy. What changes for your users, and what

@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "bf0c652c650f9ab9b96642783dc886cf5cb030635e48dee28a571958a6a6e717",
+  "catalogVersion": "562a357e117c502e4e22e4e6a0231ec8ec363cb451afcec365837c4c51a4ca81",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -3665,7 +3665,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "dynamic-entities",
-        "version": "1.1.2",
+        "version": "1.2.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3721,9 +3721,13 @@ export const catalog: Catalog = {
               }
             ],
             "config": {},
+            "bindings": [
+              "DB"
+            ],
             "executor": "executeEntityCreateRecord",
             "durable": true,
-            "sideEffects": "write"
+            "sideEffects": "write",
+            "idempotent": true
           }
         ],
         "ui": {
@@ -4170,7 +4174,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "in-app-notifications",
-        "version": "3.1.2",
+        "version": "3.2.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4214,9 +4218,13 @@ export const catalog: Catalog = {
               }
             ],
             "config": {},
+            "bindings": [
+              "DB"
+            ],
             "executor": "executeSendInAppNotification",
             "durable": true,
-            "sideEffects": "write"
+            "sideEffects": "write",
+            "idempotent": true
           }
         ],
         "ui": {

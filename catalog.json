@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "bf0c652c650f9ab9b96642783dc886cf5cb030635e48dee28a571958a6a6e717",
+  "catalogVersion": "562a357e117c502e4e22e4e6a0231ec8ec363cb451afcec365837c4c51a4ca81",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -3733,7 +3733,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "dynamic-entities",
-        "version": "1.1.2",
+        "version": "1.2.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3789,9 +3789,13 @@
               }
             ],
             "config": {},
+            "bindings": [
+              "DB"
+            ],
             "executor": "executeEntityCreateRecord",
             "durable": true,
-            "sideEffects": "write"
+            "sideEffects": "write",
+            "idempotent": true
           }
         ],
         "ui": {
@@ -3869,7 +3873,7 @@
       },
       "files": {},
       "changelog": {
-        "1.1.2": "hono 4.13.26\n\n### Security\n\n- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this\n  brick does not use; no code change. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises\n  the app's own `hono` in `package.json` with it.",
+        "1.2.0": "the create_record step writes the record (story 14.50); hono 4.13.26\n\n### Fixed\n\n- **`dynamic-entities.create_record` writes a record.** The step answered `created: true` and stored nothing; in a deployed\n  app it failed with `NOT_CONFIGURED`. It now stores the record on its input as `POST /api/<entity>` does, with the same\n  checks, in the workspace of the run, and answers the stored record with its `id`. A step that runs again after an\n  interruption finds the record it already made. An entity that is not declared, or a record that does not pass, fails the\n  step, names the field and writes nothing.\n  - **Before you deploy**, look at the workflows that have this step: their runs start to write rows.\n  - A run has no signed-in user, so `entities.create` is not asked. See the README.\n\n### Added\n\n- `createEntityRecordExecutor({ entities })` makes the step for an app that runs workflows itself; pass the app's\n  `src/entities.json`. `executeEntityCreateRecord`, which knows no entities, now fails with `NOT_CONFIGURED`.\n\n### Security\n\n- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this\n  brick does not use; no code change. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises\n  the app's own `hono` in `package.json` with it.",
         "1.1.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.1.0": "permissions (story 3.4: rbac-policy on every mutating route)\n\n- Entity writes check `dynamic-entities/entities.create`, `entities.update` and `entities.delete` (every member by\n  default, as before) with the sdk's `requirePermission`, for every declared entity. Manifest `permissions` and\n  `permissionHelpers` (`mayWrite`). No behaviour change.",
         "1.0.0": "initial versioned release"
@@ -4263,7 +4267,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "in-app-notifications",
-        "version": "3.1.2",
+        "version": "3.2.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4307,9 +4311,13 @@
               }
             ],
             "config": {},
+            "bindings": [
+              "DB"
+            ],
             "executor": "executeSendInAppNotification",
             "durable": true,
-            "sideEffects": "write"
+            "sideEffects": "write",
+            "idempotent": true
           }
         ],
         "ui": {
@@ -4496,7 +4504,7 @@
         "migrations/0002_notification_idempotency.sql": "-- in-app-notifications 0002 (story 3.2): a notification sent with an Idempotency-Key is stored once.\n-- The key belongs to the sending workspace: the same key from another workspace is a different notification.\n-- Rows made before this migration have no key. Platform-wide rows (workspace_id NULL) are never sent with a key.\nALTER TABLE notif_notifications ADD COLUMN idempotency_key TEXT CHECK (idempotency_key IS NULL OR length(idempotency_key) BETWEEN 1 AND 200);\nCREATE UNIQUE INDEX IF NOT EXISTS notif_workspace_idempotency_idx ON notif_notifications(workspace_id, idempotency_key) WHERE idempotency_key IS NOT NULL;\n"
       },
       "changelog": {
-        "3.1.2": "hono 4.13.26\n\n### Security\n\n- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this\n  brick does not use; no code change. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises\n  the app's own `hono` in `package.json` with it.",
+        "3.2.0": "the send step stores the notification (story 14.50); hono 4.13.26\n\n### Fixed\n\n- **`in-app-notifications.send` stores the notification.** The step answered `delivered: true` and stored nothing; in a\n  deployed app it failed with `NOT_CONFIGURED`. It now stores the notification on its input as `POST /notifications` does,\n  for a member of the run's workspace, once per step of a run. `userId`, `title` and `body` are required. Somebody who is\n  not a member is refused (`NOT_A_MEMBER`).\n  - **Before you deploy**, look at the workflows that have this step: their runs start to notify people.\n  - A run has no signed-in user, so `notifications.send` is not asked. See the README.\n\n### Added\n\n- `createSendInAppNotificationExecutor()`, which makes the step for an app that runs workflows itself.\n\n### Security\n\n- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this\n  brick does not use; no code change. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises\n  the app's own `hono` in `package.json` with it.",
         "3.1.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "3.1.0": "routes declared one by one (story 6.11)\n\n### Added\n\n- Declares its routes one by one in the manifest (`httpRoutes`). On an app with an MCP server, `list_notifications`,\n  `get_unread_notification_count` and `send_notification` (with an `idempotencyKey` argument) are tools, each the HTTP\n  request with the same `notifications.send` check; the routes that act on the caller's own notifications (exempt\n  `self`) are not, since a key acts for a workspace, not a person. `CreateNotificationSchema` is now exported from the\n  package. No behaviour change over HTTP.\n\n### Also in this version (story 3.8)\n\n- Manifest only: each `permissionExempt` entry names its `kind` (`\"self\"`), so the app's MCP tools exclude routes by type\n  rather than by reading the guard's text. No route or behaviour change.",
         "3.0.0": "permissions (story 3.4: rbac-policy on every mutating route)\n\n### Breaking\n\n- A caller refused on `POST /notifications` now gets 403 `FORBIDDEN_PERMISSION` (with\n  `permission: \"in-app-notifications/notifications.send\"`) instead of `FORBIDDEN`. A signed-in caller without a verified\n  workspace context gets 403 `FORBIDDEN_PERMISSION` too. Clients: match the new code; the status is unchanged.\n- `NotificationService.delete` is renamed `deleteForUser` (same arguments and result).\n\n### Added\n\n- `POST /notifications` checks `in-app-notifications/notifications.send` (owner or admin by default, as before) with the\n  sdk's `requirePermission`.\n  With rbac-policy installed, a custom role passes only through an exact grant of the qualified permission (resource `<brick>/<resource>`, action `<action>`); wildcard and unqualified grants never count, and an owner-only permission is never delegated.\n- Manifest `permissions`, and `permissionExempt` (with their guards) for marking read, marking all read and deleting:\n  they act on the caller's own notifications only.",

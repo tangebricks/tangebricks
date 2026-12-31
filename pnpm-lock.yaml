@@ -1252,9 +1252,15 @@ importers:
       '@tangebricks/credit-wallet':
         specifier: workspace:*
         version: link:../../bricks/credit-wallet
+      '@tangebricks/dynamic-entities':
+        specifier: workspace:*
+        version: link:../../bricks/dynamic-entities
       '@tangebricks/harness':
         specifier: workspace:*
         version: link:../harness
+      '@tangebricks/in-app-notifications':
+        specifier: workspace:*
+        version: link:../../bricks/in-app-notifications
       '@tangebricks/runtime':
         specifier: workspace:*
         version: link:../runtime

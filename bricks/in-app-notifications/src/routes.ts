@@ -1,21 +1,15 @@
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
-import { requirePermission, scoped } from "@tangebricks/sdk";
-import { NotificationService, type NotificationType } from "./notifications.ts";
+import { requirePermission } from "@tangebricks/sdk";
+import { NotificationService } from "./notifications.ts";
+import { CreateNotificationSchema, sendToMember } from "./send.ts";
 import { notificationMiddleware, type NotificationEnv } from "./middleware.ts";
 import { NOTIFICATION_PERMISSIONS } from "./permissions.ts";
 
-export const CreateNotificationSchema = z.object({
-  userId: z.string().min(1).max(128).optional(),
-  title: z.string().min(1).max(255),
-  body: z.string().min(1).max(1024),
-  type: z.enum(["info", "success", "warning", "error", "action_required"]).optional(),
-  actionUrl: z.string().max(512).optional(),
-  metadata: z.record(z.string(), z.unknown()).optional(),
-});
-
 const IdempotencyKeySchema = z.string().min(1).max(200);
+
+export { CreateNotificationSchema };
 
 type Ctx = Context<NotificationEnv>;
 
@@ -97,36 +91,13 @@ export function createNotificationRoutes(): Hono<NotificationEnv> {
       return fail(c, 400, "VALIDATION_ERROR", "userId must be provided in body or auth context");
     }
 
-    // Membership lives in the workspace-context brick's table. If it cannot be read the target is not proven to be a
-    // member, so the call is refused (fail closed).
-    let isMember = false;
-    try {
-      const member = await scoped(c.env.DB, ctx.workspaceId).first<{ user_id: string }>("mw_members", "user_id = ?", [targetUserId]);
-      isMember = Boolean(member);
-    } catch {
-      isMember = false;
-    }
-    if (!isMember) {
-      return fail(c, 404, "NOT_A_MEMBER", "Target user is not a member of this workspace");
-    }
-
-    const service = c.get("notificationService") || new NotificationService(c.env.DB);
-    const input = {
-      userId: targetUserId,
-      workspaceId: ctx.workspaceId,
-      title: parsed.data.title,
-      body: parsed.data.body,
-      type: parsed.data.type as NotificationType | undefined,
-      actionUrl: parsed.data.actionUrl,
-      metadata: parsed.data.metadata,
-    };
-    if (!key) return c.json({ notification: await service.create(input) }, 201);
-
-    const result = await service.createOnce(input, key.data);
-    if (result.status === "key_reused") {
+    const sent = await sendToMember(c.env.DB, ctx.workspaceId, { ...parsed.data, userId: targetUserId }, key?.data);
+    if (sent.status === "not_a_member") return fail(c, 404, "NOT_A_MEMBER", "Target user is not a member of this workspace");
+    if (sent.status === "key_reused") {
       return fail(c, 409, "IDEMPOTENCY_KEY_REUSED", "This Idempotency-Key was already used for a different notification");
     }
-    return c.json({ notification: result.notification, replayed: result.status === "replayed" }, result.status === "created" ? 201 : 200);
+    if (!key) return c.json({ notification: sent.notification }, 201);
+    return c.json({ notification: sent.notification, replayed: sent.status === "replayed" }, sent.status === "created" ? 201 : 200);
   });
 
   // PATCH /notifications/:id/read - mark single as read
