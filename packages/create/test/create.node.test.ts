@@ -335,6 +335,8 @@ describe("story 4.4: the baked templates", () => {
         env: Record<string, Record<string, unknown> & { d1_databases: Array<{ database_name: string; database_id: string }> }>;
       };
       const inherited = new Set(["name", "main", "compatibility_date", "compatibility_flags", "observability", "triggers", "env"]);
+      // Story 14.15: the app can call its own address, as one that Studio deploys can.
+      expect(wrangler.compatibility_flags, preset.name).toContain("global_fetch_strictly_public");
       const bindingKeys = Object.keys(wrangler).filter((k) => !inherited.has(k));
       expect(bindingKeys, preset.name).toEqual(expect.arrayContaining(["d1_databases"]));
       for (const env of ["staging", "production"]) {

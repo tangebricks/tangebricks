@@ -198,7 +198,7 @@ describe("compose", () => {
     expect(specs.length).toBeGreaterThan(0);
     for (const s of specs) expect(s).toMatch(/^\.\.?\//);
     expect(specs).toContain("../../kit/vendor/hono.js");
-    expect(composed.compatibilityFlags).toEqual([]);
+    expect(composed.compatibilityFlags).toEqual(["global_fetch_strictly_public"]);
   });
 
   test("buildHash of the fixtures is what it was before compose existed: the assembler's output is untouched", async () => {
@@ -218,10 +218,11 @@ describe("compose", () => {
     // Story 14.50: dynamic-entities 1.2.0 (a version bump only) changes project.json and the entry.
     // Story 14.15: with entities, /readyz reads their tables' columns, so only the hash of invoice-flow moves.
     // Story 15.8: minor versions for the sub-path exports (version bumps only) change project.json and the entry.
-    expect(await computeBuildHash(files)).toBe("4425a56fa48ba283c714b995b5810261e1b72bb211ebfdc4a18141471a725bcb");
+    // Story 14.15: wrangler.jsonc has the flag that lets the app call its own address, so both hashes move.
+    expect(await computeBuildHash(files)).toBe("bf21ec2292c3a19e859b093667ddc9783493a48d0d8e78f996aa2adbff53b4d8");
     const two = assemble(TWO_BRICK_BLUEPRINT, catalog);
     if (!two.ok) throw new Error(two.errors.join("; "));
-    expect(await computeBuildHash(two.files)).toBe("1cab0f9ac91fbf49c26a948f12006348a9e150ca673db75f3cd27437c44468b6");
+    expect(await computeBuildHash(two.files)).toBe("c471e6bb276b48ed35ae9c27f0f35737f048868d59fb100b61783ee7be656909");
   });
 
   test.each([
@@ -418,7 +419,7 @@ describe("the import scan cannot be fooled (review M1)", () => {
   test("a node: re-export hidden after a regex is found, passes through, and turns on nodejs_compat", async () => {
     const hidden = { ...files, "src/index.ts": `if (1) /"/; export * from "node:child_process"; //"\n${files["src/index.ts"]}` };
     const result = await compose({ files: hidden, kit: loaded, environment: "staging" });
-    expect(result.compatibilityFlags).toEqual(["nodejs_compat"]);
+    expect(result.compatibilityFlags).toEqual(["nodejs_compat", "global_fetch_strictly_public"]);
     const index = new TextDecoder().decode(result.modules.find((m) => m.name === "app/src/index.js")!.content);
     expect(lexModule(index).specifiers.map((s) => s.specifier)).toContain("node:child_process");
   });

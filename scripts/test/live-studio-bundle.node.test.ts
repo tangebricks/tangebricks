@@ -100,9 +100,9 @@ describe("the live script's real bundle", () => {
         expect(bundle.bytes).toBeGreaterThan(0);
         expect(bundle.code).toContain("GraphRunner");
         expect(fake.codeOf(`px-${project}-preview`)).toBe(bundle.code); // what Studio uploaded is exactly this bundle
-        // story 1.19: no node:* import, so the upload metadata carries no compatibility flags, exactly as before
+        // Story 1.19: no node:* import, so no nodejs_compat.
         expect(bundle.code).not.toMatch(/from "node:/);
-        expect(fake.metadataOf(`px-${project}-preview`)).not.toHaveProperty("compatibility_flags");
+        expect(fake.metadataOf(`px-${project}-preview`)).toMatchObject({ compatibility_flags: ["global_fetch_strictly_public"] });
 
         // the same text in a real workerd, with the bindings the upload gives it (D1, the derived access key, the environment)
         const accessKey = fake.secretOf(`px-${project}-preview`, "POC_ACCESS_KEY")!;
@@ -190,10 +190,10 @@ describe("the live script's real bundle", () => {
       expect(built).toHaveLength(1);
       const bundle = built[0]!;
       expect(bundle.code).toMatch(/from "node:crypto"/);
-      expect(bundle.compatibilityFlags).toEqual(["nodejs_compat"]);
+      expect(bundle.compatibilityFlags).toEqual(["nodejs_compat", "global_fetch_strictly_public"]);
       const script = `px-${project}-preview`;
       expect(fake.codeOf(script)).toBe(bundle.code);
-      expect(fake.metadataOf(script)).toMatchObject({ compatibility_flags: ["nodejs_compat"] });
+      expect(fake.metadataOf(script)).toMatchObject({ compatibility_flags: ["nodejs_compat", "global_fetch_strictly_public"] });
       const authSecret = fake.secretOf(script, "BETTER_AUTH_SECRET");
       expect(authSecret).toMatch(/^[A-Za-z0-9_-]{43}$/);
       expect(fake.secretOf(script, "GITHUB_CLIENT_ID")).toBeUndefined();

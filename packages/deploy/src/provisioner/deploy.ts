@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { splitStatements } from "@tangebricks/sdk";
 import { deriveProjectSecret } from "@tangebricks/telemetry";
+import { appCompatibilityFlags } from "@tangebricks/assembler";
 import type { Catalog, ProjectLock } from "@tangebricks/assembler";
 import { lintMigration } from "../migration-lint.ts";
 import { planDeploy } from "./plan.ts";
@@ -608,6 +609,7 @@ export async function deploy(input: DeployInput): Promise<DeployResult> {
         code: tailCode,
         metadata: {
           compatibility_date: input.compatibilityDate,
+          compatibility_flags: appCompatibilityFlags(false),
           annotations: { "workers/message": `projectx-poc tail ${names.script}` },
         },
       });
