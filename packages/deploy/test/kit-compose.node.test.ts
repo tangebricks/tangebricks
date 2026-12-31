@@ -214,11 +214,12 @@ describe("compose", () => {
     // Story 14.46: multi-workspace 3.0.0 (a version bump only, no migration) changes project.json and the entry, so both hashes move.
     // Story 15.12: openapi.json says what multi-workspace's routes take and answer, so both hashes move.
     // Story 14.47: credit-wallet 3.0.0 (its migration 0006) and the export without the invites' token move them again.
+    // Story 15.5: hono 4.13.28 changes package.json, so both hashes move.
     // Story 14.50: dynamic-entities 1.2.0 (a version bump only) changes project.json and the entry.
-    expect(await computeBuildHash(files)).toBe("78f86c64959e918803a989a6ac7e808df67945aa9586c826b97bbb1e04e05e64");
+    expect(await computeBuildHash(files)).toBe("faadecbbc49d92b6b1968180f8def09d0640d02ff899d75b33233f6e56e90e12");
     const two = assemble(TWO_BRICK_BLUEPRINT, catalog);
     if (!two.ok) throw new Error(two.errors.join("; "));
-    expect(await computeBuildHash(two.files)).toBe("9b08a928705ab1736dd790865ebd52b789a5f19910a351047df9fd2ac2a9dd99");
+    expect(await computeBuildHash(two.files)).toBe("7b316b1fc953b45ca1010a2cd352fb7640394b75f09f434751fef2c59343dc15");
   });
 
   test.each([

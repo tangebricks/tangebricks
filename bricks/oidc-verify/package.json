@@ -36,13 +36,13 @@
     "prepack": "pnpm run build"
   },
   "dependencies": {
-    "hono": "4.13.26"
+    "hono": "4.13.28"
   },
   "peerDependencies": {
     "@tangebricks/sdk": "workspace:^"
   },
   "devDependencies": {
     "@tangebricks/sdk": "workspace:*",
-    "vitest": "5.1.1"
+    "vitest": "5.1.2"
   }
 }

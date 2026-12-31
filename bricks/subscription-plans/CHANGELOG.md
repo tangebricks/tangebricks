@@ -102,12 +102,13 @@ For test mode only. An app that links or starts no subscription behaves as befor
   force, or null (no subscription yet, not active or trialing, or a paid period that has ended). Read only. llm-gateway
   1.3.0 uses it for its daily spend caps per plan.
 
-## 4.2.2 — hono 4.13.26
+## 4.2.2 — hono 4.13.28
 
 ### Security
 
-- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this
-  brick does not use; no code change. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises
+- hono 4.13.28 (from 4.13.20), with Hono's security fixes up to that version (AWS Lambda adapters, `app.mount()`,
+  `validator()`, patterns in route parameters, JSX streaming). This brick uses none of these; no code change. A `HEAD`
+  request to a route that streams its answer now ends the stream at once. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises
   the app's own `hono` in `package.json` with it.
 
 ## 4.2.1 — current copyright holders in NOTICE
