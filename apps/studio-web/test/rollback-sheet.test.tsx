@@ -545,7 +545,17 @@ describe("the rollback sheet: review fixes (story 11.5)", () => {
       expect(updated).toHaveBeenCalledTimes(1);
       cleanup();
 
-      answer = { ok: false, error: { code: "DATA_RESTORE_STATE_UNKNOWN", message: "x", codeRolledBack: true, dataRestored: "unknown", deployId: "dep_v3" } };
+      answer = {
+        ok: false,
+        error: {
+          code: "DATA_RESTORE_STATE_UNKNOWN",
+          message: "x",
+          codeRolledBack: true,
+          dataRestored: "unknown",
+          previous_bookmark: "bm-before",
+          deployId: "dep_v3",
+        },
+      };
       render(sheet(newClient()));
       await screen.findByTestId("rollback-worker-diff-card");
       fireEvent.click(screen.getByRole("checkbox", { name: "Restore data too" }));
@@ -553,6 +563,7 @@ describe("the rollback sheet: review fixes (story 11.5)", () => {
       fireEvent.click(screen.getByTestId("confirm-rollback-button"));
       await waitFor(() => expect(screen.getByTestId("rollback-sheet").getAttribute("data-state")).toBe("failed"));
       expect(screen.getByTestId("rollback-progress").textContent).toContain("Rolled back to r1; whether the data was restored is unknown.");
+      expect(screen.getByTestId("rollback-progress").textContent).toContain("bm-before");
       expect(screen.getByTestId("rollback-progress").textContent).toContain("Run the rollback's dry run again");
       expect(updated).toHaveBeenCalledTimes(2);
     } finally {

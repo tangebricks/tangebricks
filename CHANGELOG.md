@@ -94,6 +94,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio carries out a deploy request as it was sent, or refuses it.** For the plan, the deploy and the promotion:
+  - A field Studio can't read now gives 400 `INVALID_DEPLOY_BODY`, which names the field. Until now the whole body was left out
+    and the deploy went ahead. No body, an empty one and extra fields are fine, as before.
+  - `rev` or `revision` must be the revision that ships: the project's draft, or what Preview runs for Production. Another one
+    gives 409 `REVISION_NOT_DRAFT` or `PRODUCTION_SHIPS_PREVIEW`. Until now a plan and a deploy ignored it and used the draft.
+- **A rollback that restores the data says what really happened when Cloudflare's answer is lost.** Studio leaves a mark in the
+  database just before, and looks for it after. When it still can't tell, it says "unknown" and what to check. It also takes a
+  bookmark just before the restore, so you can go back to the data as it was.
+- **A rollback to an old record that doesn't say its Cron Triggers keeps the ones that run**, and records them. Until now it
+  recorded "none", and a later rollback to that record could remove them.
+- **Smaller things.** The audit log lists a refused plan as `environment.plan` and a refused promotion as `environment.promote`,
+  and has a row for a promotion that waits for a destructive change to be confirmed. The environments are listed when the
+  sandbox's usage can't be read. A rollback that was recorded no longer answers with an error when reading it back fails.
 - **A subscription payment that waits for its checkout is no longer deleted** (subscription-plans, beta). A payment notice that no
   workspace was linked to went after seven days, also when the customer's checkout was still unanswered. The plan then stayed off although it was paid.
 - **An app deletes old run data once an hour, by an index and in pieces**, and no longer reads for it every minute. Runs that never

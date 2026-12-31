@@ -19,7 +19,7 @@ import { secretsLeftNote, secretsOfRollback } from "../secret-scope.ts";
 import { changedUploadSecrets } from "../deploy-secrets.ts";
 import { composedBundleParts, kitRecordOf } from "../deploy-kits.ts";
 import type { DeployContext } from "../deploy/context.ts";
-import { AcknowledgeUpgradesSchema, ConfirmTimedJobsSchema } from "../deploy/request-schemas.ts";
+import { AcknowledgeUpgradesSchema, ConfirmTimedJobsSchema, refusedBody } from "../deploy/request-schemas.ts";
 import { deployedLockOf, deployedLockUnreadable } from "../deploy/deployed-locks.ts";
 import { approvedTimedJobs, rollbackTimedJobs, timedJobsRefusal } from "../deploy/timed-jobs.ts";
 import type { PersistedDeployedState } from "../deploy/deployed-state.ts";
@@ -221,16 +221,7 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
 
     const parsedBody = RollbackEnvironmentBodySchema.safeParse(rawBody);
     if (!parsedBody.success) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_ROLLBACK_BODY",
-            message: "targetDeploymentId is required",
-            issues: parsedBody.error.issues,
-          },
-        },
-        400,
-      );
+      return c.json(refusedBody("INVALID_ROLLBACK_BODY", parsedBody.error.issues, "Nothing was changed."), 400);
     }
     const bodyData = parsedBody.data;
 
@@ -348,6 +339,7 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
       targetState = {};
     }
 
+    const sameAccount = !isOfAnother(currentDeployedState, envRecord.target.accountId);
     const deployId = `dep_${generateUuidV7()}`;
     let beforeWrite = async () => {}; // replaced once this rollback holds the environment: nothing is written before
     const controlPlane = getStudioControlPlane(envRecord.target.accountId, c.env, appOptions.deploy, () => beforeWrite());
@@ -474,6 +466,8 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
       if (refusals.length > 0) return c.json({ ok: false, error: upgradeRefusalError(refusals) }, 422);
     }
 
+    // A record without its Cron Triggers leaves the ones that run; undefined when those are not on record either.
+    const cronTriggersAfter = targetState.cronTriggers ?? (sameAccount ? currentDeployedState.cronTriggers : undefined);
     const currentSnapshot: RollbackPlanSnapshot = {
       deployId: currentDeployRow?.deploy_id ?? "current",
       revision: envRecord.deployedRev ?? Number(currentDeployRow?.revision ?? 0),
@@ -502,7 +496,7 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
       appliedMigrationSql: targetState.appliedMigrationSql ?? {},
       entities: targetState.entities ?? [],
       queues: targetState.queues ?? [],
-      cronTriggers: targetState.cronTriggers ?? [],
+      cronTriggers: cronTriggersAfter ?? [],
       workflows: (targetState.workflows ?? []).map((w) => ({
         workflowName: w.name,
         className: w.className,
@@ -521,7 +515,6 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
     const foundPoint = await findRestorePoint(db, { orgId: authz.orgId, project, envName, databaseId: currentDeployedState.databaseId ?? null }, targetRow);
     const dataRestore = dataRestoreOptionOf(foundPoint, envName, targetRow.deploy_id, currentDeployedState.databaseId ?? null, Date.now());
     const review = rollbackReviewOf(restoreData, schema, dataRestore);
-    const sameAccount = !isOfAnother(currentDeployedState, envRecord.target.accountId);
     const jobs = rollbackTimedJobs(JSON.parse(cachedBuild.files_json || "{}") as Record<string, string>, currentDeployedState, sameAccount);
     const { left: secretsLeft } = await secretsOfRollback(db, project, envName, currentDeployedState.secretRefs);
     const refuseRollback = async (status: 403 | 409 | 422, code: string, message: string, extra: Record<string, unknown> = {}) => {
@@ -919,11 +912,31 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
     const reusedBuild = rollbackBuildReused();
 
     // The code is rolled back; now the data. A restore that fails is verified against the database itself (its answer may
-    // be lost after Cloudflare restored): its own migrations say whether it went back, before anything is recorded.
+    // be lost after Cloudflare restored), before anything is recorded. Story 14.55: Studio writes a row just before it, which
+    // a restore takes back; its migrations tell only when they changed. A bookmark can't tell: it moves on without a write.
     let restoreFailure: string | null = null;
     let restoreOutcome: "restored" | "not_restored" | "unknown" | null = null;
     let revertFailure: string | null = null;
+    let restoreAnswerLost = false;
+    let unknownBecause = "";
+    let undoBookmark: string | null = null; // the database just before the restore, for when its answer is lost
     if (restorePoint) {
+      const { accountId } = envRecord.target;
+      const markedAt = new Date().toISOString();
+      const unread = (cause: unknown) => (
+        console.error("before a data restore:", deployId, redact(cause instanceof Error ? cause.message : String(cause))),
+        null
+      );
+      const mark = async () => {
+        if (!controlPlane.recordDeployState) return null;
+        const token = await rollbackToken("restore_d1");
+        await controlPlane.recordDeployState(accountId, token, resourceNames.scriptName, resourceNames.databaseName, { buildHash: targetRow.build_hash });
+        return markedAt;
+      };
+      const marked = await mark().catch(unread);
+      undoBookmark = await rollbackToken("restore_d1")
+        .then((token) => controlPlane.getD1Bookmark(accountId, token, restorePoint.databaseId))
+        .catch(unread);
       try {
         const restored = await controlPlane.restoreD1(
           envRecord.target.accountId,
@@ -940,7 +953,8 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
         restoreOutcome = "restored";
       } catch (error) {
         restoreFailure = redact(error instanceof Error ? error.message : String(error));
-        const onDatabase = await readDatabaseMigrations("verify_restore_d1");
+        const found = (await readDatabase("verify_restore_d1"))?.found;
+        const onDatabase = found?.appliedMigrations.map((m) => m.name) ?? null;
         const sameKeyed = (a: string[], b: string[]) => {
           const setA = new AppliedMigrationSet(a);
           const setB = new AppliedMigrationSet(b);
@@ -948,18 +962,21 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
         };
         const asTarget = onDatabase !== null && sameKeyed(onDatabase, targetState.appliedMigrations ?? []);
         const asBefore = onDatabase !== null && sameKeyed(onDatabase, currentDeployedState.appliedMigrations ?? []);
-        if (asTarget && !asBefore) {
-          // the restore happened; only its answer was lost (no undo token)
+        const markIsThere = marked && found?.recordedAt ? found.recordedAt >= marked : null;
+        const wentBack = markIsThere !== null ? !markIsThere : asTarget === asBefore ? null : asTarget;
+        restoreOutcome = wentBack === null ? "unknown" : wentBack ? "restored" : "not_restored";
+        if (wentBack) {
+          // the restore happened; only its answer was lost
           restoredData = {
             bookmark: restorePoint.bookmark,
-            previousBookmark: null,
+            previousBookmark: undoBookmark,
             databaseId: restorePoint.databaseId,
             fromDeploymentId: restorePoint.deploymentId,
           };
-          restoreOutcome = "restored";
+          restoreAnswerLost = true;
           restoreFailure = null;
-        } else {
-          restoreOutcome = asBefore ? "not_restored" : "unknown";
+        } else if (wentBack === null) {
+          unknownBecause = onDatabase ? "what the database holds does not show whether it happened" : "the database could not be read back";
         }
       }
     }
@@ -1029,7 +1046,7 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
             ok: false,
             error: {
               code: "DATA_RESTORE_FAILED",
-              message: `The data restore failed (${restoreFailure}) and D1 was not restored (its migrations were read back to confirm it). This rollback needed it, because the older code is refused on the current schema, so the code it replaced was put back${rollbackFromDeploymentId ? ` (deployment ${rollbackFromDeploymentId})` : ""}: nothing changed for the app. ${unsaved.sentence ?? "Retry the rollback with restoreData."}`,
+              message: `The data restore failed (${restoreFailure}) and D1 was not restored (it was read back to confirm it). This rollback needed it, because the older code is refused on the current schema, so the code it replaced was put back${rollbackFromDeploymentId ? ` (deployment ${rollbackFromDeploymentId})` : ""}: nothing changed for the app. ${unsaved.sentence ?? "Retry the rollback with restoreData."}`,
               codeRolledBack: false,
               codeRevertedTo: rollbackFromDeploymentId,
               dataRestored: false,
@@ -1052,9 +1069,9 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
       codeHash: targetRow.code_hash,
       graphHash: targetRow.graph_hash,
       graphs: targetState.graphs ?? {},
-      schedules: targetState.cronTriggers ?? [],
+      ...(cronTriggersAfter ? { schedules: cronTriggersAfter } : {}),
     });
-    fakeControlPlane?.mutateCronTriggersOutOfBand(envRecord.target.accountId, resourceNames.scriptName, targetState.cronTriggers ?? []);
+    if (cronTriggersAfter) fakeControlPlane?.mutateCronTriggersOutOfBand(envRecord.target.accountId, resourceNames.scriptName, cronTriggersAfter);
 
     const nowIso = new Date().toISOString();
     const targetRevision = Number(targetRow.revision);
@@ -1069,7 +1086,7 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
       appliedMigrationSql: migrationsOnRecord.appliedMigrationSql ?? {},
       ...(migrationsOnRecord.tablesRead ? { tablesRead: migrationsOnRecord.tablesRead } : {}),
       queues: targetState.queues ?? [],
-      cronTriggers: targetState.cronTriggers ?? [],
+      ...(cronTriggersAfter ? { cronTriggers: cronTriggersAfter } : {}),
       ...(jobs.timedJobs ? { timedJobs: jobs.timedJobs.inBuild ?? jobs.timedJobs.jobs.map((j) => j.id) } : {}),
       workflows: targetState.workflows ?? [],
       graphs: targetState.graphs ?? {},
@@ -1096,7 +1113,12 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
       ...(restoredData ? { lastDataRestore: { deployId, at: nowIso, bookmark: restoredData.bookmark, previousBookmark: restoredData.previousBookmark } } : {}),
       // Story 6.4 review: whether D1 was restored is unknown: deploys are refused until a rollback review reconciles
       ...(restoreOutcome === "unknown"
-        ? { dataStateUnknown: { since: nowIso, reason: `a data restore failed (${restoreFailure ?? "no answer"}) and the database could not be read back` } }
+        ? {
+            dataStateUnknown: { since: nowIso, reason: `a data restore failed (${restoreFailure ?? "no answer"}) and ${unknownBecause}` },
+            ...(restorePoint
+              ? { lastDataRestore: { deployId, at: nowIso, bookmark: restorePoint.bookmark, previousBookmark: undoBookmark, outcome: "unknown" as const } }
+              : {}),
+          }
         : {}),
     };
 
@@ -1115,7 +1137,7 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
       },
       history: {
         action: "rollback",
-        reusedCachedBuild: true,
+        reusedCachedBuild: reusedBuild,
         liveWithoutRedeploy: applyResult.liveWithoutRedeploy,
         noChanges: false,
         rollbackFrom: rollbackFromDeploymentId,
@@ -1128,7 +1150,7 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
             data: {
               outcome: restoreOutcome,
               point: restorePoint,
-              previousBookmark: restoredData?.previousBookmark ?? null,
+              previousBookmark: restoreOutcome === "unknown" ? undoBookmark : (restoredData?.previousBookmark ?? null),
               failure: restoreFailure,
               revertFailure,
             },
@@ -1168,6 +1190,7 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
         actorId: resolved.caller.author.id,
         action: "environment.rollback",
         status: "succeeded",
+        targetRef: `${project}:${envName}`,
         details: {
           deployId,
           rollbackFromDeploymentId,
@@ -1176,7 +1199,7 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
           revision: targetRevision,
           buildHash: targetRow.build_hash,
           reusedCachedBuild: reusedBuild,
-          dataKept: restoredData === null,
+          dataKept: restoreOutcome === "unknown" ? "unknown" : restoredData === null,
           ...(secretsLeft.length > 0 ? { secretsLeft } : {}),
           ...(restoredData
             ? {
@@ -1204,19 +1227,28 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
           action: "environment.rollback.restore_data",
           status: "unknown",
           targetRef: `${project}:${envName}`,
-          details: { deployId, targetDeploymentId: targetRow.deploy_id, restorePointDeploymentId: restorePoint.deploymentId, message: restoreFailure },
+          details: {
+            deployId,
+            targetDeploymentId: targetRow.deploy_id,
+            restorePointDeploymentId: restorePoint.deploymentId,
+            bookmark: restorePoint.bookmark,
+            previous_bookmark: undoBookmark,
+            message: restoreFailure,
+          },
         }),
       );
       return c.json(
         {
           ok: false,
+          ...stepsLogged,
           ...logged,
           ...alsoLogged,
           error: {
             code: "DATA_RESTORE_STATE_UNKNOWN",
-            message: `The code was rolled back to r${targetRevision} (deployment ${deployId}). The data restore failed (${restoreFailure}) and the database could not be read back, so whether D1 was restored is unknown. ${envName} is marked as unknown and deploys are refused until a rollback review reads the database again and reconciles.`,
+            message: `The code was rolled back to r${targetRevision} (deployment ${deployId}). The data restore failed (${restoreFailure}) and ${unknownBecause}, so whether D1 was restored is unknown. Check whether rows written after ${restorePoint.createdAt} are still in the database.${undoBookmark ? ` The bookmark from just before is ${undoBookmark}: restoring to it brings back the data as it was then.` : ""}${schema.codeOnlyAllowed ? "" : " If they are, the older code runs on a newer database than it knows: roll back again with restoreData, or deploy forward."} ${envName} is marked as unknown and deploys are refused until a rollback review reads the database again and reconciles.`,
             codeRolledBack: true,
             dataRestored: "unknown",
+            ...(undoBookmark ? { previous_bookmark: undoBookmark } : {}),
             deployId,
             restorePointDeploymentId: restorePoint.deploymentId,
           },
@@ -1249,11 +1281,12 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
       return c.json(
         {
           ok: false,
+          ...stepsLogged,
           ...logged,
           ...alsoLogged,
           error: {
             code: "DATA_RESTORE_FAILED",
-            message: `The code was rolled back to r${targetRevision} (deployment ${deployId}), but the data was not restored: ${restoreFailure}. D1 is as it was before the rollback (its migrations were read back to confirm it)${schema.codeOnlyAllowed ? "; the older code runs on it as a code rollback would. Retry with restoreData to restore the data." : `. Putting the code back to the deployment it replaced failed too (${revertFailure ?? "unknown"}), so the older code runs on a schema it was refused on: retry with restoreData, or deploy forward now.`}`,
+            message: `The code was rolled back to r${targetRevision} (deployment ${deployId}), but the data was not restored: ${restoreFailure}. D1 is as it was before the rollback (it was read back to confirm it)${schema.codeOnlyAllowed ? "; the older code runs on it as a code rollback would. Retry with restoreData to restore the data." : `. Putting the code back to the deployment it replaced failed too (${revertFailure ?? "unknown"}), so the older code runs on a schema it was refused on: retry with restoreData, or deploy forward now.`}`,
             codeRolledBack: true,
             dataRestored: false,
             ...(schema.codeOnlyAllowed ? {} : { revertFailed: true }),
@@ -1265,16 +1298,18 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
       );
     }
 
-    const updatedEnvs = await listProjectDeployEnvironments(db, {
-      orgId: authz.orgId,
-      projectId: project,
+    // The rollback is done and recorded: a failure to read it back is not one of the rollback.
+    const readBack = async () => {
+      const updatedEnvs = await listProjectDeployEnvironments(db, { orgId: authz.orgId, projectId: project });
+      const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
+      const currentHashes = await computeCurrentBlueprintArtifactHashes(db, project, (await stateRes.json()) as ProjectStatePayload, deployContext);
+      const updatedEnvRecord = updatedEnvs.find((e) => e.envName === envName) ?? envRecord;
+      return enrichEnvironmentWithDriftAndHistory(db, project, updatedEnvRecord, currentHashes, c.env, deployContext);
+    };
+    const enrichedEnv = await readBack().catch((cause: unknown) => {
+      console.error("a rollback was recorded but not read back:", deployId, cause instanceof Error ? cause.message : cause);
+      return null;
     });
-    const updatedEnvRecord = updatedEnvs.find((e) => e.envName === envName) ?? envRecord;
-
-    const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-    const current = (await stateRes.json()) as ProjectStatePayload;
-    const currentHashes = await computeCurrentBlueprintArtifactHashes(db, project, current, deployContext);
-    const enrichedEnv = await enrichEnvironmentWithDriftAndHistory(db, project, updatedEnvRecord, currentHashes, c.env, deployContext);
 
     return c.json(
       {
@@ -1307,13 +1342,13 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
                 restored: true,
                 fromDeploymentId: restoredData.fromDeploymentId,
                 bookmark: restoredData.bookmark,
-                // the restore's answer was lost; the database's migrations show it happened
-                ...(restoredData.previousBookmark === null ? { answerLost: true } : {}),
+                // the restore's answer was lost; the database shows it happened
+                ...(restoreAnswerLost ? { answerLost: true } : {}),
               },
               ...(restoredData.previousBookmark !== null ? { previous_bookmark: restoredData.previousBookmark } : {}),
             }
           : {}),
-        deployment: enrichedEnv.deployments.find((d) => d.deployId === deployId) ?? {
+        deployment: enrichedEnv?.deployments.find((d) => d.deployId === deployId) ?? {
           deployId,
           rollbackFromDeploymentId,
           revision: targetRevision,
@@ -1324,7 +1359,7 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
           status: "succeeded",
           reusedCachedBuild: reusedBuild,
         },
-        environment: accountAsSeen(enrichedEnv, seesPrivateDetails(resolved.caller, authz.role)),
+        ...(enrichedEnv ? { environment: accountAsSeen(enrichedEnv, seesPrivateDetails(resolved.caller, authz.role)) } : {}),
       },
       200,
     );

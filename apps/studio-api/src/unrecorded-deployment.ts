@@ -107,9 +107,9 @@ interface DataRestoreDone {
 function dataSentence(data: DataRestoreDone | undefined): string {
   if (!data) return "";
   if (data.outcome === "not_restored") return ` Its data was not restored${data.revertFailure ? ", and the code this replaced could not be put back" : ""}.`;
-  if (data.outcome === "unknown")
-    return " Whether its data was restored is unknown: check the database's applied migrations in Cloudflare before the next deploy.";
   const undo = data.previousBookmark ? ` The bookmark from just before is ${data.previousBookmark}.` : "";
+  if (data.outcome === "unknown")
+    return ` Whether its data was restored is unknown: check the rows and the applied migrations in the database before the next deploy.${undo}`;
   return ` Its data was restored to the bookmark ${data.point.bookmark}.${undo}`;
 }
 

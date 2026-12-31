@@ -21,6 +21,8 @@ export interface StudioSandboxSummary {
   destroyedAt: string | null;
   remainingDays: number;
   isExpired: boolean;
+  /** Its live usage could not be read: `quotas` holds what was last recorded. */
+  usageNotRead?: true;
   quotas: {
     dailyRequestLimit: number;
     dailyRequestsUsed: number;
@@ -73,14 +75,19 @@ export async function loadProjectSandboxSummary(
   let dailyRequestsUsed = Number(row.daily_requests_used ?? 0);
   let d1RowsUsed = Number(row.d1_rows_used ?? 0);
   let d1BytesUsed = Number(row.d1_bytes_used ?? 0);
+  let usageNotRead = false;
 
   // Story 8.15: one call to the sandbox's platform (its Durable Object in a deployed Studio) for its live usage.
   if (row.status === "active") {
-    const usage = await platformFor().getSandboxUsage(row.sandbox_id, nowMs);
-    if (usage.hasWorker) {
+    const usage = await (async () => platformFor().getSandboxUsage(row.sandbox_id, nowMs))().catch((cause: unknown) => {
+      console.error("a sandbox's usage could not be read:", row.sandbox_id, cause instanceof Error ? cause.message : cause);
+      return null;
+    });
+    usageNotRead = usage === null;
+    if (usage?.hasWorker) {
       dailyRequestsUsed = Math.max(dailyRequestsUsed, usage.dailyRequestsUsed);
     }
-    if (usage.storage) {
+    if (usage?.storage) {
       d1RowsUsed = Math.max(d1RowsUsed, usage.storage.totalRows);
       d1BytesUsed = Math.max(d1BytesUsed, usage.storage.totalBytes);
     }
@@ -108,6 +115,7 @@ export async function loadProjectSandboxSummary(
     destroyedAt: row.destroyed_at,
     remainingDays,
     isExpired,
+    ...(usageNotRead ? { usageNotRead: true as const } : {}),
     quotas: {
       dailyRequestLimit: SANDBOX_DAILY_REQUEST_LIMIT,
       dailyRequestsUsed,

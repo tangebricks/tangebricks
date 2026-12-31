@@ -1227,7 +1227,7 @@ POST /api/projects/:project/environments/:envName/plan
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
-    guard authorizeProjectAccess(db, resolved.caller, project, "mutate", bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"), customMigs && customMigs.length > 0 ? "edit" : "any") -> exits if !authz.ok with authz.status
+    guard authorizeProjectAccess(db, resolved.caller, project, "mutate", namedOrg ?? c.req.query("orgId") ?? c.req.header("x-org-id"), customMigs && customMigs.length > 0 ? "edit" : "any") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     calls buildEnvironmentPlanContext
     refuses ctx.status if !ctx.ok
@@ -1244,7 +1244,7 @@ POST /api/projects/:project/environments/:envName/deploy
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
-    guard authorizeProjectAccess(db, resolved.caller, project, "mutate", bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "deploy") -> exits if !authz.ok with authz.status
+    guard authorizeProjectAccess(db, resolved.caller, project, "mutate", namedOrg ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "deploy") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
     calls buildEnvironmentPlanContext
@@ -1262,11 +1262,12 @@ POST /api/projects/:project/environments/:envName/promote
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
-    guard authorizeProjectAccess(db, resolved.caller, project, "mutate", bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "deploy") -> exits if !authz.ok with authz.status
+    guard authorizeProjectAccess(db, resolved.caller, project, "mutate", namedOrg ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "deploy") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
     calls buildEnvironmentPlanContext
     calls asShown
+    calls fromPreviewOnly
     refuses ctx.status if !ctx.ok
     guard timedJobsRefusal(ctx.plan, bodyData?.confirmTimedJobs) -> exits if jobsRefused with its own answer
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote", env: envName, blueprintRev: ctx.current.revision, planFingerprint: await computePlanFingerprint({ envName, action: ctx.plan.action, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, revision: ctx.current.revision, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}), ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}), extra: { accountId: ctx.envRecord.target.accountId, ...approvedTimedJobs(ctx.plan, bodyData?.confirmTimedJobs), ...secretsFromPreview(ctx.plan), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})}}), summary: { accountId: ctx.envRecord.target.accountId, accountName: ctx.envRecord.accountName, planAction: ctx.plan.action, promotedFromEnv: "preview", ...secretsFromPreview(ctx.plan), revision: ctx.current.revision, deployedRev: ctx.envRecord.deployedRev, buildHash: ctx.buildHash, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, destructiveWarnings: ctx.plan.d1.destructiveWarnings.length, confirmDestructive: bodyData?.confirmDestructive === true, ...approvedTimedJobs(ctx.plan, bodyData?.confirmTimedJobs), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(ctx.upgradeBaseline, ctx.nextLock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData?.approvalId) -> exits if promoteGate with its own answer
@@ -1658,6 +1659,7 @@ authorizeSandboxAppRead
     refuses its own answer if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with its own answer
 buildEnvironmentPlanContext
+    guard refuseOtherRevision(params.named, current.revision, Boolean(params.promoted)) -> exits if other with its own answer
     calls entityMigrations
 buildIntegrationImportOp
     calls prepare
@@ -1836,6 +1838,8 @@ forwardToWorkerDataBrowser
     calls applyPreviewDataSchema
     refuses { status: workerRes.status } if isMutation && (workerRes.status === 200 || workerRes.status === 201)
     calls recordStudioAuditLog
+fromPreviewOnly
+    guard refuseOtherRevision(named, planned.current.revision, true) -> returned [when preview]
 gateDestructiveAction
     body 886d27da
     guard requireApproval(c.env.STUDIO_DB, caller, binding, approvalId, { inbox }) -> exits if gate.ok with its own answer
@@ -2142,6 +2146,8 @@ refuseNonPlatformOperator
     test caller.kind === "mcp_token" -> exits if caller.kind === "mcp_token" with its own answer
 refuseOtherOrgProject
     body 6d27560f
+refuseOtherRevision
+    body e69a90ca
 refuseProjectName
     body 1e3c210c
 refuseRollbackTargetIfNotSucceeded
