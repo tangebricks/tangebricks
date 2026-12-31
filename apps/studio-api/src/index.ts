@@ -1705,6 +1705,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         ...(promoted ? { promotedFromEnv: "preview" as const } : {}),
         assembleCount: ctx.assembleCount,
         liveWithoutRedeploy: ctx.plan.action === "hot_apply_graphs",
+        workflowCount: ctx.workflows.length,
         identity: ctx.current.state.identity,
         preflight: { ...ctx.preflight, tokenPermissions: accountAsSeen(ctx.preflight.tokenPermissions, seesPrivateDetails(resolved.caller, authz.role)) },
         environment: accountAsSeen(ctx.envRecord, seesPrivateDetails(resolved.caller, authz.role)),

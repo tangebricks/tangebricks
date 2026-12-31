@@ -110,7 +110,7 @@
     {
       "id": "event_callback",
       "label": "Slack Event Callback",
-      "summary": "Fires when a signed Slack Events API payload arrives.",
+      "summary": "The first step of a workflow for a signed Slack Events API payload.",
       "verifier": "slack-v0",
       "signatureHeader": "X-Slack-Signature",
       "eventIdPath": "event_id",

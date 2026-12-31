@@ -152,29 +152,15 @@ function deployedBody(overrides: Record<string, unknown> = {}) {
 }
 const isDisabled = (el: HTMLElement) => el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true";
 
-/** Story 14.52: the plan says what the triggers of the project's workflows do, once deployed. */
-describe("the plan of a project with workflows", () => {
-  const withWorkflows = (count: number) => {
-    const workflow = { id: "wf-1", name: "Billing", trigger: { kind: "manual" as const }, nodes: [], edges: [] };
-    useStudioStore.setState({
-      projectState: {
-        schemaVersion: 2,
-        project: "acme",
-        identity: "core-auth",
-        bricks: [],
-        entities: [],
-        workflows: Array(count).fill(workflow),
-        secretRefs: [],
-      },
-    });
+/** Story 14.52: the plan says what the triggers of the workflows that ship do, once deployed. */
+describe("the plan of a revision with workflows", () => {
+  it("says it once, and not for a revision without any", async () => {
+    route("POST", "/api/projects/acme/environments/preview/plan", planBody({ workflowCount: 2 }));
     renderSheet();
-  };
-
-  it("says it once, and not for a project without any", async () => {
-    withWorkflows(2);
     expect((await screen.findByTestId("deploy-plan-workflows")).textContent).toBe(PLAN_SHEET_COPY.workflowsNote);
     cleanup();
-    withWorkflows(0);
+    route("POST", "/api/projects/acme/environments/preview/plan", planBody({ workflowCount: 0 }));
+    renderSheet();
     await waitFor(() => expect(screen.getByTestId("deploy-plan-reason").textContent).not.toBe(PLAN_SHEET_COPY.loadingReason));
     expect(screen.queryByTestId("deploy-plan-workflows")).toBeNull();
   });

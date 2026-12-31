@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "8e5b39354cfec103b83040b74cf2f6156b0d2147072609017bcdbb42ca967319",
+  "catalogVersion": "8a6ef2bc4535aa75fcd04836df948ec06c03ab680b095751c12663a821ae77db",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -12717,7 +12717,7 @@ export const catalog: Catalog = {
           {
             "id": "interaction_created",
             "label": "Discord Interaction / Webhook",
-            "summary": "Fires when a signed Discord interaction or webhook event is received.",
+            "summary": "The first step of a workflow for a signed Discord interaction or webhook event.",
             "verifier": "discord-ed25519",
             "signatureHeader": "X-Signature-Ed25519",
             "eventIdPath": "id",
@@ -14245,7 +14245,7 @@ export const catalog: Catalog = {
           {
             "id": "webhook_event",
             "label": "GitHub Webhook Event",
-            "summary": "Fires when a signed GitHub repository or organization webhook arrives.",
+            "summary": "The first step of a workflow for a signed GitHub repository or organization webhook.",
             "verifier": "github-hmac-sha256",
             "signatureHeader": "X-Hub-Signature-256",
             "eventIdPath": "delivery_id",
@@ -15881,7 +15881,7 @@ export const catalog: Catalog = {
           {
             "id": "push_notification",
             "label": "Google Push Notification",
-            "summary": "Fires when a Google Calendar, Drive, or Gmail push notification arrives.",
+            "summary": "The first step of a workflow for a Google Calendar, Drive, or Gmail push notification.",
             "verifier": "shared-secret",
             "signatureHeader": "X-Goog-Channel-Token",
             "eventIdPath": "message.messageId",
@@ -17380,7 +17380,7 @@ export const catalog: Catalog = {
           {
             "id": "event_callback",
             "label": "Slack Event Callback",
-            "summary": "Fires when a signed Slack Events API payload arrives.",
+            "summary": "The first step of a workflow for a signed Slack Events API payload.",
             "verifier": "slack-v0",
             "signatureHeader": "X-Slack-Signature",
             "eventIdPath": "event_id",

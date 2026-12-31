@@ -2,6 +2,11 @@
 
 `@tangebricks/core-nodes` stays at 0.0.0. Notable changes are listed here.
 
+## Story 14.52 — what a trigger step is
+
+- The summaries of the webhook, schedule and brick event triggers say what the step is. They no longer say that it starts a
+  workflow, which it does not do in a deployed app yet.
+
 ## Story 4.2 — built tarball
 
 - The packed tarball carries `dist/` (JavaScript and `.d.ts`, built by `pnpm pack`'s `prepack`) and its `exports`

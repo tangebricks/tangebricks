@@ -2923,6 +2923,7 @@ const deployPlan: Tool = {
           codeHash: body.codeHash ?? null,
           graphHash: body.graphHash ?? null,
           liveWithoutRedeploy: Boolean(body.liveWithoutRedeploy),
+          ...(Number(body.workflowCount) > 0 ? { workflowsNote: TRIGGERS_WHEN_DEPLOYED } : {}),
           blockers: actionableBlockers,
           issues: actionableBlockers,
           ...(secretNamesWith("will_generate").length > 0 ? { willGenerateSecrets: secretNamesWith("will_generate") } : {}),
