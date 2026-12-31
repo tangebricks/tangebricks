@@ -39,8 +39,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 0
         }
       },
@@ -136,8 +136,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 51
         }
       },
@@ -258,8 +258,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 32
         }
       },
@@ -391,8 +391,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 42
         }
       },
@@ -628,8 +628,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 126
         }
       },
@@ -1473,8 +1473,8 @@
           "DEFAULT_ADAPTER_FAKE"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 235
         }
       },
@@ -1788,8 +1788,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 139
         }
       },
@@ -1884,8 +1884,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 0
         }
       },
@@ -1957,8 +1957,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 72
         }
       },
@@ -2059,8 +2059,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 56
         }
       },
@@ -2156,8 +2156,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 0
         }
       },
@@ -2289,8 +2289,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 119
         }
       },
@@ -2387,8 +2387,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 49
         }
       },
@@ -2494,8 +2494,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 59
         }
       },
@@ -2586,8 +2586,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 60
         }
       },
@@ -2701,8 +2701,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 51
         }
       },
@@ -2831,8 +2831,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 78
         }
       },
@@ -2928,8 +2928,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 48
         }
       },
@@ -3110,8 +3110,8 @@
           "ROUTE_PERMISSIONS_UNCHECKED"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 48
         }
       },
@@ -3306,8 +3306,8 @@
           "BEHAVIOUR_TEST_NOT_EXECUTED"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 0
         }
       },
@@ -3484,8 +3484,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 92
         }
       },
@@ -3682,8 +3682,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 76
         }
       },
@@ -3810,8 +3810,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 121
         }
       },
@@ -4006,8 +4006,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 0
         }
       },
@@ -4173,8 +4173,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 87
         }
       },
@@ -4283,8 +4283,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 328
         }
       },
@@ -4473,8 +4473,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 94
         }
       },
@@ -4580,8 +4580,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 453
         }
       },
@@ -4786,8 +4786,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 26
         }
       },
@@ -4880,8 +4880,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 107
         }
       },
@@ -5003,8 +5003,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 51
         }
       },
@@ -5101,8 +5101,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 152
         }
       },
@@ -5232,8 +5232,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 0
         }
       },
@@ -5368,8 +5368,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 0
         }
       },
@@ -5455,8 +5455,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 28
         }
       },
@@ -5615,8 +5615,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 78
         }
       },
@@ -6104,8 +6104,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 36
         }
       },
@@ -6187,8 +6187,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 34
         }
       },
@@ -6270,8 +6270,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 31
         }
       },
@@ -6354,8 +6354,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 39
         }
       },
@@ -6417,8 +6417,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 33
         }
       },
@@ -6526,8 +6526,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 76
         }
       },
@@ -6673,8 +6673,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-          "runAt": "2026-12-31T06:13:28.600Z",
+          "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+          "runAt": "2026-12-31T06:40:59.864Z",
           "assertionCount": 0
         }
       },
@@ -7347,8 +7347,8 @@
             "LIVE_CANARY_STALE"
           ],
           "evidence": {
-            "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-            "runAt": "2026-12-31T06:13:28.700Z",
+            "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+            "runAt": "2026-12-31T06:40:59.983Z",
             "assertionCount": 167,
             "liveVerifiedAt": null,
             "fidelity": {
@@ -8761,8 +8761,8 @@
             "LIVE_CANARY_STALE"
           ],
           "evidence": {
-            "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-            "runAt": "2026-12-31T06:13:28.700Z",
+            "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+            "runAt": "2026-12-31T06:40:59.983Z",
             "assertionCount": 167,
             "liveVerifiedAt": null,
             "fidelity": {
@@ -10439,8 +10439,8 @@
             "LIVE_CANARY_STALE"
           ],
           "evidence": {
-            "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-            "runAt": "2026-12-31T06:13:28.700Z",
+            "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+            "runAt": "2026-12-31T06:40:59.983Z",
             "assertionCount": 167,
             "liveVerifiedAt": null,
             "fidelity": {
@@ -12118,8 +12118,8 @@
             "LIVE_CANARY_STALE"
           ],
           "evidence": {
-            "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-            "runAt": "2026-12-31T06:13:28.700Z",
+            "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+            "runAt": "2026-12-31T06:40:59.983Z",
             "assertionCount": 167,
             "liveVerifiedAt": null,
             "fidelity": {
@@ -13415,8 +13415,8 @@
             "LIVE_CANARY_STALE"
           ],
           "evidence": {
-            "gitSha": "282b04f3e81bf8f6a912f7912a4940a607cd781c",
-            "runAt": "2026-12-31T06:13:28.700Z",
+            "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+            "runAt": "2026-12-31T06:40:59.983Z",
             "assertionCount": 167,
             "liveVerifiedAt": null,
             "fidelity": {
