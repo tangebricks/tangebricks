@@ -2,12 +2,12 @@ import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, it } from "vitest";
 import { applyMigration } from "@tangebricks/sdk";
-import type { D1Like } from "@tangebricks/sdk";
+import type { D1Like, PermissionResolver } from "@tangebricks/sdk";
 import m0001 from "../migrations/0001_rbac_policy.sql?raw";
 import m0002 from "../migrations/0002_role_idempotency.sql?raw";
 import m0003 from "../migrations/0003_assignment_membership.sql?raw";
 import mw0001 from "../../multi-workspace/migrations/0001_multi_workspace.sql?raw";
-import { RbacService, createPermissionResolver, createRbacRoutes, rbacMiddleware, requirePermission } from "../src/index.ts";
+import { RbacService, createPermissionResolver, createRbacRoutes, permissionResolverFor, rbacMiddleware, requirePermission } from "../src/index.ts";
 import type { RbacEnv } from "../src/index.ts";
 
 // Story 14.36: every way to ask about a custom role gives the answer brick permissions give: it counts in the membership it
@@ -69,9 +69,9 @@ const all = (allowed: boolean) => ({
   getUserPermissions: allowed,
   missingGrants: allowed,
 });
-const brickPermission = (DB: D1Like = db) =>
-  createPermissionResolver(DB)({
-    ctx: { userId: ADA, workspaceId: WS, role: "member" },
+const mayChangePlan = (resolver: PermissionResolver, userId = ADA, role = "member", workspaceId = WS) =>
+  resolver({
+    ctx: { userId, workspaceId, role },
     brick: "subscription-plans",
     permission: "subscriptions.change",
     qualified: "subscription-plans/subscriptions.change",
@@ -80,6 +80,15 @@ const brickPermission = (DB: D1Like = db) =>
     defaultRoles: ["owner", "admin"],
     delegable: true,
   });
+/** The answer of a route, which asks for one person, after checking that a schedule, which reads everyone at once, gets the same. */
+async function brickPermission(): Promise<boolean> {
+  const [route, schedule] = await Promise.allSettled([createPermissionResolver(db), permissionResolverFor(db)].map(async (r) => mayChangePlan(r)));
+  // Two refusals name the same cause; the place in the SQL they give differs.
+  const said = (answer: typeof route) => (answer!.status === "fulfilled" ? answer!.value : String(answer!.reason).replace(/ at offset \d+/, ""));
+  expect(said(schedule)).toBe(said(route));
+  if (route!.status === "rejected") throw route!.reason;
+  return route!.value;
+}
 
 /** The database, counting the statements it runs. */
 function counting(): { DB: D1Like; statements: string[] } {
@@ -164,6 +173,51 @@ describe("a custom role counts in the membership it was assigned in", () => {
     expect(await new RbacService(DB).can(WS, ADA, "invoices", "refund")).toBe(true);
     expect(statements).toHaveLength(1);
   });
+});
+
+it("a schedule asks about a large workspace in one statement, and gets the answer a route gets for each member", async () => {
+  const rbac = new RbacService(db);
+  const role = async (ws: string, name: string, resource: string, action: string) => {
+    const made = await rbac.createRole(ws, name, [{ resource, action }]);
+    if (!made.ok) throw new Error(made.error);
+    return made.role.id;
+  };
+  const roles = [
+    await role(WS, "Billing", "subscription-plans/subscriptions", "change"),
+    await role(WS, "Reader", "subscription-plans/subscriptions", "read"),
+    await role(WS, "All", "*", "*"),
+    await role(WS, "All plans", "subscription-plans/*", "*"),
+    await role(WS, "Own", "subscriptions", "change"),
+  ];
+  const elsewhere = await role("ws-beta", "Billing", "subscription-plans/subscriptions", "change");
+  const people = Array.from({ length: 60 }, (_, i) => `usr_${String(i).padStart(2, "0")}`);
+  const member = (ws: string, id: string) => run(`INSERT INTO mw_members (workspace_id, user_id, role, joined_at) VALUES (?, ?, 'member', ${NOW})`, ws, id);
+  for (const [i, id] of people.entries()) {
+    await member(WS, id);
+    if (i % 6 < 5) await rbac.assignRole(WS, id, roles[i % 6]!);
+    if (i % 4 === 0) await rbac.assignRole(WS, id, roles[1]!);
+  }
+  await member("ws-beta", people[5]!);
+  await rbac.assignRole("ws-beta", people[5]!, elsewhere);
+  // One left, and one left and came back.
+  for (const id of [people[0]!, people[6]!]) await run("DELETE FROM mw_members WHERE workspace_id = ? AND user_id = ?", WS, id);
+  await later();
+  await member(WS, people[6]!);
+
+  const { DB, statements } = counting();
+  const schedule = permissionResolverFor(DB);
+  const holders: string[] = [];
+  for (const [i, id] of people.entries()) {
+    const as = i === 7 ? "admin" : "member";
+    const allowed = await mayChangePlan(schedule, id, as);
+    expect(allowed, id).toBe(await mayChangePlan(createPermissionResolver(db), id, as));
+    if (allowed) holders.push(id);
+  }
+  expect(statements).toHaveLength(1);
+  expect(holders).toEqual(["usr_07", ...[12, 18, 24, 30, 36, 42, 48, 54].map((n) => `usr_${n}`)]);
+  // Another workspace's grants are its own.
+  expect(await mayChangePlan(schedule, people[5]!)).toBe(false);
+  expect(await mayChangePlan(schedule, people[5]!, "member", "ws-beta")).toBe(true);
 });
 
 describe("an app that keeps its members in its own tables", () => {

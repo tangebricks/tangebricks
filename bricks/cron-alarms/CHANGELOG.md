@@ -20,6 +20,13 @@
   characters that Cloudflare does not allow in an id. The same slot still gives the same id. The `Idempotency-Key` of a call to a web address
   stays as it was.
 
+### Fixed
+
+- **A run that is cut off leaves a trace.** The history row is written when a schedule moves on, before its target is called. If the
+  run stops there, the row stays a `failure` that begins with `NO_OUTCOME`: the target may or may not have been called, and it is
+  not called again for that time. Until now such a slot was missing from the history. While a call is running its row says the same.
+- When the history row can't be written, the schedule stays due and nothing is called; the next run takes it.
+
 ### Added
 
 - `POST /schedules` with a `timezone` other than UTC answers with a `notice`: the zone is stored and does not change when the schedule

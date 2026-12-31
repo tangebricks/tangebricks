@@ -128,6 +128,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A scheduled run that is cut off leaves a trace** (cron-alarms 2.0.0). Its row in the history is written before the target is
+  called and begins with `NO_OUTCOME` until the outcome is known. Until now such a run was missing from the history. No time is
+  called twice.
+- **Emails about a failed renewal reach large workspaces on Workers Free** (rbac-policy 4.0.0). With rbac-policy, a workspace with more
+  than about 30 members got none, because each member took a database query of its own. All are read in one now; who may manage
+  billing is decided as before.
 - **Moving a sandbox to your Cloudflare account keeps what is newer and goes where you said.**
   - A sandbox that was deployed again while it moved, or is being deployed when the move ends, stays. The answer and the audit log
     then have `sandboxKept: "newer_deploy"`.

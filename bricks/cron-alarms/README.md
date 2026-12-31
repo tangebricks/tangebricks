@@ -80,4 +80,5 @@ run their jobs yet) every overdue schedule moves to its next slot, and nothing i
 Execution status is dynamically computed from actual target outcomes and never hardcoded:
 - `success`: Target workflow created or HTTP endpoint returned 2xx.
 - `failure`: Target workflow `.create()` threw, network error occurred, or HTTP endpoint returned 4xx/5xx; the error message is recorded in `response_summary`.
+- `failure` with `NO_OUTCOME` in `response_summary`: the run started and has not reported how it went. The row is written before the target is called, so while a call runs it says this too. If it stays, the run was cut off: the target may or may not have been called, and it is not called again for that slot.
 - `missed`: Schedule was skipped due to the `skip` catch-up policy.

@@ -93,6 +93,38 @@ describe("what a run does with old slots", () => {
     expect(await service().triggerDueSchedules(NOW, undefined, "2026-06-01T00:00:00.000Z")).toHaveLength(4);
   });
 
+  test.each(["once", "all"] as const)(
+    "a run that is cut off during the call leaves a row that says so, and the slot is not called again: %s",
+    async (policy) => {
+      const id = await schedule("*/5 * * * *", "2026-06-15T10:20:00.000Z", policy);
+      let answer!: (response: Response) => void;
+      fetcher.mockImplementationOnce(() => new Promise<Response>((resolve) => (answer = resolve)));
+      const run = service().triggerDueSchedules(NOW);
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+      // The run stops here: this is all that is left of it.
+      const [row, ...more] = await service().getHistory(WS, id);
+      expect(more).toEqual([]);
+      expect(row).toMatchObject({ scheduled_time: "2026-06-15T10:20:00.000Z", status: "failure", response_summary: expect.stringMatching(/^NO_OUTCOME: /) });
+      expect(await service().triggerDueSchedules(NOW)).toEqual([]);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      // One that does end writes its outcome into the same row.
+      answer(new Response(null, { status: 204 }));
+      const [done] = await run;
+      expect(await service().getHistory(WS, id)).toEqual([done]);
+      expect(done).toMatchObject({ id: row!.id, status: "success" });
+    },
+  );
+
+  test("when the history row can't be written the slot stays due and nothing is called", async () => {
+    const id = await schedule("*/5 * * * *", "2026-06-15T10:20:00.000Z");
+    await db.prepare("ALTER TABLE cron_history RENAME TO cron_history_away").run();
+    await expect(service().triggerDueSchedules(NOW)).rejects.toThrow();
+    await db.prepare("ALTER TABLE cron_history_away RENAME TO cron_history").run();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await stored(id)).toMatchObject({ next_run_at: "2026-06-15T10:20:00.000Z" });
+    expect(await service().triggerDueSchedules(NOW)).toHaveLength(1);
+  });
+
   test("a slot of cron-alarms 1 that the expression does not name moves on without a run", async () => {
     const id = await schedule("0 9 * * *", "2026-06-15T10:00:00.000Z");
     expect(await service().triggerDueSchedules(NOW)).toEqual([]);
