@@ -265,7 +265,10 @@ describe("what goes into a file", () => {
       `hash-${short()}`,
       org.project,
     );
+    const connected = { ref: "mine", accountId: "acc_1", accountName: "Somebody's Account" };
+    await plant("studio_audit_logs", "MINE", { org_id: org.id, actor_id: me.id, ts: "2026-01-01T00:00:00.000Z", details_json: JSON.stringify(connected) });
     const during = await me.send("GET", "/api/me/export");
+    expect(during.body.whatYouDid.find((row: Json) => row.details?.ref === "mine").details).toEqual({ ref: "mine", accountId: "acc_1" });
     expect(during.body.profile).toMatchObject({ id: me.id, email: me.email, name: "me" });
     expect(during.body.waysToSignIn).toMatchObject([{ providerId: "credential" }]);
     expect(during.body.sessions).toHaveLength(1);

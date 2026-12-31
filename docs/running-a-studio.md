@@ -34,6 +34,7 @@ It then runs each day at 03:17 UTC. To turn it off again, set `"crons": []` and 
 | What it deletes | When |
 | --- | --- |
 | Sign-up codes, places on the waiting list, your invitations | At their end |
+| Invitations to an organization that were answered, withdrawn or ran out | 30 days after that. For those that restoring the database withdrew: 30 days after the restore |
 | Counts of a day for the usage limits | After two days |
 | Who made an organization, project or sandbox that is gone | The next day |
 | Counters of the request limits | Two days after they began |
@@ -47,7 +48,7 @@ It then runs each day at 03:17 UTC. To turn it off again, set `"crons": []` and 
 
 **Deletions without this job.** From the moment somebody deletes a project, an organization or their account, nobody can sign in to it or change anything in it, and what identifies a deleted person is gone. What may be left is the contents of its projects (the blueprint, runs, the database and encrypted secrets of its sandbox), when a part of Studio did not answer or there was too much for one request. For the same reason a live connection of a deleted person or their agents may still be open and get news of a project, and Studio may still be allowed at Cloudflare. The next deletion of an organization or project removes the contents of a few projects, and you can finish everything with `POST /api/admin/deletions/finish` (see [Sign-up controls](sign-up-controls.md#when-a-person-deletes-their-account)). If neither happens and this job is off, they stay. Somebody who deleted their account can't sign in to finish it, so if you run a Studio for other people, turn this job on.
 
-It never touches the audit logs, invitations to an organization and suspensions: those are kept on purpose.
+It never touches the audit logs and suspensions: those are kept on purpose. [What Studio stores](what-studio-stores.md) lists every table and how long it is kept.
 
 While you [replace a key](#replace-an-encryption-key), it also encrypts up to 1,000 saved values a day with the new one.
 
@@ -101,7 +102,7 @@ Cloudflare's [Issues](https://developers.cloudflare.com/workers/observability/is
 1. In `apps/studio-api/wrangler.jsonc` add this and deploy. It needs wrangler 4.134.0 or later. The setting has to stay in the file: a deploy without it turns Issues off.
 
    ```jsonc
-   "observability": { "enabled": true, "issues": { "enabled": true } }
+   "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false }, "issues": { "enabled": true } }
    ```
 
 2. In the dashboard open **Issues**, then **Automations**, then **Add automation**. Choose **Occurrence threshold** and a number, for example 5. Choose where it goes: a chat, a webhook or an incident tool.
@@ -109,7 +110,9 @@ Cloudflare's [Issues](https://developers.cloudflare.com/workers/observability/is
 
 The first tells you once for each issue, when it has happened that many times, and not again for each later one. The second tells you when an issue comes back. So the same trouble does not send a hundred messages.
 
-It counts exceptions, answers of 500 and above, and errors Studio writes to its log. Studio writes no email address, key or message of a person there on purpose. An error's own text can still hold more, for example the name of a project, so send alerts only to a place that your operators alone can read. The logs themselves hold the address of each request and are kept some days, so name them in your privacy notice.
+It counts exceptions, answers of 500 and above, and errors Studio writes to its log. Studio writes no email address, key or message of a person there on purpose. An error's own text can still hold more, for example the name of a project, so send alerts only to a place that your operators alone can read.
+
+**Keep `"invocation_logs": false`.** Otherwise Cloudflare writes one log entry for each request and keeps it for up to 7 days, with the page address, the browser and the full network address of the person. It is on unless you switch it off. Without it you lose the list of all requests with their answers, so you can't look up one request that went well. What Studio writes to its log and errors that nobody caught are not request logs. Cloudflare does not say in its documentation whether an error keeps the details of its request, so look at one of your own. The logs that remain are kept some days too: name them in your privacy notice.
 
 Try it before you rely on it: make an automation with the threshold 1, and run it by hand from an issue.
 
@@ -184,6 +187,7 @@ To avoid that, set the old one as `PX_TELEMETRY_SECRET_OLD` first, as in step 1 
 - codes sent by email in the last minutes stop working. People ask for a new one;
 - a suspended person whose account was deleted can make a new account with the same address. For somebody whose account still exists, suspend them once more after the change: that keeps their address out again;
 - with usage limits on, what somebody used before they deleted their account no longer counts for a new account with the same address;
+- the code for a network address in the activity log changes, so entries from before and after can't be compared by it;
 - **if `PX_VAULT_KEY` was not set, saved secrets were encrypted with it.** Look at `GET /api/admin/keys` first. If `stillNeeded` names `BETTER_AUTH_SECRET`, do step 3 before you replace it. If `PX_VAULT_KEY` is not set at all, set a new one now, and the old text of `BETTER_AUTH_SECRET` as `PX_VAULT_KEY_OLD`. Then go on with step 2.
 
 ### When a key leaked

@@ -6,34 +6,36 @@
 
 m1 *: inline a95934d3
 m2 *: oneSchemaCheckPerRequest
-m3 *: createHttpGuard({ exemptPaths: STUDIO_SIGNED_INGRESS_PATHS })
+m3 *: auditAddressCodes
+m4 *: createHttpGuard({ exemptPaths: STUDIO_SIGNED_INGRESS_PATHS })
     guard createHttpGuard({ exemptPaths: STUDIO_SIGNED_INGRESS_PATHS })
-m4 *: inline eca068d0
-m5 *: inline b0988c64
+m5 *: inline eca068d0
+m6 *: inline b0988c64
     refuses 403 if needsConfirmed || needsAccepted
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if needsConfirmed && resolved.ok && !(await controls.hasVerifiedEmail(c.env.STUDIO_DB, resolved.caller.userId)) with 403 [when needsConfirmed || needsAccepted]
     refuses 403 if needsConfirmed && resolved.ok && !(await controls.hasVerifiedEmail(c.env.STUDIO_DB, resolved.caller.userId)) [when needsConfirmed || needsAccepted]
     refuses 403 if needsAccepted && resolved.ok && resolved.caller.kind === "session" && (await mustAcceptTerms(c.env, resolved.caller.userId)) [when needsConfirmed || needsAccepted]
     test resolved.caller.kind === "session" -> exits if needsAccepted && resolved.ok && resolved.caller.kind === "session" && (await mustAcceptTerms(c.env, resolved.caller.userId)) with 403 [when needsConfirmed || needsAccepted]
-m6 /api/projects/:project/revert: inline e047acdc
+m7 /api/password/*: inline d126eb12
+m8 /api/projects/:project/revert: inline e047acdc
     calls settleApprovalLease
-m7 /api/projects/:project/import: inline e047acdc
+m9 /api/projects/:project/import: inline e047acdc
     calls settleApprovalLease
-m8 /api/projects/:project/environments/:envName/deploy: inline e047acdc
+m10 /api/projects/:project/environments/:envName/deploy: inline e047acdc
     calls settleApprovalLease
-m9 /api/projects/:project/environments/:envName/promote: inline e047acdc
+m11 /api/projects/:project/environments/:envName/promote: inline e047acdc
     calls settleApprovalLease
-m10 /api/projects/:project/environments/:envName/rollback: inline e047acdc
+m12 /api/projects/:project/environments/:envName/rollback: inline e047acdc
     calls settleApprovalLease
-m11 /api/projects/:project/sandbox/deploy: inline e047acdc
+m13 /api/projects/:project/sandbox/deploy: inline e047acdc
     calls settleApprovalLease
-m12 /api/projects/:project/sandbox/promote-to-byoc: inline e047acdc
+m14 /api/projects/:project/sandbox/promote-to-byoc: inline e047acdc
     calls settleApprovalLease
-m13 /api/projects/:project/sandbox/deploy: releaseUnstartedSandboxDeployClaim
-m14 /api/projects/:project/environments/:envName/rollback: releaseEnvironmentClaim
-m15 /api/auth/*: closeSocketsOfEndedSessions(async (env, request) => { const { user, suspended } = await resolveStudioAuthSession(env, request); fromSuspended.set(request, Boolean(suspended)); return user?.id ?? null; })
+m15 /api/projects/:project/sandbox/deploy: releaseUnstartedSandboxDeployClaim
+m16 /api/projects/:project/environments/:envName/rollback: releaseEnvironmentClaim
+m17 /api/auth/*: closeSocketsOfEndedSessions(async (env, request) => { const { user, suspended } = await resolveStudioAuthSession(env, request); fromSuspended.set(request, Boolean(suspended)); return user?.id ?? null; })
     guard resolveStudioAuthSession(env, request)
-m16 /api/auth/*: inline 4aa5c145
+m18 /api/auth/*: inline 4aa5c145
     guard resolveStudioAuthSession(c.env, c.req.raw) -> no exit found on its result
 errors: inline d69c62f6
 
@@ -49,14 +51,14 @@ GET /healthz
     runs m1
     NO CHECK FOUND
 POST /api/sign-up/start
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard rateLimit(SIGN_UP_RATE_LIMITS.ip, studioDb)
     guard rateLimit(SIGN_UP_RATE_LIMITS.address, studioDb)
     refuses 403 if controls.botCheckOn(c.env) && !(await controls.passedBotCheck(c.env, c.req.raw.headers, origin))
     guard rateLimit(SIGN_UP_RATE_LIMITS.all, studioDb)
 POST /api/me/email/start
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard rateLimit(SIGN_UP_RATE_LIMITS.confirm, studioDb)
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -65,7 +67,7 @@ POST /api/me/email/start
     test resolved.caller.kind !== "session" -> exits if resolved.caller.kind !== "session" with 403
     refuses 429 if !asked.allowed
 POST /api/me/email/confirm
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -73,45 +75,45 @@ POST /api/me/email/confirm
     test resolved.caller.kind !== "session" -> exits if resolved.caller.kind !== "session" with 403
     refuses 403 if !parsed.success || !(await controls.useCode(c.env, controls.accountKey(userId, email), parsed.data.code))
 GET /api/admin/sign-up
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls asOperator
 POST /api/admin/sign-up/invite
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls asOperator
     calls recorded
 POST /api/admin/sign-up/remove
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls asOperator
     calls recorded
 PUT /api/admin/switches/:name
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls asOperator
     calls recorded
 GET /api/admin/suspensions
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls asOperator
 POST /api/admin/suspensions
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls asOperator
     calls recorded
     calls applySuspension
     calls organizationsOf
 POST /api/admin/suspensions/undo
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls asOperator
     calls recorded
     calls applySuspension
 GET /api/admin/restore/access-list
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls asOperator
     calls recorded
 POST /api/admin/restore/end-access
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls asOperator
     calls compareWithList
@@ -119,24 +121,24 @@ POST /api/admin/restore/end-access
     calls deleteOrganizationAgain
     calls deletePersonAgain
 POST /api/admin/restore/close-connections
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls asOperator
     calls recorded
 POST /api/admin/restore/check
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls asOperator
     calls recorded
 GET /api/me/account
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     refuses 403 if resolved.caller.kind !== "session"
     test resolved.caller.kind !== "session" -> exits if resolved.caller.kind !== "session" with 403
     calls organizationsOf
 POST /api/me/delete
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -145,15 +147,15 @@ POST /api/me/delete
     calls deletePerson
     calls createStudioBetterAuth
 GET /api/admin/keys
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls asOperator
 POST /api/admin/keys/reseal
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls asOperator
     calls studioAuditLogStatements
 GET /api/me/export
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     refuses 403 if resolved.caller.kind !== "session"
@@ -162,7 +164,7 @@ GET /api/me/export
     calls download
     calls aloneIn
 GET /api/orgs/:orgId/export
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard refuseMcpTokenOnOrgRoute(caller) -> exits if tokenRefusal with 403
@@ -177,27 +179,41 @@ GET /api/orgs/:orgId/export
     calls refusedDownload
     calls download
 POST /api/me/terms
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     refuses 403 if resolved.caller.kind !== "session"
     test resolved.caller.kind !== "session" -> exits if resolved.caller.kind !== "session" with 403
+POST /api/password/forgot
+    runs m1 m2 m3 m4 m5 m6 m7
+    csrf refused
+    guard rateLimit(LIMITS.ip, studioDb)
+    refuses 403 if botCheckOn(c.env) && !(await passedBotCheck(c.env, c.req.raw.headers, new URL(c.req.url).origin))
+    guard rateLimit(LIMITS.address, studioDb)
+    guard rateLimit(LIMITS.addressDay, studioDb)
+    guard rateLimit(LIMITS.all, studioDb)
+POST /api/password/reset
+    runs m1 m2 m3 m4 m5 m6 m7
+    csrf refused
+    guard rateLimit(LIMITS.reset, studioDb)
+    calls setForgotten
+    refuses 403 if !finish
 POST /api/admin/deletions/finish
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls asOperator
     calls finishOpenDeletions
     calls recorded
 POST /api/auth/signup
-    runs m1 m2 m3 m4 m5 m15 m16
+    runs m1 m2 m3 m4 m5 m6 m17 m18
     csrf refused
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.signupIp, studioDb)
     calls createStudioBetterAuth
     guard signUpRefusal
     calls ensurePersonalDefaultOrg
 POST /api/auth/login
-    runs m1 m2 m3 m4 m5 m15 m16
+    runs m1 m2 m3 m4 m5 m6 m17 m18
     csrf refused
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.loginIp, studioDb)
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.loginAccount, studioDb)
@@ -205,36 +221,36 @@ POST /api/auth/login
     refuses 401 if !res.ok
     calls ensurePersonalDefaultOrg
 POST /api/auth/logout
-    runs m1 m2 m3 m4 m5 m15 m16
+    runs m1 m2 m3 m4 m5 m6 m17 m18
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok && !resolved.suspendedPerson with 401
     refuses 401 if !resolved.ok && !resolved.suspendedPerson
     calls createStudioBetterAuth
 GET /api/auth/methods
-    runs m1 m2 m3 m4 m5 m15 m16
+    runs m1 m2 m3 m4 m5 m6 m17 m18
     NO CHECK FOUND
 GET /api/auth/me
-    runs m1 m2 m3 m4 m5 m15 m16
+    runs m1 m2 m3 m4 m5 m6 m17 m18
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok && resolved.suspendedPerson with its own answer
     refuses 401 if !resolved.ok
     test resolved.caller.kind === "mcp_token" -> exits if resolved.caller.kind === "mcp_token" with its own answer
     calls ensurePersonalDefaultOrg
 POST /api/auth/sign-in/email
-    runs m1 m2 m3 m4 m5 m15 m16
+    runs m1 m2 m3 m4 m5 m6 m17 m18
     csrf refused
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.loginIp, studioDb)
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.loginAccount, studioDb)
 POST /api/auth/sign-up/email
-    runs m1 m2 m3 m4 m5 m15 m16
+    runs m1 m2 m3 m4 m5 m6 m17 m18
     csrf refused
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.signupIp, studioDb)
 ALL /api/auth/*
-    runs m1 m2 m3 m4 m5 m15 m16
+    runs m1 m2 m3 m4 m5 m6 m17 m18
     csrf refused
     calls createStudioBetterAuth
     calls ensurePersonalDefaultOrg
 POST /api/orgs
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -244,14 +260,14 @@ POST /api/orgs
     refuses limited.status if limited
     calls recordStudioAuditLog
 GET /api/orgs
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     test resolved.caller.kind === "session"
     calls ensurePersonalDefaultOrg
     test resolved.caller.kind === "mcp_token" -> no exit found on its result
 GET /api/orgs/:orgId
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard refuseMcpTokenOnOrgRoute(resolved.caller) -> exits if tokenRefusal with 403
@@ -260,7 +276,7 @@ GET /api/orgs/:orgId
     refuses 403 if !memberRow
     sql "SELECT org_id, user_id, role, created_at FROM studio_org_members WHERE org_id = ? ORDER BY created_at ASC" -> no exit found on its result
 GET /api/orgs/:orgId/members
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard refuseTokenOnMembersRoute(db, resolved.caller, "org.member.list", orgId, null, c.req.raw) -> exits if tokenRefusal with 403
@@ -271,7 +287,7 @@ GET /api/orgs/:orgId/members
     guard canManageOrg(callerMember.role) -> exits if !showEmail with 200
     sql `SELECT m.user_id, m.role, m.created_at, u."name" AS name, ${showEmail ? 'u."email"' : "NULL"} AS email FROM studio_org_members m LEFT JOIN "user" u ON u."id" = m.user_id WHERE m.org_id = ? ORDER BY m.created_at ASC, m.user_id ASC` -> no exit found on its result
 POST /api/orgs/:orgId/members
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -295,9 +311,11 @@ POST /api/orgs/:orgId/members
     guard auditMemberRefusal(db, resolved.caller, orgId, "org.member.add", targetUserId, refusal, { currentRole: existing.role, requestedRole: normalizedRole, callerRole: callerMember.role }, c.req.raw) [when existing && targetUserId && refusal]
     calls writeOrgInvite
     refuses invite.status if invite && "error" in invite
+    test resolved.caller.kind === "session" -> exits if ended && (ended.meta.changes ?? 0) > 0 with 401
+    refuses 401 if ended && (ended.meta.changes ?? 0) > 0
     refuses 403 if !invite
 DELETE /api/orgs/:orgId/invites/:inviteId
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -310,7 +328,7 @@ DELETE /api/orgs/:orgId/invites/:inviteId
     calls inviteCallerRoles
     guard callerStillAllowedSql(roles) -> exits if res.meta.changes === 0 with 200
 GET /api/me/invites
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard refuseTokenOnMyInvites(resolved.caller) -> exits if refusal || resolved.caller.kind !== "session" with 403
@@ -318,7 +336,7 @@ GET /api/me/invites
     test resolved.caller.kind !== "session" -> exits if refusal || resolved.caller.kind !== "session" with 403
     sql `SELECT i.id, i.org_id, o.name AS org_name, i.role, i.created_at, i.expires_at, u."name" AS invited_by_name FROM studio_org_invites i JOIN studio_orgs o ON o.id = i.org_id LEFT JOIN "user" u ON u."id" = i.invited_by WHERE i.email = ? AND i.status = 'pending' AND i.expires_at > ? AND NOT ${personSuspendedSql("i.invited_by")} AND NOT ${orgSuspendedSql("i.org_id")} AND NOT EXISTS (SELECT 1 FROM studio_org_members m WHERE m.org_id = i.org_id AND m.user_id = ?) ORDER BY i.created_at ASC, i.id ASC` -> no exit found on its result
 POST /api/me/invites/:inviteId/accept
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -330,7 +348,7 @@ POST /api/me/invites/:inviteId/accept
     calls recordStudioAuditLog
     sql "SELECT role, created_at FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> no exit found on its result
 POST /api/me/invites/:inviteId/decline
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -340,7 +358,7 @@ POST /api/me/invites/:inviteId/decline
     refuses miss.status if !declined
     calls recordStudioAuditLog
 PATCH /api/orgs/:orgId/members/:userId
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -361,7 +379,7 @@ PATCH /api/orgs/:orgId/members/:userId
     refuses refusal.status if refusal
     guard auditMemberRefusal(db, resolved.caller, orgId, "org.member.update_role", targetUserId, refusal, { currentRole: target.role, requestedRole: normalizedRole, callerRole: callerMember.role }, c.req.raw) [when refusal]
 DELETE /api/orgs/:orgId/members/:userId
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -380,7 +398,7 @@ DELETE /api/orgs/:orgId/members/:userId
     guard auditMemberRefusal(db, resolved.caller, orgId, "org.member.remove", targetUserId, removal.refusal, { currentRole: target.role, callerRole: callerMember.role }, c.req.raw) [when removal.refusal]
     calls closeRemovedMemberSockets
 POST /api/orgs/:orgId/mcp-tokens
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -398,10 +416,10 @@ POST /api/orgs/:orgId/mcp-tokens
     refuses 403 if projectRow.org_id !== orgId
     refuses limited.status if limited
     calls studioAuditLogStatements
-    sql "UPDATE studio_mcp_tokens SET revoked_at = ?1 WHERE id = ?2 AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ?3 AND user_id = ?4)" -> exits if (written.at(-1)?.meta.changes ?? 0) > 0 with 403
+    sql `UPDATE studio_mcp_tokens SET revoked_at = ?1 WHERE id = ?2 AND (NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ?3 AND user_id = ?4) OR ${SESSION_OVER("?5")})` -> exits if (written.at(-1)?.meta.changes ?? 0) > 0 with 403
     refuses 403 if (written.at(-1)?.meta.changes ?? 0) > 0
 DELETE /api/orgs/:orgId/mcp-tokens/:tokenId
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -414,7 +432,7 @@ DELETE /api/orgs/:orgId/mcp-tokens/:tokenId
     calls revokeMcpTokenRow
     refuses result.status if "status" in result
 GET /api/orgs/:orgId/mcp-tokens
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard refuseMcpTokenOnOrgRoute(resolved.caller) -> exits if tokenRefusal with 403
@@ -425,7 +443,7 @@ GET /api/orgs/:orgId/mcp-tokens
     refuses its own answer if !callerMember || !canManageOrg(callerMember.role)
     guard canManageOrg(callerMember.role) -> exits if !callerMember || !canManageOrg(callerMember.role) with its own answer
 PATCH /api/orgs/:orgId/mcp-tokens/:tokenId
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -442,7 +460,7 @@ PATCH /api/orgs/:orgId/mcp-tokens/:tokenId
     calls writeMcpTokenScopes
     refuses miss.status if miss
 POST /api/orgs/:orgId/projects
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -457,7 +475,7 @@ POST /api/orgs/:orgId/projects
     refuses claim.refusal.status if claim.changes !== 1 [when !existing]
     refuses claim.refusal.status if !holder && claim.refusal [when !existing && claim.changes !== 1]
 DELETE /api/orgs/:orgId
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -465,13 +483,13 @@ DELETE /api/orgs/:orgId
     refuses 403 if tokenRefusal
     calls deleteOrganization
 GET /api/orgs/:orgId/audit-log
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls handleGetOrgAuditLogs
 GET /api/orgs/:orgId/audit-logs
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls handleGetOrgAuditLogs
 PATCH /api/projects/:project
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -481,7 +499,7 @@ PATCH /api/projects/:project
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", (parsedBody.success ? parsedBody.data.orgId : undefined) ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "edit") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 DELETE /api/projects/:project
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -493,57 +511,58 @@ DELETE /api/projects/:project
     refuses 403 if !canManageOrg(authz.role)
     guard canManageOrg(authz.role) -> exits if !canManageOrg(authz.role) with 403
 GET /api/push/public-key
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls personOf
 POST /api/orgs/:orgId/push/subscriptions
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls memberOf
     guard pushRateLimited(db, c.env as unknown as Record<string, unknown>, PUSH_RATE_LIMITS.subscribe, member.userId) -> exits if wait !== null with wait
     calls upsertPushSubscription
+    refuses 401 if (ended.meta.changes ?? 0) > 0
 GET /api/orgs/:orgId/push/subscriptions
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls memberOf
 DELETE /api/orgs/:orgId/push/subscriptions
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls memberOf
     guard pushRateLimited(db, c.env as unknown as Record<string, unknown>, PUSH_RATE_LIMITS.delete, member.userId) -> exits if wait !== null with wait
 DELETE /api/orgs/:orgId/push/subscriptions/:id
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls memberOf
     guard pushRateLimited(db, c.env as unknown as Record<string, unknown>, PUSH_RATE_LIMITS.delete, member.userId) -> exits if wait !== null with wait
 POST /mcp
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleStudioMcp
 POST /api/mcp
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleStudioMcp
 GET /mcp
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls mcpMethodNotAllowed
 DELETE /mcp
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls mcpMethodNotAllowed
 GET /api/mcp
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls mcpMethodNotAllowed
 DELETE /api/mcp
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls mcpMethodNotAllowed
 GET /api/catalog
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     NO CHECK FOUND
 GET /api/templates
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     NO CHECK FOUND
 GET /api/projects
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     test resolved.caller.kind === "mcp_token" -> exits if resolved.caller.kind === "mcp_token" with 200
@@ -552,7 +571,7 @@ GET /api/projects
     sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> exits if !memberRow with 403 [when requestedOrgId]
     refuses 403 if !memberRow [when requestedOrgId]
 POST /api/projects
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -560,31 +579,31 @@ POST /api/projects
     calls chooseSessionCreateOrg
     refuses chosen.status if !chosen.ok [when not (resolved.caller.kind === "mcp_token")]
 GET /api/projects/:project
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 GET /api/projects/:project/revisions
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 GET /api/projects/:project/revisions/:revision
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 GET /api/projects/:project/diff
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 POST /api/projects/:project/revert
-    runs m1 m2 m3 m4 m5 m6
+    runs m1 m2 m3 m4 m5 m6 m8
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -594,13 +613,13 @@ POST /api/projects/:project/revert
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "revert", target: String(parsedBody.data.targetRevision), ...revertBinding}, parsedBody.data.approvalId) -> exits if revertGate with its own answer
     test resolved.caller.kind === "mcp_token" -> no exit found on its result
 GET /api/projects/:project/export
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 POST /api/projects/:project/import
-    runs m1 m2 m3 m4 m5 m7
+    runs m1 m2 m3 m4 m5 m6 m9
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -610,13 +629,13 @@ POST /api/projects/:project/import
     test resolved.caller.kind === "mcp_token" -> exits if resolved.caller.kind === "mcp_token" with { code: "VALIDATION_FAILED", issues: parsedBundle.errors }
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "import", target: approved.mode, blueprintRev: approvedRevision, planFingerprint: await sha256Hex(JSON.stringify(parsedBody.data.templateId !== undefined ? { bundle: parsedBody.data.bundle, templateId: parsedBody.data.templateId } : parsedBody.data.bundle)), summary: { mode: approved.mode, ...(parsedBody.data.templateId !== undefined ? { templateId: parsedBody.data.templateId } : {}), fromRevision: approvedRevision, importedSemanticHash: parsedBundle.semanticHash, ...(await describeChange(c.env.STUDIO_DB, project, diff, from, parsedBundle.state)), diff: summarizeSemanticDiff(diff)}}, parsedBody.data.approvalId) -> exits if importGate with its own answer [when resolved.caller.kind === "mcp_token"]
 GET /api/projects/:project/snapshots
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 GET /api/projects/:project/ws
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard checkWebSocketOrigin(c.req.raw, allowedOriginsFromEnv(c.env)) -> exits if wsOriginRefusal with its own answer
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -624,7 +643,7 @@ GET /api/projects/:project/ws
     refuses authz.status if !authz.ok
     test resolved.caller.kind === "mcp_token"
 POST /api/projects/:project/ops
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -635,21 +654,21 @@ POST /api/projects/:project/ops
     refuses 403 if isAgentCaller && effectiveMode === "apply"
     refuses 403 if risk.risky [when isAgentCaller && effectiveMode === "apply"]
 POST /api/projects/:project/integrations/import/preview
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleIntegrationImport
 POST /api/projects/:project/integrations/import/proposal
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleIntegrationImport
 GET /api/projects/:project/proposals
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 POST /api/projects/:project/proposals
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -657,7 +676,7 @@ POST /api/projects/:project/proposals
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
 POST /api/projects/:project/proposals/:proposalId/accept
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -670,7 +689,7 @@ POST /api/projects/:project/proposals/:proposalId/accept
     guard phoneAcceptRefusal({ db: c.env.STUDIO_DB, request: c.req.raw, orgId: authz.orgId, project, actor: resolved.caller.author, blueprint: getBlueprintStub(c.env, project), proposalId}) -> exits if fromPhone with 403
     refuses 403 if fromPhone
 POST /api/projects/:project/proposals/:proposalId/reject
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -681,25 +700,26 @@ POST /api/projects/:project/proposals/:proposalId/reject
     guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "mutate", c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 GET /api/projects/:project/approvals
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 POST /api/projects/:project/approvals/:approvalId/approve
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleApprovalDecision
 POST /api/projects/:project/approvals/:approvalId/reject
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleApprovalDecision
 GET /api/projects/:project/activity
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls seesPrivateDetails
     test input.type === "agent" -> no exit found on its result
     test effectiveType === "agent" -> no exit found on its result
     test effectiveType === "agent" -> no exit found on its result
@@ -711,7 +731,7 @@ GET /api/projects/:project/activity
     test lower === "agent" -> exits if lower === "agents" || lower === "agent" with its own answer [when authorFilter && authorFilter.toLowerCase() !== "all"]
     test ev.actor.type === "agent" -> returned [when authorFilter && authorFilter.toLowerCase() !== "all" && lower === "agents" || lower === "agent"]
 POST /api/projects/:project/build
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -719,19 +739,19 @@ POST /api/projects/:project/build
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
 GET /api/projects/:project/build
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 GET /api/projects/:project/secrets
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 POST /api/projects/:project/secrets
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -753,7 +773,7 @@ POST /api/projects/:project/secrets
     calls writeSecretRefs
     refuses bind.status if !bind.ok [when data.bindTarget]
 DELETE /api/projects/:project/secrets/:ref
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -768,21 +788,21 @@ DELETE /api/projects/:project/secrets/:ref
     calls writeSecretRefs
     refuses unbind.status if !unbind.ok [when c.req.query("unbind") === "true" && uses.length > 0]
 GET /api/connections/oauth/:app/start
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls handleOAuthStart
 POST /api/projects/:project/connections/oauth/:app/start
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleOAuthStart
 GET /api/connections/oauth/:app/callback
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls handleOAuthCallback
 POST /api/connections/oauth/:app/callback
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleOAuthCallback
 GET /api/orgs/:orgId/oauth-clients
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "read") -> exits if !authz.ok with authz.status
@@ -790,21 +810,21 @@ GET /api/orgs/:orgId/oauth-clients
     test authz.role === "owner" -> no exit found on its result
     test authz.role === "admin" -> no exit found on its result
 PUT /api/orgs/:orgId/oauth-clients/:app
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls changer
 DELETE /api/orgs/:orgId/oauth-clients/:app
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls changer
 GET /api/projects/:project/connections
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 POST /api/projects/:project/connections
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -825,7 +845,7 @@ POST /api/projects/:project/connections
     calls writeSecretRefs
     refuses bind.status if !bind.ok [when data.bindTarget]
 POST /api/projects/:project/connections/:ref/test
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -835,7 +855,7 @@ POST /api/projects/:project/connections/:ref/test
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 POST /api/projects/:project/connections/:ref/reauthorize
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -852,7 +872,7 @@ POST /api/projects/:project/connections/:ref/reauthorize
     refuses refusal.status if refusal
     guard signInNameRefusal(held, ref) -> exits if unnamed with 422
 DELETE /api/projects/:project/connections/:ref
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -863,7 +883,7 @@ DELETE /api/projects/:project/connections/:ref
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
 POST /api/projects/:project/connections/requests
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -873,20 +893,20 @@ POST /api/projects/:project/connections/requests
     guard claimProject(db, project, authz.orgId, { env: c.env, person: resolved.caller.userId }) -> exits if unclaimed with unclaimed.status [when not (authz.exists)]
     refuses unclaimed.status if unclaimed
 POST /api/projects/:project/telemetry/webhook
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf NOT CHECKED
     calls reporterOf
     guard verifyTelemetryWebhook(rawBody, signatureHeader, secret) -> returned
     refuses 403 if reporter === "suspended"
     refuses 401 if !reporter
 GET /api/projects/:project/telemetry/events
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 POST /api/projects/:project/telemetry/reconcile
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -895,7 +915,7 @@ POST /api/projects/:project/telemetry/reconcile
     calls heldProject
     calls secretsToCallApp
 POST /api/projects/:project/workflows/:workflowId/nodes/:nodeId/test-step
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -908,21 +928,21 @@ POST /api/projects/:project/workflows/:workflowId/nodes/:nodeId/test-step
     refuses previewRes.status as 400 | 401 | 403 | 422 if previewRes.status !== 200
     calls recordStudioAuditLog
 POST /api/projects/:project/workflows/:workflowId/runs
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleExecuteWorkflowRun
 POST /api/projects/:project/workflows/:workflowId/run
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleExecuteWorkflowRun
 GET /api/projects/:project/runs
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 POST /api/projects/:project/runs/prune
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -931,19 +951,19 @@ POST /api/projects/:project/runs/prune
     guard refuseNonPlatformOperator(c.env, resolved.caller) -> exits if pruneRefusal with 403
     refuses 403 if pruneRefusal
 GET /api/projects/:project/runs/:runId
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 GET /api/projects/:project/workflows/:workflowId/pins
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 PUT /api/projects/:project/workflows/:workflowId/nodes/:nodeId/pin
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -951,7 +971,7 @@ PUT /api/projects/:project/workflows/:workflowId/nodes/:nodeId/pin
     refuses authz.status if !authz.ok
     calls heldProject
 DELETE /api/projects/:project/workflows/:workflowId/nodes/:nodeId/pin
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -959,7 +979,7 @@ DELETE /api/projects/:project/workflows/:workflowId/nodes/:nodeId/pin
     refuses authz.status if !authz.ok
     calls heldProject
 POST /api/projects/:project/runs/:runId/rerun
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -971,7 +991,7 @@ POST /api/projects/:project/runs/:runId/rerun
     refuses workerRes.status as 400 | 401 | 404 | 422 if workerRes.status !== 200
     calls recordStudioAuditLog
 POST /api/orgs/:orgId/cloudflare-tokens
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -979,19 +999,19 @@ POST /api/orgs/:orgId/cloudflare-tokens
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
 GET /api/orgs/:orgId/cloudflare-tokens
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "read") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 GET /api/orgs/:orgId/cloudflare-tokens/:tokenRef/audit
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "read") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 DELETE /api/orgs/:orgId/cloudflare-tokens/:tokenRef
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -999,13 +1019,13 @@ DELETE /api/orgs/:orgId/cloudflare-tokens/:tokenRef
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
 GET /api/orgs/:orgId/cloudflare-tokens/template-url
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "read") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 POST /api/orgs/:orgId/cloudflare-tokens/funnel-event
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1015,13 +1035,13 @@ POST /api/orgs/:orgId/cloudflare-tokens/funnel-event
     guard refuseOtherOrgProject(db, orgId, parsed.data.projectId) -> exits if refusal with refusal.status [when parsed.data.projectId]
     refuses refusal.status if refusal [when parsed.data.projectId]
 GET /api/orgs/:orgId/cloudflare-tokens/funnel-events
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "read") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 POST /api/orgs/:orgId/onboarding-events
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1031,13 +1051,13 @@ POST /api/orgs/:orgId/onboarding-events
     guard refuseOtherOrgProject(db, orgId, namedProject) -> exits if refusal with refusal.status [when namedProject]
     refuses refusal.status if refusal [when namedProject]
 GET /api/orgs/:orgId/onboarding-events
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "read") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 POST /api/onboarding/events
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1050,13 +1070,13 @@ POST /api/onboarding/events
     refuses 403 if (projectRow && projectRow.org_id !== orgId) || (resolved.caller.kind === "mcp_token" && eventProjectId !== resolved.caller.projectId) [when eventProjectId]
     test resolved.caller.kind === "mcp_token" -> exits if (projectRow && projectRow.org_id !== orgId) || (resolved.caller.kind === "mcp_token" && eventProjectId !== resolved.caller.projectId) with 403 [when eventProjectId]
 GET /api/admin/onboarding-funnel
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard refuseNonPlatformOperator(c.env, resolved.caller) -> exits if operatorRefusal with 403
     refuses 403 if operatorRefusal
 POST /api/admin/beta-cohort/provision
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1065,13 +1085,13 @@ POST /api/admin/beta-cohort/provision
     refuses outcome.status if !outcome.ok
     calls recordStudioAuditLog
 GET /api/admin/beta-metrics
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard refuseNonPlatformOperator(c.env, resolved.caller) -> exits if operatorRefusal with 403
     refuses 403 if operatorRefusal
 POST /api/orgs/:orgId/cloudflare-tokens/verify-and-save
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1087,7 +1107,7 @@ POST /api/orgs/:orgId/cloudflare-tokens/verify-and-save
     calls completeTokenConnection
     calls discardedWhileChecked
 POST /api/orgs/:orgId/cloudflare-tokens/:tokenRef/recheck
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1103,7 +1123,7 @@ POST /api/orgs/:orgId/cloudflare-tokens/:tokenRef/recheck
     calls completeTokenConnection
     calls discardedWhileChecked
 POST /api/orgs/:orgId/cloudflare-sign-in/start
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1111,21 +1131,21 @@ POST /api/orgs/:orgId/cloudflare-sign-in/start
     refuses refused.status if refused
     calls auditSignIn
 GET /api/cloudflare/sign-in/callback
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with its own answer
     calls auditSignIn
     test caller.kind !== "session" -> exits if caller.kind !== "session" || caller.userId !== signIn.user_id || caller.sessionId !== signIn.session_id with its own answer
     guard cloudflareConnectRefusal(db, caller, orgId, signIn.project_id) -> exits if refused with its own answer
     calls refusedMeanwhile
 GET /api/cloudflare/sign-in/:tokenRef
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     calls unfinishedSignIn
     guard cloudflareConnectRefusal(db, resolved.caller, pending.orgId, pending.choice.projectId) -> exits if refused with refused.status
     refuses refused.status if refused
 POST /api/cloudflare/sign-in/:tokenRef/account
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1138,7 +1158,7 @@ POST /api/cloudflare/sign-in/:tokenRef/account
     refuses refusedNow.status if refusedNow
     calls completeTokenConnection
 POST /api/orgs/:orgId/connected-projects
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1147,19 +1167,19 @@ POST /api/orgs/:orgId/connected-projects
     calls connectedProjectAudit
     calls checkConnectedProjectBaseUrl
 GET /api/orgs/:orgId/connected-projects
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "read") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 GET /api/orgs/:orgId/connected-projects/:id
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "read") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 PATCH /api/orgs/:orgId/connected-projects/:id
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1167,7 +1187,7 @@ PATCH /api/orgs/:orgId/connected-projects/:id
     refuses authz.status if !authz.ok
     calls connectedProjectAudit
 DELETE /api/orgs/:orgId/connected-projects/:id
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1175,26 +1195,26 @@ DELETE /api/orgs/:orgId/connected-projects/:id
     refuses authz.status if !authz.ok
     calls connectedProjectAudit
 GET /api/orgs/:orgId/connected-projects/:id/overview
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeOrgTokenCustody(db, caller, orgId, "connect") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     calls connectedProjectAudit
 GET /api/orgs/:orgId/environments
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "read") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 GET /api/projects/:project/environments
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 POST /api/projects/:project/environments/:envName/plan
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1204,13 +1224,13 @@ POST /api/projects/:project/environments/:envName/plan
     refuses ctx.status if !ctx.ok
     calls recordStudioAuditLog
 GET /api/projects/:project/environments/:envName/upgrades
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id"), "read") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 POST /api/projects/:project/environments/:envName/deploy
-    runs m1 m2 m3 m4 m5 m8
+    runs m1 m2 m3 m4 m5 m6 m10
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1226,7 +1246,7 @@ POST /api/projects/:project/environments/:envName/deploy
     refuses generated.status if !generated.ok [when generateSecrets.length > 0]
     calls executeEnvironmentDeployment
 POST /api/projects/:project/environments/:envName/promote
-    runs m1 m2 m3 m4 m5 m9
+    runs m1 m2 m3 m4 m5 m6 m11
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1239,13 +1259,13 @@ POST /api/projects/:project/environments/:envName/promote
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote", env: envName, blueprintRev: ctx.current.revision, planFingerprint: await computePlanFingerprint({ envName, action: ctx.plan.action, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, revision: ctx.current.revision, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}), ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}), extra: { accountId: ctx.envRecord.target.accountId, ...secretsFromPreview(ctx.plan), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})}}), summary: { accountId: ctx.envRecord.target.accountId, accountName: ctx.envRecord.accountName, planAction: ctx.plan.action, promotedFromEnv: "preview", ...secretsFromPreview(ctx.plan), revision: ctx.current.revision, deployedRev: ctx.envRecord.deployedRev, buildHash: ctx.buildHash, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, destructiveWarnings: ctx.plan.d1.destructiveWarnings.length, confirmDestructive: bodyData?.confirmDestructive === true, ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(ctx.upgradeBaseline, ctx.nextLock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData?.approvalId) -> exits if promoteGate with its own answer
     calls executeEnvironmentDeployment
 GET /api/projects/:project/environments/:envName/deployments
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 POST /api/admin/sandboxes/prune
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1253,26 +1273,26 @@ POST /api/admin/sandboxes/prune
     refuses 403 if operatorRefusal
     calls pruneExpiredSandboxes
 GET /api/projects/:project/sandbox
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 GET /api/projects/:project/test-data
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 GET /api/projects/:project/sandbox/app/data
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard authorizeSandboxAppRead(c) -> exits if !access.ok with its own answer
 GET /api/projects/:project/sandbox/app/data/:entity
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard authorizeSandboxAppRead(c) -> exits if !access.ok with its own answer
     refuses (answer.status >= 400 && answer.status < 600 ? answer.status : 502) as 502 if !answer.ok
 POST /api/projects/:project/sandbox/deploy
-    runs m1 m2 m3 m4 m5 m11 m13
+    runs m1 m2 m3 m4 m5 m6 m13 m15
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1287,7 +1307,7 @@ POST /api/projects/:project/sandbox/deploy
     calls applyPreviewDataSchema
     calls recordStudioAuditLog
 POST /api/projects/:project/sandbox/promote-to-byoc
-    runs m1 m2 m3 m4 m5 m12
+    runs m1 m2 m3 m4 m5 m6 m14
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1307,7 +1327,7 @@ POST /api/projects/:project/sandbox/promote-to-byoc
     guard refuseChangedMove(c.req.raw, move, "production", prodCtx) -> exits if changedProduction with its own answer [when bodyData?.deployProduction]
     calls recordStudioAuditLog
 POST /api/projects/:project/environments/:envName/check-drift
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1315,7 +1335,7 @@ POST /api/projects/:project/environments/:envName/check-drift
     refuses authz.status if !authz.ok
     guard simulationHookRefusal(c.env, rawBody) -> exits if hookRefused with 400
 POST /api/projects/:project/environments/:envName/rollback
-    runs m1 m2 m3 m4 m5 m10 m14
+    runs m1 m2 m3 m4 m5 m6 m12 m16
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1343,100 +1363,100 @@ POST /api/projects/:project/environments/:envName/rollback
     calls failRealDeploy
     calls recordOnEnvironment
 GET /api/projects/:project/environments/:envName/data/workspaces
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     calls forwardToWorkerDataBrowser
 GET /api/projects/:project/environments/:envName/data/tables
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     calls forwardToWorkerDataBrowser
 GET /api/projects/:project/environments/:envName/data/tables/:tableName/rows
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     calls forwardToWorkerDataBrowser
 POST /api/projects/:project/environments/:envName/data/tables/:tableName/rows
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleStudioDataBrowserWrite
 PATCH /api/projects/:project/environments/:envName/data/tables/:tableName/rows
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleStudioDataBrowserWrite
 PATCH /api/projects/:project/environments/:envName/data/tables/:tableName/rows/:rowId
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleStudioDataBrowserWrite
 PUT /api/projects/:project/environments/:envName/data/tables/:tableName/rows
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleStudioDataBrowserWrite
 PUT /api/projects/:project/environments/:envName/data/tables/:tableName/rows/:rowId
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleStudioDataBrowserWrite
 DELETE /api/projects/:project/environments/:envName/data/tables/:tableName/rows
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleStudioDataBrowserWrite
 DELETE /api/projects/:project/environments/:envName/data/tables/:tableName/rows/:rowId
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleStudioDataBrowserWrite
 GET /api/projects/:project/environments/:envName/ledger
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls handleStudioLedgerRead
 POST /api/projects/:project/environments/:envName/ledger
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard handleStudioLedgerWriteRefusal
 PATCH /api/projects/:project/environments/:envName/ledger
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard handleStudioLedgerWriteRefusal
 PUT /api/projects/:project/environments/:envName/ledger
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard handleStudioLedgerWriteRefusal
 DELETE /api/projects/:project/environments/:envName/ledger
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard handleStudioLedgerWriteRefusal
 GET /api/projects/:project/environments/:envName/data/ledger
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls handleStudioLedgerRead
 POST /api/projects/:project/environments/:envName/data/ledger
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard handleStudioLedgerWriteRefusal
 PATCH /api/projects/:project/environments/:envName/data/ledger
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard handleStudioLedgerWriteRefusal
 PUT /api/projects/:project/environments/:envName/data/ledger
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard handleStudioLedgerWriteRefusal
 DELETE /api/projects/:project/environments/:envName/data/ledger
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard handleStudioLedgerWriteRefusal
 GET /api/projects/:project/environments/:envName/data/audit-log
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 POST /api/projects/:project/environments/:envName/data/seed
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1447,72 +1467,72 @@ POST /api/projects/:project/environments/:envName/data/seed
     calls applyPreviewDataSchema
     calls recordStudioAuditLog
 GET /api/projects/:project/environments/:envName/logs
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls handleStudioLogsRead
 POST /api/projects/:project/environments/:envName/logs
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleStudioLogsIngest
 GET /api/projects/:project/environments/:envName/data/logs
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls handleStudioLogsRead
 POST /api/projects/:project/environments/:envName/data/logs
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleStudioLogsIngest
 GET /api/projects/:project/environments/:envName/health
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls handleStudioHealthRead
 POST /api/projects/:project/environments/:envName/health
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleStudioHealthSeed
 GET /api/projects/:project/environments/:envName/health/seed
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls handleStudioHealthRead
 POST /api/projects/:project/environments/:envName/health/seed
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleStudioHealthSeed
 GET /api/projects/:project/environments/:envName/metrics
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls handleStudioHealthRead
 POST /api/projects/:project/environments/:envName/metrics
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleStudioHealthSeed
 GET /api/projects/:project/openapi.json
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     refuses revRes.status as 404 if revRes.status !== 200 [when revParam !== undefined && revParam.trim() !== ""]
 GET /api/projects/:project/audit-logs
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls handleGetProjectAuditLogs
 GET /api/projects/:project/audit-log
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     calls handleGetProjectAuditLogs
 GET /api/projects/:project/settings/retention
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
 PUT /api/projects/:project/settings/retention
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleUpdateProjectRetentionSettings
 PATCH /api/projects/:project/settings/retention
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     calls handleUpdateProjectRetentionSettings
 GET /api/projects/:project/environment-repair
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     guard authorizeOwner(c) -> exits if found instanceof Response with its own answer
 POST /api/projects/:project/environment-repair
-    runs m1 m2 m3 m4 m5
+    runs m1 m2 m3 m4 m5 m6
     csrf refused
     guard authorizeOwner(c) -> exits if found instanceof Response with its own answer
     calls studioAuditLogStatements
@@ -1699,6 +1719,7 @@ countOrgOwners
 createStudioBetterAuth
     guard requireStudioSecret("BETTER_AUTH_SECRET", env.BETTER_AUTH_SECRET) -> no exit found on its result
     calls signUpGate
+    calls passwordRules
 decideApprovalRequest
     refuses its own answer if current === "expired"
 deleteOneStatement
@@ -1837,11 +1858,13 @@ handleGetOrgAuditLogs
     refuses 403 if tokenRefusal
     sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> exits if !callerMember with 403
     refuses 403 if !callerMember
+    calls seesPrivateDetails
 handleGetProjectAuditLogs
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls seesPrivateDetails
 handleIntegrationImport
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1995,6 +2018,9 @@ organizationsOf
     test o.role === "owner" -> returned
 orgsOf
     sql "SELECT org_id FROM studio_org_members WHERE user_id = ?" -> returned [when not (target.kind === "organization")]
+passwordRules
+    refuses a throw if !tries.allowed
+    refuses a throw if dropped.meta.changes
 personFile
     calls fieldsOf
     calls longList
@@ -2155,9 +2181,14 @@ rollbackTargetRefusal
     body 495a4d95
 secretsToCallApp
     calls heldProjectId
+seesPrivateDetails
+    test caller.kind === "session" -> returned
+    guard canManageOrg(role) -> returned
 sessionReviewerRefusal
     body 78295bbf
     test caller.kind === "session" -> exits if caller.kind === "session" with its own answer
+setForgotten
+    calls recordStudioAuditLog
 settleApprovalLease
     calls releaseApproval
 signInNameRefusal

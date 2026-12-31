@@ -3,7 +3,7 @@
 //
 // Every row here has no effect any more: whoever reads the table already leaves it out. A row whose end somebody may still
 // be told about (an expired session, a sign-in at another service) stays a day longer. Not here, because they are kept on
-// purpose: audit logs, invitations to an organization, and suspensions.
+// purpose: audit logs and suspensions.
 //
 // It deletes in small steps, so that no single statement holds the database. What does not fit in one run goes the next
 // day, and running it twice, or at the same time, does nothing more.
@@ -19,6 +19,8 @@ import { goneUses, oldDays } from "./usage-limits.ts";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
+/** Story 16.9: an invitation to an organization that ended stays this long, so that its people can still be told what became of it. */
+const INVITATION_DAYS = 30;
 const ROWS_PER_STEP = 500;
 const ROUNDS = 20;
 /** Organizations whose unfinished Cloudflare connections are ended, and deleted projects that are tried again, in one run. */
@@ -38,11 +40,18 @@ interface Over {
 function whatIsOver(nowMs: number): Record<string, Over> {
   const now = new Date(nowMs).toISOString();
   const yesterday = new Date(nowMs - DAY_MS).toISOString();
+  const monthAgo = new Date(nowMs - INVITATION_DAYS * DAY_MS).toISOString();
   // Better Auth's dates are ISO texts. A number would sort before every text, so it is left alone.
   const ended = `typeof("expiresAt") = 'text' AND "expiresAt" < ?`;
   return {
     signUpCodes: { table: "studio_sign_up_codes", where: "expires_at <= ?", binds: [now] },
     signUpList: { table: "studio_sign_up_list", where: "expires_at <= ?", binds: [now] },
+    // Answered or withdrawn, or run out. One that was sent again has a new end.
+    invitations: {
+      table: "studio_org_invites",
+      where: "CASE status WHEN 'pending' THEN expires_at ELSE COALESCE(responded_at, expires_at) END < ?",
+      binds: [monthAgo],
+    },
     usesOfOldDays: { table: "studio_limit_uses", ...oldDays(nowMs) },
     usesOfGoneThings: { table: "studio_limit_uses", ...goneUses(nowMs) },
     // The longest window is a day (packages/sdk/src/rate-limit.ts), so one that began two days ago counts nothing.

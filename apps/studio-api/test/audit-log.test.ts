@@ -400,9 +400,20 @@ describe("Story 8.2 — Immutable Audit Log & All 8 Privileged Action Categories
       expect(row.ts).toBeTruthy();
       expect(row.org_id).toBe(orgId);
       expect(row.actor).toMatch(/^(user|agent|system):/);
-      expect(row.ip_hash).toMatch(/^sha256:[0-9a-f]{16}$/);
       expect(() => JSON.parse(row.metadata_json)).not.toThrow();
     }
+
+    // Story 16.9: an entry that got its request has the code of the address, made with Studio's secret; the rest have the default.
+    for (const row of rows) expect(row.ip_hash, row.action).toMatch(/^(keyed:[0-9a-f]{16}|sha256:local)$/);
+    const withAddress = new Set(rows.filter((row) => row.ip_hash.startsWith("keyed:")).map((row) => row.action));
+    expect([...withAddress].sort()).toEqual([
+      "connection.delete",
+      "connection.reauthorize",
+      "connection.upsert",
+      "org.mcp_token.revoke",
+      "project.retention_settings.update",
+      "secret.upsert",
+    ]);
 
     // Verify GET /api/projects/:project/audit-logs and GET /api/orgs/:orgId/audit-logs
     const projAuditRes = await studioReq(`/api/projects/${project}/audit-logs`);

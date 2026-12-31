@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import type { ProposalRecord, ProposalStatus } from "@tangebricks/blueprint";
 import { queryRunHistory } from "@tangebricks/telemetry";
+import { seesPrivateDetails, withoutPrivateDetails } from "../audit-details.ts";
 import { authorizeProjectAccess, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { RevisionHistoryPayload, StudioApiEnv } from "../blueprint-do.ts";
@@ -88,6 +89,7 @@ export function createActivityRoutes() {
       return Number.isFinite(parsed) ? new Date(parsed).toISOString() : trimmed;
     };
 
+    const privateDetails = seesPrivateDetails(resolved.caller, authz.role);
     const tokenClientsById = new Map<string, string>();
     try {
       const tokenRows = await db
@@ -108,8 +110,10 @@ export function createActivityRoutes() {
       const effectiveType: "human" | "agent" = isAgent ? "agent" : "human";
       const displayId =
         effectiveType === "agent" ? (rawId.startsWith("agent:") ? rawId : `agent:${rawId}`) : rawId.startsWith("user:") ? rawId : `user:${rawId}`;
-      const inferredClient =
+      const client =
         input.client ?? tokenClientsById.get(rawId) ?? (effectiveType === "agent" && rawId.startsWith("agent:") ? rawId.slice("agent:".length) : undefined);
+      // The author filter below compares with this too, so it finds nothing that is not shown.
+      const inferredClient = privateDetails ? client : withoutPrivateDetails(client);
       return {
         type: effectiveType,
         id: rawId,
@@ -264,6 +268,7 @@ export function createActivityRoutes() {
           details = {};
         }
       }
+      if (!privateDetails) details = withoutPrivateDetails(details);
       const actor = formatActivityActor({
         type: row.actor_type === "agent" ? "agent" : "human",
         id: row.actor_id,

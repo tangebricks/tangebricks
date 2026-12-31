@@ -302,9 +302,12 @@ export function passwordOnce(database: Database): Database {
       update: async (input: { model: string; where: Array<{ field: string; value: unknown }>; update: Record<string, unknown> }) => {
         if (input.model !== "account" || !input.update.password) return inner.update(input);
         const id = input.where.find((clause) => clause.field === "id")?.value;
-        const written = await inner.updateMany({ ...input, where: [...input.where, { field: "password", value: seen.get(id) ?? "" }] });
-        if (Number(written) !== 1) throw new APIError("CONFLICT", { code: "PASSWORD_CHANGED", message: "The password was changed meanwhile. Sign in again." });
-        return inner.findOne({ model: "account", where: [{ field: "id", value: id }] });
+        await inner.updateMany({ ...input, where: [...input.where, { field: "password", value: seen.get(id) ?? "" }] });
+        // Asks the row and not a count, which not every driver gives. The new hash has a salt of its own.
+        const now = (await inner.findOne({ model: "account", where: [{ field: "id", value: id }] })) as Record<string, unknown> | null;
+        if (now?.password !== input.update.password)
+          throw new APIError("CONFLICT", { code: "PASSWORD_CHANGED", message: "The password was changed meanwhile. Sign in again." });
+        return now;
       },
       transaction: (callback) => inner.transaction((trx) => callback(wrap(trx as Adapter))),
     });
