@@ -8,14 +8,14 @@
   "scored": {
     "session": "the whole invoices project (workspaces, wallet, entities)",
     "toolCalls": 4,
-    "conversationTokens": 3486,
-    "modelVisibleTokens": 3078,
-    "firstPartySourceTokens": 83752,
-    "generatedFilesOnlyTokens": 22754,
-    "ratioPercent": 4.2,
+    "conversationTokens": 3483,
+    "modelVisibleTokens": 3075,
+    "firstPartySourceTokens": 85338,
+    "generatedFilesOnlyTokens": 22752,
+    "ratioPercent": 4.1,
     "ratioAgainstGeneratedFilesOnlyPercent": 15.3,
-    "modelVisibleRatioPercent": 3.7,
-    "projectHash": "e1f76e0cbfa2d6b63367cdb0b32c4666b90430162f9d269394ed43c7a309c587",
+    "modelVisibleRatioPercent": 3.6,
+    "projectHash": "faadecbbc49d92b6b1968180f8def09d0640d02ff899d75b33233f6e56e90e12",
     "files": 19,
     "byMessage": [
       {
@@ -51,7 +51,7 @@
       {
         "what": "tools/call build_project",
         "requestTokens": 33,
-        "responseTokens": 114
+        "responseTokens": 111
       }
     ],
     "sourceByFile": [
@@ -176,20 +176,28 @@
         "tokens": 3172
       },
       {
+        "path": "bricks/dynamic-entities/src/create-record-step.ts",
+        "tokens": 1193
+      },
+      {
         "path": "bricks/dynamic-entities/src/index.ts",
-        "tokens": 281
+        "tokens": 169
       },
       {
         "path": "bricks/dynamic-entities/src/permissions.ts",
         "tokens": 194
       },
       {
+        "path": "bricks/dynamic-entities/src/records.ts",
+        "tokens": 1925
+      },
+      {
         "path": "bricks/dynamic-entities/src/routes.ts",
-        "tokens": 3571
+        "tokens": 2134
       },
       {
         "path": "bricks/dynamic-entities/brick.manifest.json",
-        "tokens": 787
+        "tokens": 806
       },
       {
         "path": "generated:migrations/0001_multi-workspace__0001_multi_workspace.sql",
@@ -266,7 +274,7 @@
       },
       {
         "path": "generated:src/index.ts",
-        "tokens": 3321
+        "tokens": 3319
       },
       {
         "path": "generated:src/privacy.generated.ts",
@@ -282,24 +290,24 @@
     "filteredDiscovery": {
       "session": "the whole invoices project with filtered list_bricks ({ query: 'workspace' })",
       "toolCalls": 4,
-      "conversationTokens": 3398,
-      "firstPartySourceTokens": 83752,
-      "ratioPercent": 4.1
+      "conversationTokens": 3395,
+      "firstPartySourceTokens": 85338,
+      "ratioPercent": 4
     },
     "tenBricks": {
       "session": "ten bricks and the invoices table in four calls",
       "toolCalls": 4,
       "conversationTokens": 3814,
-      "firstPartySourceTokens": 188295,
+      "firstPartySourceTokens": 189883,
       "filesBuilt": 0,
       "ratioPercent": 2
     },
     "smallerProject": {
       "session": "workspaces and invoices without the wallet",
       "toolCalls": 4,
-      "conversationTokens": 2962,
-      "firstPartySourceTokens": 42383,
-      "ratioPercent": 7
+      "conversationTokens": 2958,
+      "firstPartySourceTokens": 43973,
+      "ratioPercent": 6.7
     },
     "eightTables": {
       "session": "three bricks and eight tables: in four calls with lists, and one item per call",
@@ -313,14 +321,14 @@
     "oneBrickPerCall": {
       "session": "the same project built one brick per call, the way the first version of the tools required",
       "toolCalls": 6,
-      "conversationTokens": 3608,
+      "conversationTokens": 3605,
       "toolListTokens": 1936,
-      "ratioPercent": 4.3
+      "ratioPercent": 4.2
     }
   },
   "provenance": {
-    "generatedAt": "2026-12-31T08:52:30.374Z",
-    "gitSha": "2822536448a1d59e2518f8e25916340d5bea7ae7",
+    "generatedAt": "2026-12-31T09:27:53.009Z",
+    "gitSha": "27e7852321421789f424db80d6e12c4cd4d0dcb0",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"
