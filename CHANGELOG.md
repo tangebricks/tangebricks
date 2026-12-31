@@ -405,7 +405,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Let people connect Cloudflare by signing in](docs/connect-cloudflare-sign-in.md).
 - **Ready-made account screens** (#174). `npx @tangebricks/cli@latest account`, run in an app's folder, adds pages to sign up,
   sign in (password, code by email, another service), use two-factor sign-in, get a new password, see and end sessions, and
-  delete the account. They become files of the app, to change as you like. No app gets them without the command. See
+  delete the account. An app with the bricks for it also gets pages for workspaces and invites, API keys, and plans. They become
+  files of the app, to change as you like. No app gets them without the command. See
   [docs/account-screens.md](docs/account-screens.md).
 - **The typed client knows what six bricks' routes take and answer**: core-auth, multi-workspace, public-api-keys, rbac-policy,
   subscription-plans and checkout-gateway. `api.get("/api/workspaces")` is typed from the path to the last field, so a page for

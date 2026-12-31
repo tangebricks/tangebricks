@@ -1,7 +1,8 @@
 # Add sign-in and account pages
 
 One command adds ready-made pages to your app: sign up, sign in, two-factor sign-in, a new password, where you are signed
-in, and delete the account. They are plain TypeScript and CSS in your app's folder, and yours to change.
+in, and delete the account. An app that has the bricks for it also gets pages for workspaces and invites, API keys, and plans.
+They are plain TypeScript and CSS in your app's folder, and yours to change.
 
 ## Add them
 
@@ -29,18 +30,55 @@ writes nothing; that is so when the app has a folder `account/` of its own. Read
 already and you have to change by hand. `npx @tangebricks/cli@latest upgrade` does not touch the pages either, so later improvements do not reach
 them by themselves.
 
+Which pages an app gets depends on its bricks:
+
+| Brick | Folder | Pages |
+|---|---|---|
+| `core-auth` | `account/sign-in/` | sign up, sign in, two-factor sign-in, a new password, devices, delete the account |
+| `multi-workspace` | `account/workspaces/` | make, rename, leave and delete a workspace; its people and what they may do; invites; its rule for two-factor sign-in |
+| `public-api-keys`, with `multi-workspace` | `account/api-keys/` | see, make and end API keys |
+| `subscription-plans`, with `multi-workspace` | `account/plans/` | the plan now, change it, cancel it, keep it after all |
+
+If you add one of these bricks later, run the command again. It adds the new pages and keeps what you changed. If you
+changed `account/groups.ts`, it says which line to add there.
+
 An older app may be told to run `npx @tangebricks/cli@latest client` or `upgrade --apply` first.
 
 ## Change them
 
 - **Name, and where people go after they sign in:** `account/settings.ts`.
 - **Colours, font, width:** the values at the top of `public/account/styles.css`. There is a second set for dark mode.
-- **Words and fields:** the screen's own file in `account/sign-in/`.
+- **Words and fields:** the screen's own file, in the folder of its group.
+- **What the roles may do:** the words are `ROLE_MAY` in `account/workspaces/parts.ts`. Change them when your app has rules of
+  its own. The pages show buttons by the role; your app's API decides.
 - **A screen of your own:** add it to `account/sign-in/group.ts`, or make a folder with a `group.ts` like it and name it in
   `account/groups.ts`. `account/frame/` has what every screen uses.
 
 Which ways to sign in are shown follows the app's settings: passwords appear only with `authProfile: "paid"`
 ([Workers Free and Paid](workers-free-vs-paid.md)), and other services when their keys are set.
+
+## Workspaces
+
+The workspace is part of the page's address, such as `/account/#/members/<id>`. So two tabs can show two workspaces, and
+nothing is stored in the browser. From a page of yours, link to a workspace in the same way: `#/workspace/<id>`,
+`#/members/<id>`, `#/invites/<id>`, `#/api-keys/<id>`, `#/plan/<id>`. Without an id the page takes the only workspace, or
+asks which one.
+
+An invite is a link to `/account/#invite=<token>`. The page shows it once, and does not send it. The page that opens it
+takes the token out of the address at once and keeps it in memory only, also while the person signs in or makes an account.
+When the page is loaded again in between (a sign-in with another service does that), the person opens the link again.
+
+## Plans
+
+`account/plans/settings.ts` holds two things that the app's API does not say: the currency of the prices, and whether your
+app sells plans that are charged again and again. The command fills them in from `project.json`. If you change
+`paymentCurrency` or `recurringSubscriptions` later, change this file too.
+
+- A plan that is charged again and again is paid on the payment company's own page
+  ([Billing and late payments](billing-past-due.md)). Starting one is in beta and works only in the payment company's test
+  mode. The page opens only an `https` address that your app answered.
+- A plan that is paid once needs the payment company's script, which these pages do not load. Add it in `payOnce` in
+  `account/plans/settings.ts`. Until then the page says that such a plan cannot be bought there.
 
 ## An app with its own home page
 
@@ -87,7 +125,9 @@ Worker's code is also in another folder, add that folder.
 - **No QR code for two-factor sign-in.** People type the key into their authenticator app, or open the app with a link on
   the same device.
 - **No passkeys, and no change of the email address.** The app's API has both; the pages do not yet.
-- **No workspaces, API keys or plans yet.** Call those routes with the [typed client](typed-client.md).
+- **No names in the list of people.** The app's API gives user ids and the day somebody joined, so the page shows those.
+- **No new owner from the list of people.** The API does not allow it: invite somebody as an owner.
+- **An invite does not say which workspace it is for** before the person is in, unless it was made for their email address.
 - **No "are you a person" check.** If you set `TURNSTILE_SECRET_KEY`, add its widget in `account/sign-in/captcha.ts`. Until
   then the pages say that the check is missing.
 - **English only.** The words are in the screens' files.

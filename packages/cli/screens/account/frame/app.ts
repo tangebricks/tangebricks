@@ -75,10 +75,11 @@ function sendTo(screen: string, words: string, then: string | null): void {
 
 /** After a sign-in: to where the person wanted to go, or to the page in settings.ts. */
 export function signedIn(): void {
-  const target = pageOfThisApp(next(), window.location.origin) ?? new URL(settings.afterSignIn, window.location.origin).href;
-  window.location.replace(target);
-  // The same address again loads nothing by itself.
-  if (target === window.location.href) void render();
+  const target = new URL(pageOfThisApp(next(), window.location.origin) ?? settings.afterSignIn, window.location.origin);
+  if (target.origin !== window.location.origin || target.pathname !== window.location.pathname) return window.location.replace(target.href);
+  // A screen of this page: nothing is loaded again, so that what is only in memory, such as an invite, is still there.
+  window.history.replaceState(null, "", target.href);
+  void render();
 }
 
 /** The session is over: sign in, then come back to this screen. */
