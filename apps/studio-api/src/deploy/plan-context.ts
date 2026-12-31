@@ -46,6 +46,7 @@ import { customMigrations } from "./custom-migrations.ts";
 import { entityMigrations } from "./entity-migrations.ts";
 import { stateInAccount } from "./other-account.ts";
 import { isDeployFallbackToken } from "./fallback-token.ts";
+import { usableBuild } from "./outdated-build.ts";
 import { promotedRevision } from "./promoted-revision.ts";
 import type { PromotedBuild } from "./promoted-revision.ts";
 import { upgradeRefusalError } from "./upgrades.ts";
@@ -233,22 +234,25 @@ export async function buildEnvironmentPlanContext(
           files_json: string;
           assemble_count: number;
         }>()
-    : await db
-        .prepare(
-          `SELECT build_hash, code_hash, graph_hash, bundle_code, files_json, assemble_count
+    : usableBuild(
+        await db
+          .prepare(
+            `SELECT build_hash, code_hash, graph_hash, bundle_code, files_json, assemble_count
            FROM builds
            WHERE project_id = ? AND revision = ? AND semantic_hash = ?
+           ORDER BY created_at DESC, rowid DESC
            LIMIT 1`,
-        )
-        .bind(project, current.revision, current.semanticHash)
-        .first<{
-          build_hash: string;
-          code_hash: string;
-          graph_hash: string;
-          bundle_code: string;
-          files_json: string;
-          assemble_count: number;
-        }>();
+          )
+          .bind(project, current.revision, current.semanticHash)
+          .first<{
+            build_hash: string;
+            code_hash: string;
+            graph_hash: string;
+            bundle_code: string;
+            files_json: string;
+            assemble_count: number;
+          }>(),
+      );
 
   let buildHash: string;
   let codeHash: string;
