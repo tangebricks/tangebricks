@@ -14,7 +14,7 @@ function createTempProofRoot(): string {
   const tempRoot = mkdtempSync(join(tmpdir(), "proof-check-tamper-"));
   cpSync(join(repoRoot, "evidence"), join(tempRoot, "evidence"), { recursive: true });
   cpSync(join(repoRoot, "PROOF.md"), join(tempRoot, "PROOF.md"));
-  cpSync(join(repoRoot, "hypotheses.json"), join(tempRoot, "hypotheses.json"));
+  cpSync(join(repoRoot, "proof", "hypotheses.json"), join(tempRoot, "proof", "hypotheses.json"));
   cpSync(join(repoRoot, "README.md"), join(tempRoot, "README.md"));
   // Story 4.6: proof:check also checks the brick reference pages; the bricks themselves are read from the repo.
   cpSync(join(repoRoot, "docs", "bricks"), join(tempRoot, "docs", "bricks"), { recursive: true });

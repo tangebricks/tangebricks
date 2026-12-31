@@ -16,7 +16,7 @@ import {
 import type { WorkspaceEnv } from "../src/index.ts";
 import { stubIdentity } from "./support/stub-identity.ts";
 
-// Re-homed from cephlow apps/api-worker/src/middleware/workspace.test.ts (see ported-tests.json): the same titles and
+// Re-homed from cephlow apps/api-worker/src/middleware/workspace.test.ts (see proof/ported-tests.json): the same titles and
 // the same behavioural assertions, on stub identity and the real local D1 in place of a JWT and a mocked database.
 
 const db = env.DB as D1Like;

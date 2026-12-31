@@ -29,7 +29,7 @@ import { ACCOUNT, KEY, TOKEN, URL_BASE, names, rehearsalWorld } from "../client/
 const root = resolve(import.meta.dirname, "..", "..", "..");
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-const h5 = parseHypotheses(JSON.parse(readFileSync(join(root, "hypotheses.json"), "utf8"))).hypotheses.find((h) => h.id === "H5")!;
+const h5 = parseHypotheses(JSON.parse(readFileSync(join(root, "proof", "hypotheses.json"), "utf8"))).hypotheses.find((h) => h.id === "H5")!;
 const LOCAL_CHECKS = {
   controlLosesUpdates: true,
   orderCreditedOnce: true,

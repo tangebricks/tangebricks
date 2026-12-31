@@ -86,7 +86,7 @@ pnpm release:check         # fail if live evidence older than the release's day 
 
 How the checks fit together:
 
-- **Thresholds.** No pass or kill threshold in `hypotheses.json` has changed since it was committed. For H0–H3 the
+- **Thresholds.** No pass or kill threshold in `proof/hypotheses.json` has changed since it was committed. For H0–H3 the
   thresholds and the code arrived in the same commit, so they were not set in advance. H4 was retired
   ([docs/retired-hypotheses.md](docs/retired-hypotheses.md)).
 - **Offline re-measurement.** `pnpm proof:check` re-runs the offline hypotheses into a temporary directory and compares
@@ -145,7 +145,7 @@ tangebricks/
 │   └── studio-web/  # studio frontend (React Flow)
 ├── scripts/         # verification, evidence, deploy and check scripts
 ├── evidence/        # measured evidence; evidence/deployed holds recorded live runs
-├── hypotheses.json  # the hypothesis register
+├── proof/           # what the evidence is judged by: hypotheses.json (the register), test lists, API spec corpus
 └── PROOF.md         # generated from evidence/verdicts.json
 ```
 

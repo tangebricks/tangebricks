@@ -6,6 +6,18 @@ export const OFFLINE_HYPOTHESES = ["H0", "H1", "H2", "H3", "H5", "H6", "H7", "H8
 export const LIVE_HYPOTHESES = ["H10", "H11", "H12"] as const;
 export const TIMED_OFFLINE_HYPOTHESES = new Set<string>(["H2", "H7"]);
 
+/** The proof files: the hypothesis register and the lists of tests H5, H6 and H8 must see pass. */
+export const PROOF_FILES = ["proof/hypotheses.json", "proof/ported-tests.json", "proof/h6-denial-tests.json", "proof/h8-entity-tests.json"] as const;
+
+/**
+ * The name an input is hashed under: its path, except for the proof files, which keep the names they had at the
+ * repository root until story 15.7. So moving them did not by itself change the inputsHash: the same content is still
+ * the same proof.
+ */
+function hashedName(rel: string): string {
+  return (PROOF_FILES as readonly string[]).includes(rel) ? rel.slice("proof/".length) : rel;
+}
+
 function sha256Text(text: string): string {
   const normalized = text.replace(/\r\n/g, "\n");
   return createHash("sha256").update(normalized, "utf8").digest("hex");
@@ -42,13 +54,7 @@ function walkFiles(baseRoot: string, subDir: string, filterExt?: RegExp): string
 }
 
 function collectTrackedInputFiles(repoRoot: string): string[] {
-  const tracked = new Set<string>([
-    "hypotheses.json",
-    "ported-tests.json",
-    "h6-denial-tests.json",
-    "h8-entity-tests.json",
-    "packages/assembler/catalog.generated.ts",
-  ]);
+  const tracked = new Set<string>([...PROOF_FILES, "packages/assembler/catalog.generated.ts"]);
 
   const codeFilter = /\.(ts|tsx|sql|json)$/;
   for (const file of walkFiles(repoRoot, "test", codeFilter)) {
@@ -109,7 +115,8 @@ export function computeInputsHash(rootDir: string, fallbackRootDir?: string): In
     }
   }
 
-  const sortedFiles = [...relFiles].sort();
+  // Sorted by hashed name, in code-unit order like every other list here.
+  const sortedFiles = [...relFiles].sort((a, b) => (hashedName(a) < hashedName(b) ? -1 : 1));
   const fileHashes: Record<string, string> = {};
   const manifestLines: string[] = [];
 
@@ -122,11 +129,15 @@ export function computeInputsHash(rootDir: string, fallbackRootDir?: string): In
     } else if (fallbackPath && existsSync(fallbackPath) && statSync(fallbackPath).isFile()) {
       targetPath = fallbackPath;
     }
-    if (!targetPath) continue;
+    if (!targetPath) {
+      // Skipping a missing proof file would stop watching it without a word.
+      if ((PROOF_FILES as readonly string[]).includes(rel)) throw new Error(`Proof file ${rel} is missing in ${rootDir}`);
+      continue;
+    }
 
     const hash = sha256Text(readFileSync(targetPath, "utf8"));
     fileHashes[rel] = hash;
-    manifestLines.push(`${rel}:${hash}\n`);
+    manifestLines.push(`${hashedName(rel)}:${hash}\n`);
   }
 
   const inputsHash = sha256Text(manifestLines.join(""));

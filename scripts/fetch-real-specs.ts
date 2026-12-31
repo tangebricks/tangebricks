@@ -22,8 +22,8 @@ const repoRoot = resolve(__dirname, "..");
 
 function parseArgs() {
   const args = process.argv.slice(2);
-  let manifestPath = process.env.CORPUS_MANIFEST_PATH || resolve(repoRoot, "corpus/real-specs/manifest.json");
-  let cacheDir = process.env.CORPUS_CACHE_DIR || resolve(repoRoot, "corpus/real-specs/.cache");
+  let manifestPath = process.env.CORPUS_MANIFEST_PATH || resolve(repoRoot, "proof/corpus/real-specs/manifest.json");
+  let cacheDir = process.env.CORPUS_CACHE_DIR || resolve(repoRoot, "proof/corpus/real-specs/.cache");
   let updateId: string | null = null;
 
   for (let i = 0; i < args.length; i++) {
@@ -122,7 +122,7 @@ async function updateSpec(manifestPath: string, cacheDir: string, specId: string
   entry.bytes = newBytes;
 
   if (entry.snapshot || entry.format === "google-discovery") {
-    const snapshotRel = entry.snapshot || `corpus/real-specs/snapshots/${entry.id}.json.gz`;
+    const snapshotRel = entry.snapshot || `proof/corpus/real-specs/snapshots/${entry.id}.json.gz`;
     const snapshotPath = resolveSnapshotPath(manifestPath, snapshotRel);
     mkdirSync(dirname(snapshotPath), { recursive: true });
     const gz = gzipSync(buf, { level: 9 });

@@ -241,9 +241,9 @@ function scanDir(dir: string, fileList: string[] = []): string[] {
 
 const allFiles = [...scanDir(join(root, "packages")), ...scanDir(join(root, "scripts"))];
 
-// Also add PROOF.md and hypotheses.json
+// Also add PROOF.md and proof/hypotheses.json
 allFiles.push(join(root, "PROOF.md"));
-allFiles.push(join(root, "hypotheses.json"));
+allFiles.push(join(root, "proof", "hypotheses.json"));
 
 const filePathToNodeId: Record<string, string> = {};
 

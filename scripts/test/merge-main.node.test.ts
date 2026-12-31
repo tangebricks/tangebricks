@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { evidenceInputsStale } from "../evidence-inputs-stale.ts";
 import { WHAT_WORKS_END, WHAT_WORKS_START } from "../generate-readme.ts";
 import { isGenerated, mergeMain } from "../merge-main.ts";
-import { computeInputsHash } from "../proof-inputs.ts";
+import { PROOF_FILES, computeInputsHash } from "../proof-inputs.ts";
 
 // Story 15.6, part B: `pnpm merge:main` settles generated files only, and CI waits for the evidence bot only when the
 // evidence is stale.
@@ -120,12 +120,12 @@ describe("CI waits for the evidence bot", () => {
   it("only while the evidence was measured on other inputs", () => {
     const root = folder();
     const repo = resolve(import.meta.dirname, "../..");
-    for (const file of ["hypotheses.json", "ported-tests.json"]) cpSync(join(repo, file), join(root, file));
+    for (const file of PROOF_FILES) cpSync(join(repo, file), join(root, file));
     mkdirSync(join(root, "evidence"));
     const record = () => writeFileSync(join(root, "evidence", "verdicts.json"), JSON.stringify({ inputsHash: computeInputsHash(root).inputsHash }));
     record();
     expect(evidenceInputsStale(root)).toBe(false);
-    writeFileSync(join(root, "hypotheses.json"), "{}");
+    writeFileSync(join(root, "proof", "hypotheses.json"), "{}");
     expect(evidenceInputsStale(root)).toBe(true);
     record();
     expect(evidenceInputsStale(root)).toBe(false);

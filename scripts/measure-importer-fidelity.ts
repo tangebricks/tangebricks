@@ -114,7 +114,7 @@ const CORPUS_SPECS: SpecDefinition[] = [
 
 function getAllSpecs(): SpecDefinition[] {
   const specs = [...CORPUS_SPECS];
-  const extraDir = resolve(repoRoot, "corpus/extra");
+  const extraDir = resolve(repoRoot, "proof/corpus/extra");
   if (existsSync(extraDir)) {
     for (const f of readdirSync(extraDir)) {
       if (f.endsWith(".json")) {
@@ -948,7 +948,7 @@ function runPacksFidelity(cacheDir: string) {
 
 async function main() {
   const args = parseArgs();
-  const cacheDir = resolve(repoRoot, "corpus/real-specs/.cache");
+  const cacheDir = resolve(repoRoot, "proof/corpus/real-specs/.cache");
 
   if (!existsSync(cacheDir)) {
     console.error(`Corpus cache not found at ${cacheDir}. Please run "pnpm fidelity:fetch" first.`);

@@ -32,7 +32,7 @@
       "id": "google-calendar",
       "format": "google-discovery",
       "url": "https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest",
-      "snapshot": "corpus/real-specs/snapshots/google-calendar.json.gz",
+      "snapshot": "proof/corpus/real-specs/snapshots/google-calendar.json.gz",
       "sha256": "92f9ea3650e8e92308cba6e939a8d4a527df9d7a5ec464a423ec5f52d8533ff3",
       "bytes": 170208
     },
@@ -40,7 +40,7 @@
       "id": "google-gmail",
       "format": "google-discovery",
       "url": "https://gmail.googleapis.com/$discovery/rest?version=v1",
-      "snapshot": "corpus/real-specs/snapshots/google-gmail.json.gz",
+      "snapshot": "proof/corpus/real-specs/snapshots/google-gmail.json.gz",
       "sha256": "2ac56702d9f09400918c60dadd31aff667595aee009a8d1f09180dd8cf057328",
       "bytes": 217716
     },
@@ -48,7 +48,7 @@
       "id": "google-drive",
       "format": "google-discovery",
       "url": "https://www.googleapis.com/discovery/v1/apis/drive/v3/rest",
-      "snapshot": "corpus/real-specs/snapshots/google-drive.json.gz",
+      "snapshot": "proof/corpus/real-specs/snapshots/google-drive.json.gz",
       "sha256": "c1b967db28cb2b747f769c2356b1c4ef774b11137558bf1c6880648a3de9a734",
       "bytes": 269545
     },
@@ -56,7 +56,7 @@
       "id": "google-sheets",
       "format": "google-discovery",
       "url": "https://sheets.googleapis.com/$discovery/rest?version=v4",
-      "snapshot": "corpus/real-specs/snapshots/google-sheets.json.gz",
+      "snapshot": "proof/corpus/real-specs/snapshots/google-sheets.json.gz",
       "sha256": "c365a0d236a4927bfc5464b2520abd6455bf077e2893b1ee47a453e11e131286",
       "bytes": 394571
     }

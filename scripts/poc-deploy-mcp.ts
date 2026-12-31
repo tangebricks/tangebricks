@@ -1,5 +1,5 @@
 // The MCP endpoint deployed as its own Worker and database, and the measurement run against it (epic 5, story 9).
-// The plan it follows is in H9's note in hypotheses.json, committed on 2026-10-21 before any code for it existed, after
+// The plan it follows is in H9's note in proof/hypotheses.json, committed on 2026-10-21 before any code for it existed, after
 // the owner chose a separate Worker to protect the evidence chain H10 to H12 and the hosted money check rely on.
 //
 // Run with credentials in the environment and the state folder from scripts/poc-deploy.ts:

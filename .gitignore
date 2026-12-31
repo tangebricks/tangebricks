@@ -6,7 +6,7 @@ evidence/raw-results.json
 .evidence-run/
 
 # Downloaded real-spec fidelity corpus cache
-corpus/real-specs/.cache/
+proof/corpus/real-specs/.cache/
 
 
 

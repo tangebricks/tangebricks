@@ -1,5 +1,5 @@
 // The wallet's money invariant on Cloudflare's hosted D1 (epic 5, story 8): H5's extra evidence, holdsOnHostedD1. The rule it applies is
-// in hypotheses.json (H5's note) and was committed before this file existed. Run with the credentials loaded by Node from the env file
+// in proof/hypotheses.json (H5's note) and was committed before this file existed. Run with the credentials loaded by Node from the env file
 // and the state folder named, after scripts/poc-deploy.ts:
 //
 //   node "--env-file=C:\cephlow minimalist version\env\.env" scripts/poc-h5-hosted.ts --state-dir "C:\cephlow minimalist version\env\poc-state"

@@ -16,7 +16,7 @@ import { createFakeGateway, createWallet, createWalletRoutes } from "../src/inde
 import type { FakeGateway } from "../src/index.ts";
 
 // Re-homed from cephlow apps/api-worker/src/routes/payments.test.ts and from the "payments verify" test in
-// middleware/workspace.test.ts (see ported-tests.json): the same titles and behavioural assertions, on stub identity,
+// middleware/workspace.test.ts (see proof/ported-tests.json): the same titles and behavioural assertions, on stub identity,
 // the real local D1 and an injected fake gateway in place of a JWT, a mocked database and vi.mock.
 
 const db = env.DB as D1Like;

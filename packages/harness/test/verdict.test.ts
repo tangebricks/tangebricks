@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { inRange, mergeRecords, parseHypotheses, rangesOverlap, verdict, withFailedFile, type Hypothesis, type Result } from "../src/index.ts";
-import hypothesesJson from "../../../hypotheses.json";
+import hypothesesJson from "../../../proof/hypotheses.json";
 
 const file = parseHypotheses(hypothesesJson);
 const byId = (id: string): Hypothesis => {
@@ -18,7 +18,7 @@ const H3_CHECKS = {
   rawEnvUnreachable: true,
 };
 
-describe("committed hypotheses.json", () => {
+describe("committed proof/hypotheses.json", () => {
   test("is valid and lists H0 plus H1-H12 exactly once, except H4 (retired, see docs/retired-hypotheses.md)", () => {
     const ids = file.hypotheses.map((h) => h.id);
     expect(ids).toEqual(["H0", ...Array.from({ length: 12 }, (_, i) => `H${i + 1}`).filter((id) => id !== "H4")]);
