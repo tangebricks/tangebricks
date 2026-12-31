@@ -4441,6 +4441,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       // Read last, so what is undone is what was reviewed (and, for an agent, approved).
       const newer = uploadDeployId === deployId && (await liveDeploymentChanged(db, { project, orgId: authz.orgId, envName }, rollbackFromDeploymentId));
       if (newer) throw new StudioDeployRefusal("ROLLBACK_LIVE_CHANGED", newer, 409);
+      if (uploadDeployId === deployId) await claim.refuseNewerRecord();
       const previous = claim.known(b.previous);
       const uploadAgain = upload !== null && claim.uploadAgain(previous, upload.bundleSha);
       if (upload) await claim.willChange(c.env.PX_TELEMETRY_SECRET!, upload.secrets, previous, false);

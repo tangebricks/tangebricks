@@ -35,9 +35,8 @@ describe("a rollback after a deploy that changed fields and failed", { timeout: 
     expect(JSON.stringify(review.rollback)).toContain("9004_add_column__notes_body.sql");
     await s.ok(s.rollback(0));
     s.control.code = "v2";
-    const again = await s.deploy();
-    expect(["DATABASE_NOT_AS_RECORDED", undefined]).toContain(code(again));
-    if (code(again)) await s.ok(s.deploy());
+    const again = await s.ok(s.deploy());
+    expect(JSON.stringify(again.appliedActions)).not.toContain("d1_migration");
     expect((await s.recorded()).claim).toBeNull();
   });
 

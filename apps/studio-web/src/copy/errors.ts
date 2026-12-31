@@ -297,7 +297,7 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     tellsMore: true,
   },
   MOVE_DELETES_DATA: {
-    sentence: "This move would delete data from the app's database, so it was stopped.",
+    sentence: "This move would delete or overwrite data in the app's database, so it was stopped.",
     fix: "Deploy from the Deploys page instead: its plan shows each database change with its SQL.",
   },
   CUSTOM_MIGRATION_NAME_USED: {

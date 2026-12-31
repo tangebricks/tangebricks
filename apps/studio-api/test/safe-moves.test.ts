@@ -2,9 +2,11 @@
 // deploy unseen. The entity tables are real ones on a local D1.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetStudioDeployTestState } from "../src/index.ts";
+import type { StudioCaller } from "../src/auth.ts";
+import { moveApprovalOf } from "../src/move-approval.ts";
 import { before } from "./before-statement.ts";
 import { withDatabase } from "./deploy-database.ts";
-import { TEST_ENV, studioDb } from "./promotion-harness.ts";
+import { TEST_ENV, cronWorkflow, notes, studioDb } from "./promotion-harness.ts";
 
 beforeEach(() => {
   vi.restoreAllMocks();
@@ -20,6 +22,11 @@ describe("a move while a custom migration waits from an earlier plan", () => {
   it.each([
     ["drops a table", "DROP TABLE ent_notes;"],
     ["deletes rows", "DELETE /* all */\nFROM ent_notes;"],
+    ["overwrites rows", "UPDATE ent_notes SET title = NULL;"],
+    [
+      "makes a table again without its rows",
+      "CREATE TABLE n2 (id TEXT, workspace_id TEXT, created_at TEXT, updated_at TEXT, title TEXT); DROP TABLE ent_notes; ALTER TABLE n2 RENAME TO ent_notes;",
+    ],
     ["replaces rows", "INSERT OR REPLACE INTO ent_notes (id, workspace_id) SELECT id, workspace_id FROM ent_notes;"],
   ])("one that %s is refused by name, and runs once it is confirmed", async (_what, sql) => {
     const t = await withDatabase("move-custom");
@@ -37,6 +44,29 @@ describe("a move while a custom migration waits from an earlier plan", () => {
     const confirmed = await move(t, { confirmDestructive: true, confirmedMigrationNames: ["9950_clean.sql"] });
     expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
     expect(t.ran).toContain("9950_clean.sql");
+  });
+
+  it("one that waits on Production stops the move there", async () => {
+    const t = await withDatabase("move-custom-production");
+    await t.p.ship("preview");
+    await t.p.ship("production");
+    await t.p.plan("production", { migrations: [{ name: "9950_clean.sql", sql: "DELETE FROM ent_notes;" }] });
+    await t.p.ok(`/api/projects/${t.p.project}/sandbox/deploy`, {});
+    const stopped = await move(t, { deployProduction: true });
+    expect(stopped.body.error, JSON.stringify(stopped.body).slice(0, 400)).toMatchObject({ code: "MOVE_STOPPED_AT_PRODUCTION", reason: "MOVE_DELETES_DATA" });
+    expect(await waiting(t, "production")).toEqual(["9950_clean.sql"]);
+  });
+
+  it("an agent has to name it before anybody is asked, and the approval calls it destructive", async () => {
+    const plan = {
+      d1: { pendingMigrations: ["9950_clean.sql"], pendingMigrationSql: { "9950_clean.sql": "DELETE FROM ent_notes;" }, destructiveWarnings: [] },
+    };
+    const deployedState = { pendingCustomMigrations: [{ name: "9950_clean.sql", sql: "DELETE FROM ent_notes;", sha256: "x" }] };
+    const ask = (body: object) => moveApprovalOf({ kind: "mcp_token" } as StudioCaller, body, async () => ({ ok: true, plan, deployedState }));
+    const refused = (await ask({})) as Response;
+    expect(((await refused.json()) as { error: object }).error).toMatchObject({ requiredMigrationNames: ["9950_clean.sql"] });
+    const asked = await ask({ confirmDestructive: true, confirmedMigrationNames: ["9950_clean.sql"] });
+    expect(asked).toMatchObject({ summary: { destructiveWarnings: 1, migrations: [{ name: "9950_clean.sql", destructive: true }] } });
   });
 
   it("one that only adds goes along", async () => {
@@ -124,6 +154,23 @@ describe("what a plan or a review saves", () => {
     });
     expect((await review()).body.error.code).toBe("ENVIRONMENT_CHANGED");
     expect((await t.p.recorded("preview")).state.appliedMigrations).toEqual(["only_the_newer_one.sql"]);
+  });
+
+  it("a rollback does not undo a deploy that ended while it read what is live", async () => {
+    const t = await withDatabase("rollback-reads");
+    const first = await t.p.ship("preview");
+    await t.deploy(notes("title", "body"));
+    // It changes no table: another migration would stop the rollback anyway.
+    await t.p.edit({ type: "add_workflow", workflow: cronWorkflow("wf-newer", "0 6 * * *") });
+    TEST_ENV.STUDIO_DB = before(/FROM deployments\s+WHERE project_id = \? AND env_name = \? AND status = \?/, async () => {
+      expect((await t.p.ship("preview")).status).toBe(200);
+    }).STUDIO_DB;
+    const answer = await t.p.send("preview", "rollback", { targetDeploymentId: first.body.deployId });
+    expect(answer.status, JSON.stringify(answer.body).slice(0, 400)).toBe(409);
+    expect(answer.body.error.code).toBe("ENVIRONMENT_PLAN_OUTDATED");
+    const { state } = await t.p.recorded("preview");
+    expect(state.lastAction).not.toBe("rollback");
+    expect(Object.keys(state.graphs)).toContain("wf-newer");
   });
 
   it("a migration planned while a deploy runs still waits when that deploy is recorded", async () => {

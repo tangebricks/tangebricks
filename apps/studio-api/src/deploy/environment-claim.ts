@@ -156,6 +156,11 @@ export class EnvironmentClaim {
     if (JSON.stringify(names) !== JSON.stringify([...(state.appliedMigrations ?? [])].sort())) throw outdated(this.environment.envName);
   }
 
+  /** A rollback goes back from the record it read: refuses when a deploy ended between that reading and the claim. */
+  async refuseNewerRecord(): Promise<void> {
+    if (!(await asPlanned(this.db, this.environment))) throw outdated(this.environment.envName);
+  }
+
   /** The binds of CLAIM_IS_OURS. */
   ours(): string[] {
     return [...keyOf(this.environment), this.deployId];

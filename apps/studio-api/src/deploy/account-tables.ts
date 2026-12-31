@@ -9,6 +9,8 @@ import type { PersistedDeployedState } from "./deployed-state.ts";
 import { entityMigrations } from "./entity-migrations.ts";
 import type { EntityMigrationInput } from "./entity-migrations.ts";
 import { StudioDeployRefusal } from "./refusal.ts";
+import { waitingDeletes } from "./waiting-deletes.ts";
+import type { WithWaiting } from "./waiting-deletes.ts";
 
 export interface PlannedOnRecord {
   envRecord: ProjectEnvironmentTargetRecord;
@@ -18,7 +20,7 @@ export interface PlannedOnRecord {
   entityChanges: readonly ProvisionerMigrationItem[];
   /** Everything the deploy would run, with the custom migrations. */
   allMigrations: readonly ProvisionerMigrationItem[];
-  plan: { d1: { destructiveWarnings: ReadonlyArray<{ migrationName: string; kind: string }> } };
+  plan: WithWaiting["plan"];
 }
 
 /** The record with what the database itself says about its migrations and tables. */
@@ -72,16 +74,6 @@ export interface Confirmed {
   confirmedMigrationNames?: readonly string[] | undefined;
 }
 
-/** SQL that takes rows away or puts others in their place. The plan's warnings are about tables and columns only. */
-const DELETES_ROWS = /\b(DELETE\s+FROM|REPLACE\s+INTO|OR\s+REPLACE)\b/i;
-const deletesRows = (sql: string) => DELETES_ROWS.test(sql) || DELETES_ROWS.test(sql.replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g, " "));
-
-/** The custom migrations that wait from an earlier plan and would delete something: whoever moves the sandbox has not seen them. */
-function waitingDeletes({ deployedState, plan }: PlannedOnRecord): string[] {
-  const warned = new Set(plan.d1.destructiveWarnings.filter((w) => w.kind !== "add_column_not_null").map((w) => w.migrationName));
-  return (deployedState.pendingCustomMigrations ?? []).filter((m) => warned.has(m.name) || deletesRows(m.sql)).map((m) => m.name);
-}
-
 /**
  * A move that would drop a field's or an entity's values, or run a waiting migration that deletes data, is refused unless
  * they were confirmed by name. The move window has
@@ -96,7 +88,7 @@ function refuseUnconfirmedDrops(move: Confirmed, plan: PlannedOnRecord, live: Cl
   const { envName } = plan.envRecord;
   throw new StudioDeployRefusal(
     "MOVE_DELETES_DATA",
-    `This would delete data from the database of ${envName} (${drops.join(", ")}). Nothing was deployed to ${envName}. Deploy from the Deploys page instead: its plan shows each database change with its SQL.`,
+    `This would delete or overwrite data in the database of ${envName} (${drops.join(", ")}). Nothing was deployed to ${envName}. Deploy from the Deploys page instead: its plan shows each database change with its SQL.`,
     422,
     { requiredMigrationNames: drops },
   );

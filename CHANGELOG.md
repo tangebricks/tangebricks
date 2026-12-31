@@ -76,7 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Studio: a deploy, move or rollback does not delete data or replace a newer deploy unseen.**
-  - Moving a sandbox to your Cloudflare account stops when a custom migration that deletes data still waits from an earlier plan,
+  - Moving a sandbox to your Cloudflare account stops when a custom migration that deletes or overwrites data still waits from an earlier plan,
     as it already did for fields and tables that would be deleted. Deploy from the Deploys page, where the plan shows its SQL.
   - Planning custom migrations and reviewing a rollback save only what they are about, so a deploy that ends meanwhile keeps its
     record. A migration that is planned while a deploy runs waits for the next one.
