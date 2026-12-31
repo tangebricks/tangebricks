@@ -24,6 +24,21 @@ describe("the manifest's httpRoutes (story 6.11)", () => {
     expect(errorsOf(() => {})).toEqual([]);
   });
 
+  test("answers are success statuses, at least one, each with a bounded schema or none (story 15.12)", () => {
+    const answers = (value: unknown, i = 0) => errorsOf((m) => void (m.httpRoutes[i].answers = value));
+    expect(answers({ "200": { schema: { type: "object" } }, "204": {} })).toEqual([]);
+    expect(answers({}).join()).toContain("at least one status");
+    for (const status of ["2XX", "302", "404", "default", "20"]) expect(answers({ [status]: {} }), status).not.toEqual([]);
+    expect(answers({ "200": { schema: "object" } })).not.toEqual([]);
+    expect(answers({ "200": { schema: {}, description: "x" } })).not.toEqual([]);
+    expect(answers({ "200": { schema: { description: "x".repeat(16_384) } } }).join()).toContain("at most 16 KiB");
+    const wildcard = errorsOf((m) => {
+      m.permissionExempt = [{ method: "ALL", path: "/armor/*", reason: "a library handles every one of these", guard: "handler", kind: "auth" }];
+      m.httpRoutes.push({ method: "ALL", path: "/armor/*", operationId: "armor_all", summary: "All", exempt: "auth", answers: { "200": {} } });
+    });
+    expect(wildcard.join()).toContain("a wildcard route is not one operation, so it has no answers");
+  });
+
   test("invalid declarations are refused, each with its reason", () => {
     const route = (extra: Partial<Route>) => ({ method: "POST", path: "/armor/x", operationId: "do_x", summary: "Do x", ...extra });
     const cases: Array<[string, (m: Record<string, any>) => void, string]> = [
@@ -264,6 +279,131 @@ describe("declared routes in the OpenAPI document (story 6.11)", () => {
     expect(!refused.ok && refused.errors).toEqual([
       'operationId "list_widgets_x" is used twice: by GET /api/widgets (brick widget-brick) and by GET /api/widgets_x (entity widgets_x); rename the entity or the route',
     ]);
+  });
+});
+
+describe("what a declared route answers (story 15.12)", () => {
+  const schema = { type: "object", properties: { id: { type: "string" } }, required: ["id"] };
+  const withRoutes = (change: (route: Route) => void) => {
+    const own = structuredClone(app);
+    for (const route of own.bricks["widget-brick"]!.manifest.httpRoutes!) change(route);
+    return generateOpenApiSpec({ project: "p", bricks: BRICKS } as never, own).paths as Record<string, Record<string, any>>;
+  };
+
+  test("each status is in the document with its schema, or with no body", () => {
+    const paths = withRoutes((route) => {
+      if (route.path === "/widgets") route.answers = { "200": { schema }, "204": {} };
+    });
+    const { responses } = paths["/api/widgets"]!.get;
+    expect(Object.keys(responses)).toEqual(["200", "204", "default"]);
+    expect(responses["200"].content["application/json"].schema).toEqual(schema);
+    expect(responses["204"]).toEqual({ description: "Done, with no body" });
+  });
+
+  test("only a write that has answers and no body says that it takes none", () => {
+    const paths = withRoutes((route) => {
+      if (route.method !== "ALL") route.answers = { "200": { schema } };
+    });
+    for (const item of Object.values(paths))
+      for (const [method, operation] of Object.entries(item))
+        if (operation["x-px-brick"] === "widget-brick")
+          expect(operation["x-px-body"], `${method} ${operation.operationId}`).toBe(method === "get" || operation.requestBody ? undefined : "none");
+  });
+
+  test("a brick from before `answers` has the operations it had", () => {
+    for (const item of Object.values(withRoutes(() => {})))
+      for (const operation of Object.values(item)) {
+        if (operation["x-px-brick"] !== "widget-brick") continue;
+        expect(operation).not.toHaveProperty("x-px-body");
+        expect(operation.responses["2XX"].content["application/json"].schema).toEqual({ type: "object", additionalProperties: true });
+      }
+  });
+
+  test("a field named like a secret is answered only where this list says why", () => {
+    const signsIn = "the caller's own new session, for a client without cookies";
+    const invite = "the invite link itself, for people who may hand it out or accept it";
+    const allowed: Record<string, string> = {
+      "POST /auth/signup token": signsIn,
+      "POST /auth/signup session.token": signsIn,
+      "POST /auth/login token": signsIn,
+      "POST /auth/login session.token": signsIn,
+      "POST /auth/two-factor/verify token": signsIn,
+      "POST /auth/two-factor/verify session.token": signsIn,
+      "POST /auth/two-factor/setup secret": "shown once to the person who sets it up, for their authenticator app",
+      "POST /auth/two-factor/setup otpauthUrl": "the same secret as a link, for the QR code",
+      "POST /auth/two-factor/enable recoveryCodes": "shown once to the person they belong to",
+      "POST /auth/two-factor/recovery-codes recoveryCodes": "shown once to the person they belong to",
+      "GET /auth/two-factor recoveryCodesLeft": "a number",
+      "GET /auth/methods passwords": "whether people sign in with a password",
+      "GET /auth/methods turnstileSiteKey": "the public half of the key, which the page needs",
+      "GET /auth/methods passkeys": "whether passkeys are on",
+      "GET /auth/methods emailOtp": "whether codes by email are on",
+      "GET /workspaces/invites/mine invites[].token": invite,
+      "POST /workspaces/:id/invites token": invite,
+      "GET /workspaces/:id/invites invites[].token": invite,
+      "DELETE /workspaces/:id/invites/:token token": "the token the caller sent; the invite is gone",
+      "GET /checkout/sessions/:id session.provider_ref": "the provider's name for the order, for people who read every session; it pays nothing",
+      "GET /api-keys keys": "the list of keys, without the keys themselves",
+      "GET /api-keys keys[].key_prefix": "the first characters, to tell keys apart",
+      "POST /api-keys key": "the facts about the key, without the key itself",
+      "POST /api-keys key.key_prefix": "the first characters, to tell keys apart",
+      "POST /api-keys rawKey": "the new key, shown once to the person who made it",
+    };
+    const found = new Set<string>();
+    const walk = (route: string, at: string, one: Record<string, any>) => {
+      for (const [name, value] of Object.entries((one.properties ?? {}) as Record<string, Record<string, any>>)) {
+        const path = at ? `${at}.${name}` : name;
+        if (/secret|token|hash|passw|passkey|credential|signature|otp|code|key(?!word)|salt|provider_ref/i.test(name)) found.add(`${route} ${path}`);
+        walk(route, path, value);
+      }
+      for (const form of one.oneOf ?? []) walk(route, at, form);
+      if (one.items) walk(route, `${at}[]`, one.items);
+    };
+    for (const { manifest } of Object.values(catalog.bricks))
+      for (const route of manifest.httpRoutes ?? [])
+        for (const { schema: answer } of Object.values(route.answers ?? {})) if (answer) walk(`${route.method} ${route.path}`, "", answer);
+    expect([...found].sort()).toEqual(Object.keys(allowed).sort());
+  });
+});
+
+describe("operation ids and the tables of an app (story 15.12)", () => {
+  // The ids a table gets start with these verbs, so a declared route that has one takes a table's name away from the app.
+  const TABLE_VERB = /^(?:list|get|create|update|delete)_/;
+  // Older than this rule. They are the names of released MCP tools and operations, so they stay.
+  const OLDER = [
+    "create_api_key",
+    "create_role",
+    "delete_notification",
+    "delete_own_account",
+    "get_auth_methods",
+    "get_current_subscription",
+    "get_current_user",
+    "get_two_factor",
+    "get_unread_notification_count",
+    "get_usage_summary",
+    "list_api_keys",
+    "list_armor_incidents",
+    "list_ip_rules",
+    "list_mcp_connections",
+    "list_meters",
+    "list_notifications",
+    "list_own_sessions",
+    "list_plans",
+    "list_roles",
+    "list_unapplied_plan_payments",
+  ];
+
+  test("no newly declared route takes an id that a table could have", () => {
+    const ids = Object.values(catalog.bricks).flatMap(({ manifest }) => (manifest.httpRoutes ?? []).map((route) => route.operationId));
+    expect(ids.filter((id) => TABLE_VERB.test(id)).sort()).toEqual(OLDER);
+  });
+
+  test("an app with workspaces and checkout can have tables called invoices, members and invites", () => {
+    const table = (name: string) => ({ name, fields: [{ name: "title", type: "text", required: true }] });
+    const names = ["invoice", "invoices", "member", "members", "invite", "invites", "workspace"];
+    const bricks = ["core-auth", "multi-workspace", "omnichannel-outbound", "dynamic-entities", "checkout-gateway"];
+    const result = assemble({ project: "own-tables", bricks, entities: names.map(table) } as never, catalog);
+    expect(result.ok ? [] : result.errors).toEqual([]);
   });
 });
 

@@ -1427,6 +1427,15 @@ export const httpRouteDefinition = z.strictObject({
    * `pnpm lint:route-permissions` (`--write-schemas` writes it), so it never drifts from the code.
    */
   body: z.strictObject({ from: identifier, required: z.boolean(), schema: jsonSchemaObject }).optional(),
+  /**
+   * Story 15.12: what the route answers when it succeeds, by status. `schema` is the JSON Schema of the answer; without
+   * it that status has no body. A route that has `answers` and no `body` takes no body. Left out: nothing is said, and
+   * the app's typed client does not know the answer. Refusals are not declared: every route has the same error shapes.
+   */
+  answers: z
+    .record(z.string().regex(/^2\d\d$/, "a success status, 200 to 299"), z.strictObject({ schema: jsonSchemaObject.optional() }))
+    .refine((a) => Object.keys(a).length > 0, "at least one status")
+    .optional(),
 });
 export type HttpRouteDeclaration = z.infer<typeof httpRouteDefinition>;
 
@@ -1452,6 +1461,8 @@ function checkHttpRoutes(
     operations.add(r.operationId);
     if (r.permission !== undefined && !permissionIds.has(r.permission))
       problem(`httpRoutes ${key} checks permission "${r.permission}", which is not in this brick's permissions`, at);
+    if (r.answers !== undefined && (r.method === "ALL" || r.path.includes("*")))
+      problem(`httpRoutes ${key}: a wildcard route is not one operation, so it has no answers`, at);
     const entry = exemptions.find((e) => e.method === r.method && e.path === r.path);
     if (r.method === "GET") {
       if (r.exempt !== undefined) problem(`httpRoutes ${key}: a GET route is never exempt (permissionExempt lists mutating routes only)`, at);

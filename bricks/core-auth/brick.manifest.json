@@ -694,126 +694,915 @@
       "path": "/auth/methods",
       "operationId": "get_auth_methods",
       "summary": "What this app offers for signing in",
-      "tool": false
+      "tool": false,
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "profile": {
+                "type": "string",
+                "enum": [
+                  "free",
+                  "paid"
+                ]
+              },
+              "passwords": {
+                "type": "boolean"
+              },
+              "emailOtp": {
+                "type": "boolean"
+              },
+              "magicLink": {
+                "type": "boolean"
+              },
+              "passkeys": {
+                "type": "boolean"
+              },
+              "social": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The sign-in providers that are set up, for example github"
+              },
+              "turnstileSiteKey": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "profile",
+              "passwords",
+              "emailOtp",
+              "magicLink",
+              "passkeys",
+              "social",
+              "turnstileSiteKey"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
       "path": "/auth/signup",
       "operationId": "sign_up",
       "summary": "Create an account",
-      "exempt": "auth"
+      "exempt": "auth",
+      "body": {
+        "from": "SignupBody",
+        "required": true,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "email": {
+              "type": "string",
+              "maxLength": 255,
+              "format": "email",
+              "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+            },
+            "password": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 256
+            },
+            "displayName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            }
+          },
+          "required": [
+            "email",
+            "password"
+          ]
+        }
+      },
+      "answers": {
+        "201": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "description": "The session's token, for a client without cookies: Authorization: Bearer"
+              },
+              "user": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string"
+                  },
+                  "displayName": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "email",
+                  "displayName"
+                ]
+              },
+              "session": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  },
+                  "expiresAt": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token",
+                  "expiresAt"
+                ]
+              }
+            },
+            "required": [
+              "token",
+              "user",
+              "session"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
       "path": "/auth/login",
       "operationId": "log_in",
       "summary": "Sign in with a password",
-      "exempt": "auth"
+      "exempt": "auth",
+      "body": {
+        "from": "LoginBody",
+        "required": true,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "email": {
+              "type": "string",
+              "maxLength": 255,
+              "format": "email",
+              "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+            },
+            "password": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "required": [
+            "email",
+            "password"
+          ]
+        }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "description": "The session's token, for a client without cookies: Authorization: Bearer"
+              },
+              "user": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string"
+                  },
+                  "displayName": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "email",
+                  "displayName"
+                ]
+              },
+              "session": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  },
+                  "expiresAt": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token",
+                  "expiresAt"
+                ]
+              }
+            },
+            "required": [
+              "token",
+              "user",
+              "session"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
       "path": "/auth/logout",
       "operationId": "log_out",
       "summary": "End the caller's session",
-      "exempt": "auth"
+      "exempt": "auth",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "const": true
+              }
+            },
+            "required": [
+              "ok"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "GET",
       "path": "/auth/me",
       "operationId": "get_current_user",
       "summary": "The signed-in user and session",
-      "tool": false
+      "tool": false,
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "user": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "displayName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "email",
+                  "displayName"
+                ]
+              },
+              "session": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "expiresAt": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "expiresAt"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "user",
+              "session"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
       "path": "/auth/magic-link/confirm",
       "operationId": "confirm_magic_link",
       "summary": "Complete an emailed sign-in link",
-      "exempt": "auth"
+      "exempt": "auth",
+      "body": {
+        "from": "ConfirmBody",
+        "required": true,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "required": [
+            "token"
+          ]
+        }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "const": true
+              },
+              "user": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string"
+                  },
+                  "displayName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "email",
+                  "displayName"
+                ]
+              }
+            },
+            "required": [
+              "ok",
+              "user"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "GET",
       "path": "/auth/sessions",
       "operationId": "list_own_sessions",
       "summary": "The caller's own signed-in sessions",
-      "tool": false
+      "tool": false,
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "sessions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "current": {
+                      "type": "boolean",
+                      "description": "The session that asks"
+                    },
+                    "device": {
+                      "type": "string"
+                    },
+                    "userAgent": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "ipAddress": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "signedInAt": {
+                      "type": "string"
+                    },
+                    "lastUsedAt": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "current",
+                    "device",
+                    "userAgent",
+                    "ipAddress",
+                    "signedInAt",
+                    "lastUsedAt",
+                    "expiresAt"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "sessions"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
       "path": "/auth/sessions/revoke-others",
       "operationId": "revoke_other_sessions",
       "summary": "Sign out every other session of the caller",
-      "exempt": "auth"
+      "exempt": "auth",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "const": true
+              },
+              "revoked": {
+                "type": "integer",
+                "description": "How many were signed out"
+              }
+            },
+            "required": [
+              "ok",
+              "revoked"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "DELETE",
       "path": "/auth/sessions/:id",
       "operationId": "revoke_own_session",
       "summary": "Sign out one of the caller's sessions",
-      "exempt": "auth"
+      "exempt": "auth",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "const": true
+              }
+            },
+            "required": [
+              "ok"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
       "path": "/auth/email-change/request",
       "operationId": "request_email_change",
       "summary": "Email a code to the caller's new address",
-      "exempt": "auth"
+      "exempt": "auth",
+      "body": {
+        "from": "EmailChangeRequestBody",
+        "required": true,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "newEmail": {
+              "type": "string",
+              "maxLength": 255,
+              "format": "email",
+              "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+            }
+          },
+          "required": [
+            "newEmail"
+          ]
+        }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "const": true
+              }
+            },
+            "required": [
+              "ok"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
       "path": "/auth/email-change/confirm",
       "operationId": "confirm_email_change",
       "summary": "Change the caller's email with the code",
-      "exempt": "auth"
+      "exempt": "auth",
+      "body": {
+        "from": "EmailChangeConfirmBody",
+        "required": true,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "newEmail": {
+              "type": "string",
+              "maxLength": 255,
+              "format": "email",
+              "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+            },
+            "code": {
+              "type": "string",
+              "pattern": "^\\d{6}$"
+            },
+            "twoFactorCode": {
+              "type": "string",
+              "maxLength": 40,
+              "description": "Needed when the caller has two-factor sign-in on"
+            }
+          },
+          "required": [
+            "newEmail",
+            "code"
+          ]
+        }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "const": true
+              },
+              "email": {
+                "type": "string"
+              },
+              "otherSessionsRevoked": {
+                "type": "boolean"
+              },
+              "providersUnlinked": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "ok",
+              "email",
+              "otherSessionsRevoked",
+              "providersUnlinked"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
       "path": "/auth/account/delete",
       "operationId": "delete_own_account",
       "summary": "Delete the caller's account",
-      "exempt": "auth"
+      "exempt": "auth",
+      "body": {
+        "from": "DeleteAccountBody",
+        "required": false,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "twoFactorCode": {
+              "type": "string",
+              "maxLength": 40,
+              "description": "Needed when the caller has two-factor sign-in on"
+            }
+          }
+        }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "const": true
+              }
+            },
+            "required": [
+              "ok"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "GET",
       "path": "/auth/two-factor",
       "operationId": "get_two_factor",
       "summary": "Whether the caller has two-factor sign-in on",
-      "tool": false
+      "tool": false,
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "enabledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "recoveryCodesLeft": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "enabled",
+              "enabledAt",
+              "recoveryCodesLeft"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
       "path": "/auth/two-factor/setup",
       "operationId": "start_two_factor",
       "summary": "Get a new authenticator secret to scan",
-      "exempt": "auth"
+      "exempt": "auth",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "secret": {
+                "type": "string",
+                "description": "For the authenticator app. Shown in this answer only"
+              },
+              "otpauthUrl": {
+                "type": "string",
+                "description": "The same secret as the address a QR code holds"
+              }
+            },
+            "required": [
+              "secret",
+              "otpauthUrl"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
       "path": "/auth/two-factor/enable",
       "operationId": "enable_two_factor",
       "summary": "Turn on two-factor sign-in with a first code",
-      "exempt": "auth"
+      "exempt": "auth",
+      "body": {
+        "from": "CodeBody",
+        "required": true,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "minLength": 6,
+              "maxLength": 40
+            }
+          },
+          "required": [
+            "code"
+          ]
+        }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "const": true
+              },
+              "recoveryCodes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Shown in this answer only"
+              }
+            },
+            "required": [
+              "ok",
+              "recoveryCodes"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
       "path": "/auth/two-factor/disable",
       "operationId": "disable_two_factor",
       "summary": "Turn off two-factor sign-in with a code",
-      "exempt": "auth"
+      "exempt": "auth",
+      "body": {
+        "from": "CodeBody",
+        "required": true,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "minLength": 6,
+              "maxLength": 40
+            }
+          },
+          "required": [
+            "code"
+          ]
+        }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "const": true
+              }
+            },
+            "required": [
+              "ok"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
       "path": "/auth/two-factor/recovery-codes",
       "operationId": "renew_recovery_codes",
       "summary": "Replace the caller's recovery codes",
-      "exempt": "auth"
+      "exempt": "auth",
+      "body": {
+        "from": "CodeBody",
+        "required": true,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "minLength": 6,
+              "maxLength": 40
+            }
+          },
+          "required": [
+            "code"
+          ]
+        }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "const": true
+              },
+              "recoveryCodes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Shown in this answer only"
+              }
+            },
+            "required": [
+              "ok",
+              "recoveryCodes"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
       "path": "/auth/two-factor/verify",
       "operationId": "verify_two_factor",
       "summary": "Finish a sign-in with a second-factor code",
-      "exempt": "auth"
+      "exempt": "auth",
+      "body": {
+        "from": "VerifyBody",
+        "required": true,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "minLength": 6,
+              "maxLength": 40
+            },
+            "challenge": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          "required": [
+            "code",
+            "challenge"
+          ]
+        }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "description": "The session's token, for a client without cookies: Authorization: Bearer"
+              },
+              "user": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string"
+                  },
+                  "displayName": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "email",
+                  "displayName"
+                ]
+              },
+              "session": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  },
+                  "expiresAt": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token",
+                  "expiresAt"
+                ]
+              }
+            },
+            "required": [
+              "token",
+              "user",
+              "session"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "ALL",

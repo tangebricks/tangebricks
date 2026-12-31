@@ -82,7 +82,75 @@
       "path": "/roles",
       "operationId": "list_roles",
       "summary": "List the workspace's roles",
-      "permission": "roles.read"
+      "permission": "roles.read",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "roles": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "workspace_id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "is_system": {
+                      "type": "integer"
+                    },
+                    "created_at": {
+                      "type": "string"
+                    },
+                    "permissions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "resource": {
+                            "type": "string"
+                          },
+                          "action": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "resource",
+                          "action"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "workspace_id",
+                    "name",
+                    "description",
+                    "is_system",
+                    "created_at",
+                    "permissions"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "roles"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
@@ -133,6 +201,142 @@
             "name"
           ]
         }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "role": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "workspace_id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "is_system": {
+                    "type": "integer"
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "permissions": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "resource": {
+                          "type": "string"
+                        },
+                        "action": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "resource",
+                        "action"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "workspace_id",
+                  "name",
+                  "description",
+                  "is_system",
+                  "created_at",
+                  "permissions"
+                ]
+              },
+              "replayed": {
+                "const": true
+              }
+            },
+            "required": [
+              "role",
+              "replayed"
+            ]
+          }
+        },
+        "201": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "role": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "workspace_id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "is_system": {
+                    "type": "integer"
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "permissions": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "resource": {
+                          "type": "string"
+                        },
+                        "action": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "resource",
+                        "action"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "workspace_id",
+                  "name",
+                  "description",
+                  "is_system",
+                  "created_at",
+                  "permissions"
+                ]
+              },
+              "replayed": {
+                "const": false,
+                "description": "Only with an Idempotency-Key"
+              }
+            },
+            "required": [
+              "role"
+            ]
+          }
+        }
       }
     },
     {
@@ -162,6 +366,21 @@
             "userId",
             "roleId"
           ]
+        }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "success": {
+                "const": true
+              }
+            },
+            "required": [
+              "success"
+            ]
+          }
         }
       }
     },
@@ -193,6 +412,22 @@
             "roleId"
           ]
         }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "success": {
+                "type": "boolean",
+                "description": "False: the person did not have the role"
+              }
+            },
+            "required": [
+              "success"
+            ]
+          }
+        }
       }
     },
     {
@@ -212,6 +447,28 @@
         "action": {
           "type": "string",
           "description": "A custom permission's action (with resource)"
+        }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "allowed": {
+                "type": "boolean"
+              },
+              "permission": {
+                "type": "string",
+                "description": "The permission asked about, when the request named one"
+              },
+              "reason": {
+                "const": "workspace_owner"
+              }
+            },
+            "required": [
+              "allowed"
+            ]
+          }
         }
       }
     }

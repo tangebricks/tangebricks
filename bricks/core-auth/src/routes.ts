@@ -83,19 +83,23 @@ function waitUntilOf(c: Context<AuthAppEnv>): ((task: Promise<unknown>) => void)
   }
 }
 
-const SignupBody = z.object({
+// The bodies of the routes, exported for the manifest (`httpRoutes`, body.from).
+export { DeleteAccountBody, EmailChangeConfirmBody, EmailChangeRequestBody } from "./account-routes.ts";
+export { CodeBody, VerifyBody } from "./two-factor-routes.ts";
+
+export const SignupBody = z.object({
   email: z.string().email().max(255),
   password: z.string().min(8).max(256),
   displayName: z.string().min(1).max(120).optional(),
   name: z.string().min(1).max(120).optional(),
 });
 
-const LoginBody = z.object({
+export const LoginBody = z.object({
   email: z.string().email().max(255),
   password: z.string().min(1).max(256),
 });
 
-const ConfirmBody = z.object({ token: z.string().min(1).max(256) });
+export const ConfirmBody = z.object({ token: z.string().min(1).max(256) });
 
 /** The caller's session as Better Auth reads it: null without one, "failed" when it could not be read (never "no session"). */
 async function readSession(auth: ReturnType<typeof createBetterAuth>, c: Context<AuthAppEnv>) {

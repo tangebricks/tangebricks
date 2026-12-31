@@ -289,6 +289,15 @@ describe("checkDeclarations: declared routes equal the registered ones (story 6.
       `${FILE}:6 POST /things is declared exempt public, but permissionExempt says webhook`,
     ]);
     expect(problemsOf(DECLARED(unchecked, [OK[0]!, { method: "POST", path: "/things", operationId: "c", exempt: "webhook" }], { exempt }))).toEqual([]);
+    // Story 15.12: a route that says what it answers and names no body says that it takes none, whatever else excuses it.
+    const reads = ROUTE(`    verifySignature(c);\n    const body = await c.req.json();`);
+    const self = [{ ...exempt[0]!, kind: "self" }];
+    const declares = (more: object) =>
+      problemsOf(DECLARED(reads, [OK[0]!, { method: "POST", path: "/things", operationId: "c", exempt: "self", ...more }], { exempt: self }));
+    expect(declares({})).toEqual([]);
+    expect(declares({ answers: { "200": {} } })).toEqual([
+      `${FILE}:6 POST /things reads a JSON body but declares no body (body.from: the zod schema it parses it with)`,
+    ]);
     // Query parameters read by name.
     const query = PLAIN.replace(`app.get("/things", (c) => c.json([]));`, `app.get("/things", (c) => c.json([c.req.query("limit"), c.req.query("after")]));`);
     expect(problemsOf(DECLARED(query, [{ ...OK[0]!, query: { limit: {} } }, OK[1]!]))).toEqual([

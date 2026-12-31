@@ -191,7 +191,11 @@ function manifestChanges(
   const altered = [...new Set([...was.keys(), ...is.keys()])].filter((route) => known.has(route) && was.get(route) !== is.get(route));
   if (altered.length > 0) held.push(`its manifest changes permissionExempt, which routes need no permission, for ${altered.join(", ")}`);
   const open = [...is.keys()].filter((route) => !known.has(route));
-  if (open.length > 0) followUps.push(`it adds routes that need no workspace permission (${open.join(", ")})`);
+  if (open.length > 0) {
+    // A brick that declared no routes may have had these before, unlisted.
+    const verb = before.httpRoutes === undefined ? "now lists" : "adds";
+    followUps.push(`it ${verb} routes that need no workspace permission (${open.join(", ")})`);
+  }
   // Another brick, or the user's own code, can use a capability: one that goes away is not only wiring.
   const capabilities = (provides: readonly string[] | undefined) => (provides ?? []).map((item) => item.split("@")[0]!);
   const gone = capabilities(before.provides).filter((name) => !capabilities(after.provides).includes(name));

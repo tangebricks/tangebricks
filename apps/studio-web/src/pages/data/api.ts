@@ -97,7 +97,7 @@ export function tableRoutes(entity: EntityDefinition, brickIds: readonly string[
   const brick = servingBrick(brickIds, catalog);
   const sdk = sdkEntity(entity);
   if (!brick || !sdk) return { routes: [], served: Boolean(brick?.on), refused: !sdk };
-  // Studio's catalog holds the same manifest file the assembler reads (catalog-data.json is generated from it).
+  // Studio's catalog holds the manifest file the assembler reads, without `httpRoutes` (only the table's own routes are kept below).
   const spec = generateOpenApiSpec({ project: "app", identity: "stub", bricks: [brick.id], entities: [sdk] }, [
     { id: brick.id, manifest: brick.manifest as unknown as BrickManifestFile },
   ]);
@@ -112,7 +112,7 @@ export function tableRoutes(entity: EntityDefinition, brickIds: readonly string[
       const operation = item[method] as { operationId?: unknown; tags?: unknown } | undefined;
       const id = typeof operation?.operationId === "string" ? operation.operationId : "";
       const tags = Array.isArray(operation?.tags) ? operation.tags : [];
-      // Only this table's CRUD operations (the document also lists the brick's own routes, if it declares any).
+      // Only this table's CRUD operations (the document also lists the brick's own routes).
       if (!operation || !tags.includes(entity.name)) continue;
       const kind = OPERATION_PREFIX[id.slice(0, id.indexOf("_"))];
       if (!kind) continue;
