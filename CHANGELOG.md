@@ -88,6 +88,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `executeEntityCreateRecord` fails with `NOT_CONFIGURED`.
   - The experimental step Run Sandboxed Script handed its input back as the output of a script. It now fails with
     `NOT_CONFIGURED`. So does Batch without a database, where it counted jobs that were stored nowhere.
+- **After a move from the sandbox people can sign in.** The move now makes the secrets that Studio makes on a first deploy, such as
+  the session secret, for Preview and Production. Before, sign-in failed until Preview was deployed again and promoted. A
+  secret that somebody has to save stops the move before anything is written to your Cloudflare account, as it stops a deploy,
+  and an agent's approval lists what is made.
+- **`/readyz` answers 200 again after a field of a table changed**, once the table has the app's columns. It answered 503 for good,
+  because the table's first migration reads differently now. An app from `tangebricks eject` can also take over such a database.
+  Apps made before get this with their next deploy, or with an `upgrade` that brings a newer package.
 - **An app of 0.6 can be upgraded with the command alone.** `npx @tangebricks/cli@latest upgrade` stopped at core-auth 3.0.0,
   because it can use new secrets, for Microsoft and Apple. They are optional, so the command now only names them. In an app from
   `tangebricks eject` it also says to apply the migrations before you deploy. What changes for your users, and what

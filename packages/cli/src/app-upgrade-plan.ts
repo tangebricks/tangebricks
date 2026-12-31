@@ -17,6 +17,7 @@ import {
   secretDeclarations,
   upgradeAckKey,
   versionChangeKind,
+  withEntityReadiness,
 } from "@tangebricks/assembler";
 import type { BrickManifestFile, Catalog, ChangelogExcerptEntry, ProjectLock } from "@tangebricks/assembler";
 import { lintMigration } from "@tangebricks/assembler/migration-lint";
@@ -90,6 +91,8 @@ export interface UpgradePlan {
   hono: HonoPlan;
   /** The wiring merged into the app's own code, by file. */
   wiring: Record<string, WiringChange[]>;
+  /** The readiness check of src/index.ts gets the lines that read the entities' columns (story 14.15). */
+  readiness: boolean;
   /** Packages in the app that already do not fit each other, whatever moves. */
   misfits: string[];
   /** The app's own tables the wiring needs, as migrations it adds. */
@@ -390,7 +393,9 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
   const { folder, registry } = input;
   const packageText = readFileSync(join(folder, UPGRADE_FILES.packageJson), "utf8");
   const lockText = readFileSync(join(folder, UPGRADE_FILES.lock), "utf8");
-  const entryText = readFileSync(join(folder, UPGRADE_FILES.entry), "utf8");
+  const entryAsIs = readFileSync(join(folder, UPGRADE_FILES.entry), "utf8");
+  // Story 14.15: no manifest carries the readiness check, so its new lines are put in first; the wiring is merged after.
+  const entryText = withEntityReadiness(entryAsIs);
   const pkg = JSON.parse(packageText) as HonoPackageJson;
   const lock = JSON.parse(lockText) as ProjectLock;
   const wrangler = existsSync(join(folder, "wrangler.jsonc")) ? readFileSync(join(folder, "wrangler.jsonc"), "utf8") : "";
@@ -620,7 +625,8 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
       plainDeploy: plainDeploy(pkg.scripts?.deploy ?? ""),
       envBlocks: Boolean(config.env && typeof config.env === "object" && "staging" in config.env && "production" in config.env),
       binding: config.d1_databases?.[0]?.binding,
-      files: upgradeFiles({ packageText, lockText, lock, entryText, migrations, moves, hono, wiring: chosen.wiring, wired: chosen.wired }),
+      readiness: applied.length > 0 && entryText !== entryAsIs,
+      files: upgradeFiles({ packageText, lockText, lock, entryText, entryAsIs, migrations, moves, hono, wiring: chosen.wiring, wired: chosen.wired }),
     },
   };
 }
@@ -704,9 +710,10 @@ function wiringPlanner(input: {
     installed ??= readInstalled();
     if (typeof installed.missing === "string")
       return { ok: false, assembled: false, problems: [`the wiring cannot be worked out: ${installed.missing} could not be read`] };
-    const files: Record<string, string> = { [UPGRADE_FILES.entry]: input.entryText };
+    const files: Record<string, string> = {};
     for (const path of [...WIRED_FILES, "openapi.json", "mcp-tools.json"])
       if (existsSync(join(folder, path))) files[path] = readFileSync(join(folder, path), "utf8");
+    files[UPGRADE_FILES.entry] = input.entryText;
     const old = installed as Record<string, BrickRelease>;
     const moving = Object.fromEntries(
       bricks.map((m) => {
@@ -806,7 +813,9 @@ function upgradeFiles(input: {
   packageText: string;
   lockText: string;
   lock: ProjectLock;
+  /** src/index.ts with the newest readiness check, and as the app has it. */
   entryText: string;
+  entryAsIs: string;
   migrations: ReadonlyArray<{ file: string }>;
   moves: readonly PackageMove[];
   hono: HonoPlan;
@@ -815,7 +824,10 @@ function upgradeFiles(input: {
 }): Record<string, string> {
   const applied = input.moves.filter((m) => m.status === "apply");
   if (applied.length === 0 && !input.hono.pin && !input.hono.override) return {};
-  const files: Record<string, string> = { ...input.wiring.files };
+  const files: Record<string, string> = {
+    ...(applied.length > 0 && input.entryText !== input.entryAsIs ? { [UPGRADE_FILES.entry]: input.entryText } : {}),
+    ...input.wiring.files,
+  };
   // package.json: only the pins and hono's override (its text otherwise as it is).
   let packageText = input.packageText;
   for (const m of applied) {

@@ -216,7 +216,8 @@ describe("compose", () => {
     // Story 14.47: credit-wallet 3.0.0 (its migration 0006) and the export without the invites' token move them again.
     // Story 15.5: hono 4.13.28 changes package.json, so both hashes move.
     // Story 14.50: dynamic-entities 1.2.0 (a version bump only) changes project.json and the entry.
-    expect(await computeBuildHash(files)).toBe("faadecbbc49d92b6b1968180f8def09d0640d02ff899d75b33233f6e56e90e12");
+    // Story 14.15: with entities, /readyz reads their tables' columns, so only the hash of invoice-flow moves.
+    expect(await computeBuildHash(files)).toBe("463ece3eb927a6d79a7e09ad4a6bf3c2e1fe664eda0fb9bded5da8c3ab6c35b5");
     const two = assemble(TWO_BRICK_BLUEPRINT, catalog);
     if (!two.ok) throw new Error(two.errors.join("; "));
     expect(await computeBuildHash(two.files)).toBe("7b316b1fc953b45ca1010a2cd352fb7640394b75f09f434751fef2c59343dc15");

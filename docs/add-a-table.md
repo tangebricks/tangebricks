@@ -50,7 +50,8 @@ The command refuses, and changes no file, when:
 - a name or a field is not allowed (an unknown type, a field named `id`, a relation to a table the app does not have).
 
 It adds tables only. To change a table that exists (a new column, say), write a migration of your own, list it in
-`MIGRATIONS` as below, and update `src/entities.json` and `openapi.json` to match, then run `npm run client`.
+`MIGRATIONS` as below, and update `src/entities.json` and `openapi.json` to match, then run `npm run client`. `/readyz`
+answers 503 while a table lacks a column that `src/entities.json` names.
 
 ## By hand
 

@@ -57,7 +57,8 @@ npm run upgrade -- --apply
 - `migrations/`: each new brick migration, numbered after the highest number in the folder (after your own
   migrations and the tables `npm run add-entity` added), bricks in `project.json` order;
 - `src/index.ts`: the new migrations added to the `MIGRATIONS` list with their sha256, as `npm run add-entity` does, and
-  the wiring a moved brick needs. `src/privacy.generated.ts` gets the same wiring. Nothing else in them changes.
+  the wiring a moved brick needs. `src/privacy.generated.ts` gets the same wiring. In an app made before 0.7.0, `/readyz`
+  also gets the lines that look at the columns of your tables, unless you changed that part. Nothing else in them changes.
 
 Migrations already in the app are never renumbered: wrangler records them by name, and `/readyz` compares names
 without the number. A migration the app already has with the same SQL is skipped. If the app's copy differs, that

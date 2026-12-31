@@ -570,7 +570,8 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 1.10: only the entry changed (purge, including the declared entity's table, and the suspension check).
       // Story 4.17: the entity guards are mounted per entity of entities.json at start (a loop, not one line each).
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "f8d9573c6507659f314c430647c5d8ec634a813b30fcf5521f3b14dd1d563e01",
+      // Story 14.15: /readyz reads the columns of the entities' tables, so the entry of an app with entities changed.
+      "src/index.ts": "8afbef99f39946e82d4d0a9e9d177c30e57a1b2e8efd1c1783bc65a9378e544c",
       "src/privacy.generated.ts": "a8e15d3528c73b11aa2ad3a721a1a5abe9a23b55c6d6cefcd56b639c4e7ebc7b",
       "wrangler.jsonc": "dce4f2410380b3d6191f87b3800b03e590155dbb167d2bd9a8364dce47c410c3",
     });
