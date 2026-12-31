@@ -36,7 +36,8 @@ npm create @tangebricks@latest my-app -- --preset b2b-workspace-app
 | `b2b-workspace-app` | B2B workspace app: sign-in, workspaces, roles, API keys, audit trail, feature flags, in-app notifications, outbound webhooks |
 
 `reference-ai-saas` also has one sample table, `sample_usage_entries` (a title and a status), and a sample workflow,
-`credit_grant_flow`, that grants credits and writes a row to it. They show how a table and a workflow fit together;
+`usage_entry_flow`, that writes a row to it. They show how a table and a workflow fit together. The
+workflow, in `src/workflows.json`, is a record: nothing in an app made this way runs it. The table is only an example:
 the real credit ledger and usage meters belong to the `credit-wallet` and `metered-usage` bricks. Keep them, or replace them with your own tables
 (see [Add a table](#add-a-table)).
 

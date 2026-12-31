@@ -140,10 +140,11 @@ describe("the reference AI SaaS template (story 3.5)", () => {
     expect(files["src/index.ts"]).toMatch(/runPlanCreditSweep/);
     // The model calls stay capped whatever the credits.
     expect(llm?.config).toMatchObject({ dailyCallCap: 200, workspaceDailyCallCap: 50, maxTokens: 256 });
-    // credit_grant_flow is a graph run only through the signed, keyed Workflow trigger; no brick route grants credits on
-    // sign-up (core-auth and multi-workspace never reach the wallet).
-    const grantGraphs = (referenceBlueprint.workflows as Array<{ id: string; trigger?: { kind?: string } }>).map((w) => w.id);
-    expect(grantGraphs).toEqual(["credit_grant_flow"]);
+    // No workflow of the template grants credits, and no brick route does on sign-up (core-auth and multi-workspace never
+    // reach the wallet).
+    const workflows = referenceBlueprint.workflows as Array<{ id: string; nodes: Array<{ type: string }> }>;
+    expect(workflows.map((w) => w.id)).toEqual(["usage_entry_flow"]);
+    expect(workflows.flatMap((w) => w.nodes.map((n) => n.type))).not.toContain("credit-wallet.credit");
     for (const id of ["core-auth", "multi-workspace"]) {
       expect(JSON.stringify(catalog.bricks[id]!.manifest.worker.routes)).not.toContain("credit-wallet");
     }

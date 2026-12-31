@@ -184,6 +184,11 @@ const ROUTES_CHANGED = "its routes (and so the app's OpenAPI operations and MCP 
 
 const STEPS_CHANGED = "it changes how its workflow steps run; read its notes before you deploy workflows that use them";
 
+/** A brick's workflow steps without their summaries: words for a person, which change nothing in the app. */
+function withoutSummaries(manifest: Partial<BrickManifestFile>): Array<Record<string, unknown>> {
+  return ((manifest.nodes ?? []) as unknown as Array<Record<string, unknown>>).map(({ summary: _, ...step }) => step);
+}
+
 /**
  * A brick's workflow steps without what only the engine reads from the package: whether a step is `idempotent` (so it may be
  * retried), and a step's own use of the database or of a binding the brick already asks the app for. Anything else that
@@ -192,7 +197,7 @@ const STEPS_CHANGED = "it changes how its workflow steps run; read its notes bef
 function stepsTheAppMatches(manifest: Partial<BrickManifestFile>): unknown {
   const asked: unknown = manifest.bindings;
   const has = new Set(["DB", ...(Array.isArray(asked) ? (asked as string[]) : Object.keys(asked ?? {}))]);
-  return ((manifest.nodes ?? []) as unknown as Array<Record<string, unknown>>).map(({ idempotent: _, bindings, ...step }) => ({
+  return withoutSummaries(manifest).map(({ idempotent: _, bindings, ...step }) => ({
     ...step,
     needs: ((bindings ?? []) as string[]).filter((name) => !has.has(name)),
   }));
@@ -231,7 +236,7 @@ function manifestChanges(
   const followUps: string[] = [];
   const why = (key: string) => `its manifest changes ${key}, which the app's generated wiring has to match`;
   for (const key of HELD_KEYS) if (normal(before[key]) !== normal(after[key])) held.push(why(key));
-  if (normal(before.nodes) !== normal(after.nodes)) {
+  if (normal(withoutSummaries(before)) !== normal(withoutSummaries(after))) {
     if (normal(stepsTheAppMatches(before)) !== normal(stepsTheAppMatches(after))) held.push(why("nodes"));
     else followUps.push(STEPS_CHANGED);
   }

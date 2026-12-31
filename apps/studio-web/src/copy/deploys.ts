@@ -1,6 +1,7 @@
 // Story 11.1 (AD-10; EXPERIENCE.md Voice and Tone, Deploys): the plain words of the Deploys page, its environment cards
 // and its deploy history. Sentence case; health is a dot and a word; every empty state says what to do next.
 
+import { TRIGGERS_WHEN_DEPLOYED } from "@tangebricks/blueprint";
 import { countOf, itOrThem } from "./count.ts";
 
 /** The environments, by their id (the URL keeps the id). */
@@ -226,6 +227,8 @@ export const PLAN_SHEET_COPY = {
     title: "Live without redeploy",
     body: "Only workflows change. Studio updates them in the database without uploading your app again.",
   },
+  /** Story 14.52: in the plan of a project that has workflows. */
+  workflowsNote: TRIGGERS_WHEN_DEPLOYED,
   reusedBuild: (build: string) => `Promotes Preview's build ${build}. Nothing is rebuilt.`,
   draftAhead: (rev: number, head: number) => `Your draft is at r${head}. Its changes since r${rev} are not part of this: deploy Preview first to promote them.`,
   openApi: "Download OpenAPI",

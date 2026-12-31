@@ -152,6 +152,20 @@ function deployedBody(overrides: Record<string, unknown> = {}) {
 }
 const isDisabled = (el: HTMLElement) => el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true";
 
+/** Story 14.52: the plan says what the triggers of the workflows that ship do, once deployed. */
+describe("the plan of a revision with workflows", () => {
+  it("says it once, and not for a revision without any", async () => {
+    route("POST", "/api/projects/acme/environments/preview/plan", planBody({ workflowCount: 2 }));
+    renderSheet();
+    expect((await screen.findByTestId("deploy-plan-workflows")).textContent).toBe(PLAN_SHEET_COPY.workflowsNote);
+    cleanup();
+    route("POST", "/api/projects/acme/environments/preview/plan", planBody({ workflowCount: 0 }));
+    renderSheet();
+    await waitFor(() => expect(screen.getByTestId("deploy-plan-reason").textContent).not.toBe(PLAN_SHEET_COPY.loadingReason));
+    expect(screen.queryByTestId("deploy-plan-workflows")).toBeNull();
+  });
+});
+
 describe("Deploy plan sheet (story 11.3)", () => {
   it("shows the counts, the checks from the plan, the token's last real check, what changes and the SQL", async () => {
     signIn("owner");

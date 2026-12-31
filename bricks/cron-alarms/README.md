@@ -8,6 +8,8 @@ A schedule may start only the Workflow bindings the app lists in the `CRON_WORKF
 entry): a comma-separated list of binding names, for example `"REPORTS_WF,NIGHTLY_SYNC_WF"`. Entries are trimmed and
 empty entries ignored.
 
+- An app made with tangebricks, or deployed from Studio, does not set it: a schedule there does not start one of the app's
+  workflows yet. Set it yourself, with a binding for each Workflow you wrote.
 - Unset or empty: no Workflow target is allowed. URL targets (`targetUrl`) are unaffected and keep the SSRF guard.
 - `POST /api/schedules` with a `targetWorkflowId` not on the list answers `400 { error, code: "WORKFLOW_TARGET_NOT_ALLOWED" }` and writes nothing.
 - The list is checked again when a schedule fires. A target removed from the list since the schedule was made is recorded

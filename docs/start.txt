@@ -49,6 +49,9 @@ There are two presets. Pick the one closest to the user's idea:
 - b2b-workspace-app: a B2B workspace app. Sign-in, workspaces, roles, API keys, an audit trail, feature flags, in-app
   notifications, outbound webhooks.
 
+Each preset has a sample workflow in src/workflows.json. In an app made with npm create it is a record: nothing runs it.
+Do not promise the user that a webhook, a schedule or a new record starts a workflow. Write that logic in src/.
+
 Each brick has a reference page: what it does, its maturity tier, routes, settings, secrets and test results. Read the
 pages of the bricks the idea needs, starting at the brick list:
 https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/README.md

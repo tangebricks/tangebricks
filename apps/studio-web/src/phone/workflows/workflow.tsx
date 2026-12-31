@@ -1,3 +1,4 @@
+import { TRIGGERS_WHEN_DEPLOYED } from "@tangebricks/blueprint";
 import { ArrowLeftIcon } from "@phosphor-icons/react";
 import { useParams } from "@tanstack/react-router";
 import { useMemo } from "react";
@@ -182,6 +183,9 @@ export function PhoneWorkflow({ project }: { project: string }) {
           <span className="flex min-w-0 flex-wrap items-center gap-2">
             <Tag status="neutral">{triggerTagText(triggerKindOf(workflow.trigger))}</Tag>
           </span>
+          <p data-testid="phone-workflow-trigger-note" className="type-caption text-text-secondary">
+            {TRIGGERS_WHEN_DEPLOYED}
+          </p>
           <LastRunLine last={last} env={env} />
         </header>
         {workflow.nodes.length === 0 ? (

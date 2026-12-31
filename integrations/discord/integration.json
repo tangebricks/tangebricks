@@ -664,7 +664,7 @@
     {
       "id": "interaction_created",
       "label": "Discord Interaction / Webhook",
-      "summary": "Fires when a signed Discord interaction or webhook event is received.",
+      "summary": "The first step of a workflow for a signed Discord interaction or webhook event.",
       "verifier": "discord-ed25519",
       "signatureHeader": "X-Signature-Ed25519",
       "eventIdPath": "id",

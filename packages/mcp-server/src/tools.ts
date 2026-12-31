@@ -30,6 +30,7 @@ import {
   toAssemblerBlueprint,
   withProposalDescription,
   ofWorkflow,
+  TRIGGERS_WHEN_DEPLOYED,
 } from "@tangebricks/blueprint";
 import type { ActionableIssue, BlueprintState, BlueprintValidationError, IssueEnrichmentContext, Op, OpType, SemanticDiff } from "@tangebricks/blueprint";
 import { entitySchema, parseEntities, relationKeyHint, validateGraph } from "@tangebricks/sdk";
@@ -770,6 +771,7 @@ const getNode: Tool = {
       type: entry.type,
       label: entry.label,
       summary: entry.summary,
+      ...(entry.role === "trigger" ? { note: TRIGGERS_WHEN_DEPLOYED } : {}),
       role: entry.role,
       source: entry.source,
       app: entry.app,
@@ -1344,7 +1346,8 @@ async function proposalRequiredRefusal(
 const applyOpsTool: Tool = {
   name: "apply_ops",
   description:
-    'Propose (default) or apply blueprint operations. add_entity/update_entity field types: text, longtext (<=100000 chars), number, boolean, enum, date (YYYY-MM-DD), money ({amount, currency}: integer minor units, currency one of the declared ISO-4217 currencies, e.g. ["INR"]) and relation, which points at a declared entity with the relation key: {"name":"customer_id","type":"relation","relation":"customer"}.',
+    'Propose (default) or apply blueprint operations. add_entity/update_entity field types: text, longtext (<=100000 chars), number, boolean, enum, date (YYYY-MM-DD), money ({amount, currency}: integer minor units, currency one of the declared ISO-4217 currencies, e.g. ["INR"]) and relation (relation key: a declared entity): {"name":"customer_id","type":"relation","relation":"customer"}. ' +
+    TRIGGERS_WHEN_DEPLOYED,
   input: z.object({
     project: projectName,
     expectedRev: z.number().int().min(0).optional(),
@@ -2920,6 +2923,7 @@ const deployPlan: Tool = {
           codeHash: body.codeHash ?? null,
           graphHash: body.graphHash ?? null,
           liveWithoutRedeploy: Boolean(body.liveWithoutRedeploy),
+          ...(Number(body.workflowCount) > 0 ? { workflowsNote: TRIGGERS_WHEN_DEPLOYED } : {}),
           blockers: actionableBlockers,
           issues: actionableBlockers,
           ...(secretNamesWith("will_generate").length > 0 ? { willGenerateSecrets: secretNamesWith("will_generate") } : {}),

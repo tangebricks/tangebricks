@@ -43,15 +43,15 @@
   ],
   "workflows": [
     {
-      "id": "credit_grant_flow",
-      "name": "Credit Grant & Usage Meter Flow",
-      "trigger": { "kind": "webhook", "path": "/webhooks/credit-grant" },
+      "id": "usage_entry_flow",
+      "name": "Usage Entry Flow",
+      "trigger": { "kind": "webhook", "path": "/webhooks/usage-entry" },
       "nodes": [
         {
-          "id": "n_credit",
-          "type": "credit-wallet.credit",
-          "label": "Grant Workspace Credits",
-          "data": { "amount": 100 },
+          "id": "n_entry",
+          "type": "core.field_map",
+          "label": "Pick the Entry's Fields",
+          "data": { "mappings": { "title": "body.title", "status": "body.status" } },
           "position": { "x": 420, "y": 180 }
         },
         {
@@ -64,23 +64,23 @@
         {
           "id": "n_trigger",
           "type": "core.webhook",
-          "label": "Credit Grant Webhook",
+          "label": "Usage Entry Webhook",
           "data": { "method": "post" },
           "position": { "x": 120, "y": 180 }
         }
       ],
       "edges": [
         {
-          "id": "e_credit_record",
-          "source": "n_credit",
+          "id": "e_entry_record",
+          "source": "n_entry",
           "target": "n_record",
           "sourceHandle": "out",
           "targetHandle": "in"
         },
         {
-          "id": "e_trig_credit",
+          "id": "e_trig_entry",
           "source": "n_trigger",
-          "target": "n_credit",
+          "target": "n_entry",
           "sourceHandle": "out",
           "targetHandle": "in"
         }
@@ -90,10 +90,6 @@
   "metadata": {
     "displayName": "AI Credits SaaS",
     "description": "Multi-tenant AI SaaS with credit wallet, subscription plans, metered usage, vector memory, API keys, and usage ledger.",
-    "layout": {
-      "n_trigger": { "x": 120, "y": 180 },
-      "n_credit": { "x": 420, "y": 180 },
-      "n_record": { "x": 720, "y": 180 }
-    }
+    "layout": { "n_entry": { "x": 420, "y": 180 }, "n_record": { "x": 720, "y": 180 }, "n_trigger": { "x": 120, "y": 180 } }
   }
 }

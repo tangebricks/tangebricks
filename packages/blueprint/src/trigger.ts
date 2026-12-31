@@ -26,3 +26,10 @@ export function triggerKindOfStep(type: string): "manual" | "queue" | "webhook" 
   if (type === "core.webhook" || type.includes("webhook") || /^int:[^.]+\.trigger\./.test(type)) return "webhook";
   return "event";
 }
+
+/**
+ * Story 14.52: what a workflow's trigger does in a deployed app today, said once. Studio's copy (trigger chooser,
+ * Workflows page, deploy plan) and the MCP tools take the words from here; the docs repeat them. The story that makes
+ * triggers start workflows changes this sentence.
+ */
+export const TRIGGERS_WHEN_DEPLOYED = "In a deployed app, a trigger doesn't start its workflow yet. You can test the workflow in Studio.";

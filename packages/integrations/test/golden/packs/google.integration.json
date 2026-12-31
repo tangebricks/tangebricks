@@ -768,7 +768,7 @@
     {
       "id": "push_notification",
       "label": "Google Push Notification",
-      "summary": "Fires when a Google Calendar, Drive, or Gmail push notification arrives.",
+      "summary": "The first step of a workflow for a Google Calendar, Drive, or Gmail push notification.",
       "verifier": "shared-secret",
       "signatureHeader": "X-Goog-Channel-Token",
       "eventIdPath": "message.messageId",

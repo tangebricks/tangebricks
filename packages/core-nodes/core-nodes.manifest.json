@@ -15,7 +15,7 @@
     {
       "type": "core.webhook",
       "label": "Webhook Trigger",
-      "summary": "Starts a workflow from a verified inbound HTTP webhook payload.",
+      "summary": "The first step of a workflow for an inbound HTTP webhook; outputs its payload.",
       "role": "trigger",
       "inputs": [],
       "outputs": [
@@ -44,7 +44,7 @@
     {
       "type": "core.schedule",
       "label": "Schedule Trigger",
-      "summary": "Starts a workflow on a recurring cron schedule.",
+      "summary": "The first step of a workflow for a recurring schedule; outputs the scheduled time.",
       "role": "trigger",
       "inputs": [],
       "outputs": [
@@ -69,7 +69,7 @@
     {
       "type": "core.brick_event",
       "label": "Brick Event Trigger",
-      "summary": "Starts a workflow when an enabled brick emits a domain event.",
+      "summary": "The first step of a workflow for an event of an enabled brick; outputs the event.",
       "role": "trigger",
       "inputs": [],
       "outputs": [

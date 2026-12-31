@@ -138,7 +138,7 @@ export const MONITOR_COPY = {
     /** A run's workflow that the project's list doesn't have (removed, or not loaded). */
     unknownWorkflow: "Unknown workflow",
     emptyTitle: "No runs yet.",
-    emptyBody: "Runs show here once a workflow runs, from a trigger or a test. Open Workflows to test one.",
+    emptyBody: "Runs show here once a workflow runs. Open Workflows to test one.",
     openWorkflows: "Open Workflows",
     emptyFilteredTitle: "No runs match.",
     emptyFilteredBody: "Try another status, workflow, trigger or time.",

@@ -104,6 +104,21 @@ describe("ManifestSchema v2 and @tangebricks/core-nodes conformance", () => {
     }
   });
 
+  test("core.if with exists: a field that is not there, or is empty, does not exist", async () => {
+    const branch = async (input: unknown, data: Record<string, unknown>) => {
+      const run = await coreNodesModule.executeIfNode({ data: { operator: "exists", ...data }, inputs: { in: input } } as never);
+      return (run.out as { branch: string }).branch;
+    };
+    expect(await branch({ lead: "u1" }, { field: "lead" })).toBe("true");
+    expect(await branch({ lead: 0 }, { field: "lead" })).toBe("true");
+    expect(await branch({ lead: null }, { field: "lead" })).toBe("false");
+    expect(await branch({}, { field: "lead" })).toBe("false");
+    // Without a field, the input itself or the value given as `left`.
+    expect(await branch({}, {})).toBe("true");
+    expect(await branch(null, {})).toBe("false");
+    expect(await branch({}, { field: "lead", left: "x" })).toBe("true");
+  });
+
   test("blueprint applyOp validates add_node, update_node, and connect_edges against catalog nodes[] port definitions", () => {
     const registry = buildCatalogNodeRegistry(catalog);
     expect(registry.has("core.webhook")).toBe(true);
