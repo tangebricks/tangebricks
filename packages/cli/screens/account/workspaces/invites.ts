@@ -224,7 +224,7 @@ async function accept(page: Page, token: string): Promise<string | undefined> {
     INVITE_REVOKED: "The person who sent this may not invite people like this any more. Ask an owner of the workspace.",
     WORKSPACE_SUSPENDED: "This workspace is stopped, so nobody can come in now. Ask the person who invited you.",
     INVITE_EMAIL_MISMATCH:
-      "This invite is for another email address, or it is not proven yet that yours belongs to you. Sign in with the address it was sent to, and use a code by email: that proves it. If this app sends no codes, choose “Forgotten your password?”: its link proves it too. Then open the link of the invite again.",
+      "This invite is for another email address, or it is not proven yet that yours belongs to you. Sign in with the address it was sent to. If you did, prove it: choose “Forgotten your password?” or a code by email, whichever this app has. Then open the link of the invite again. If this app sends no emails, ask for an invite without an email address.",
   });
 }
 
