@@ -2016,6 +2016,8 @@ export interface DeployPlanPayload {
   lastDeployDidNotPass?: { since: string };
   /** What is on record was deployed to the Cloudflare account this environment was connected to before. */
   accountChanged?: true;
+  /** That account's database could not be read, so the plan lists every migration, also one that ran there before. */
+  databaseNotRead?: true;
   /** A deploy or rollback runs, or was cut off less than five minutes ago. */
   deployRunning?: true;
   action: "create" | "update" | "hot_apply_graphs" | "noop";

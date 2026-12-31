@@ -242,6 +242,8 @@ export const PLAN_SHEET_COPY = {
   accountChanged: (env: string) => `${env} is connected to another Cloudflare account now`,
   accountChangedBody:
     "What it runs was deployed to the account before. Deploy to put the app and its database in this account. The data in the other account is not copied.",
+  databaseNotRead:
+    "Studio couldn't read this account's database, so the list below has every database change, also one that may be there already. The deploy looks again before it changes anything.",
   previewFirstReason: "Nothing is on Preview yet. Deploy Preview first, then promote it",
   blockedReason: "Fix the checks marked Blocked or Missing to deploy",
   loadingReason: "The plan is still loading",

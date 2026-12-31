@@ -92,7 +92,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - After a failed deploy with a custom migration, a rollback judges that migration by its SQL, as it does after a deploy that
     passed. One that only adds no longer stands in the way.
   - The plan of an environment that was connected to another account lists the database changes that will run there. Studio reads
-    that account's database for it and changes nothing.
+    that account's database for it and changes nothing; when it can't, the plan says so and lists them all. A custom migration
+    that ran in the account before is not part of a new deploy: add it again if the new database needs it.
 - **A saved key belongs to one step of one workflow.** When another workflow gets a step with the same id, the first step keeps
   its key and the new one asks for its own; until now neither used it. Keys that are bound today go on working as they are.
   `bind_secret_ref` and `unbind_secret_ref` take an optional `workflowId`, which says whose key is meant when two workflows have
@@ -172,8 +173,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   step fails with `CONNECTION_ADDRESS_CHANGED` and nothing is sent, until the workspace connects again. Existing connections keep working:
   the first use after the update notes the address the app has then. This matters for apps that give the brick a provider of their own.
 - **A privacy export leaves out what a brick keeps encrypted or as a hash:** the keys of connections (integration-connections,
-  webhook-gateway) and channels (omnichannel-outbound), and the hashes of API keys (public-api-keys), codes and client secrets
-  (oauth-server 1.0.1). The rows are still in it, and it names each column with the reason. An app gets this with `upgrade`, which
+  webhook-gateway) and channels (omnichannel-outbound), and the hashes of API keys (public-api-keys), codes, SCIM tokens
+  (identity-federation) and client secrets (oauth-server 1.0.1). The rows are still in it, and it names each column with the reason. An app gets this with `upgrade`, which
   rewrites `src/privacy.generated.ts`.
 - **Studio reads at most 1 MiB of a request before it knows who sends it.** The rest, up to 32 MiB, is read for a known sign-in or
   agent token; otherwise the answer is 401. Imports work as before.

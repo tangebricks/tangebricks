@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "bf446d23d51e9eba6f63a42b9acbbeca0a05a136246f13a34378d5fb9264ef84",
+  "catalogVersion": "8ee1e8e5a6c108911d54df9be3e6077520ed945b8d3beb4d3fe762c63bfea7ba",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -4195,7 +4195,13 @@
             "sso_connections": {
               "subject": "workspace",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "scim_token",
+                  "reason": "The value the app checks the token of your directory with. The token itself is not kept"
+                }
+              ]
             },
             "sso_federated_identities": {
               "subject": "user",
@@ -4243,7 +4249,7 @@
         "migrations/0002_auth_requests.sql": "-- identity-federation 0002: Transient SSO authorization requests for PKCE, nonce, and state tracking\n-- 10-minute TTL\n\nCREATE TABLE IF NOT EXISTS sso_auth_requests (\n  state TEXT PRIMARY KEY CHECK (length(state) BETWEEN 1 AND 256),\n  connection_id TEXT NOT NULL REFERENCES sso_connections(id) ON DELETE CASCADE,\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  redirect_uri TEXT NOT NULL CHECK (length(redirect_uri) <= 1024),\n  nonce TEXT NOT NULL CHECK (length(nonce) BETWEEN 1 AND 256),\n  code_verifier TEXT CHECK (code_verifier IS NULL OR length(code_verifier) <= 256),\n  code_challenge TEXT NOT NULL CHECK (length(code_challenge) <= 256),\n  code_challenge_method TEXT NOT NULL DEFAULT 'S256',\n  expires_at INTEGER NOT NULL,\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS sso_auth_req_exp_idx ON sso_auth_requests(expires_at);\n"
       },
       "changelog": {
-        "1.0.2": "SCIM tokens stored as hashes\n\n### Security\n\n- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this\n  brick does not use; no code change. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises\n  the app's own `hono` in `package.json` with it.\n- A connection's SCIM bearer token is stored as `sha256:<hex>` of the token, never as the token itself, so reading\n  the database no longer yields working SCIM tokens (issue #152).\n- SCIM sync compares the presented token in constant time.\n\n### Changed\n\n- A token saved by 1.0.1 or earlier is still accepted and is rewritten as its hash on its first successful SCIM call.\n  To hash an idle connection's token now, save the connection again with a new token.\n- `createConnection` returns the stored hash in `scim_token`. The routes still show only `has_scim_token`.\n- `scimSyncUser` trims the presented token before checking it, as the SCIM route already did.\n- New export `hashScimToken(token)`.",
+        "1.0.2": "SCIM tokens stored as hashes\n\n### Security\n\n- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this\n  brick does not use; no code change. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises\n  the app's own `hono` in `package.json` with it.\n- A connection's SCIM bearer token is stored as `sha256:<hex>` of the token, never as the token itself, so reading\n  the database no longer yields working SCIM tokens (issue #152).\n- SCIM sync compares the presented token in constant time.\n\n### Changed\n\n- A privacy export lists `sso_connections` without `scim_token`, the hash of the SCIM token, and says so under `$omitted_columns`\n  with the reason. An erasure still deletes the whole row.\n- A token saved by 1.0.1 or earlier is still accepted and is rewritten as its hash on its first successful SCIM call.\n  To hash an idle connection's token now, save the connection again with a new token.\n- `createConnection` returns the stored hash in `scim_token`. The routes still show only `has_scim_token`.\n- `scimSyncUser` trims the presented token before checking it, as the SCIM route already did.\n- New export `hashScimToken(token)`.",
         "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }

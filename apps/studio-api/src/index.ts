@@ -48,7 +48,7 @@ import { openVaultValue } from "./root-keys.ts";
 import { environmentChangedMeanwhile, recordDeploymentStep, recordOnEnvironment, sandboxNotSaved, saveRevert } from "./unrecorded-deployment.ts";
 import { createEnvironmentRepairRoutes, readEnvironmentsAndRepair } from "./routes/environment-repair.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
-import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
+import { createCloudflareTokenConnectRoutes, withoutAccountNames } from "./routes/cloudflare-token-connect.ts";
 import { createCloudflareSignInRoutes } from "./routes/cloudflare-sign-in.ts";
 import { CloudflareSignInError, signInRefusalAnswer } from "./security/cloudflare-sign-in.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
@@ -1687,6 +1687,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       {
         ...ctx.plan,
         ...(await lastDeployOf(db, ctx.envRecord)),
+        ...(ctx.databaseNotRead ? { databaseNotRead: true } : {}),
         ...(accountPlan ? { accountPlan } : {}),
         project,
         orgId: authz.orgId,
@@ -3283,6 +3284,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       if (!inlineVerified.ok) return inlineVerified.response;
       const verification = inlineVerified.report;
       inlineVerification = verification;
+      const seen = seesPrivateDetails(resolved.caller, authz.role) ? verification : withoutAccountNames(verification);
       if (!verification.ok || !verification.accountId) {
         const errorCode = verification.isGlobalApiKey
           ? "GLOBAL_API_KEY_REJECTED"
@@ -3292,10 +3294,10 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         return c.json(
           {
             ok: false,
-            verification,
+            verification: seen,
             error: {
               code: errorCode,
-              message: verification.summaryMessage,
+              message: seen.summaryMessage,
               missingPermissionIds: verification.missingPermissionIds,
               missingPermissionLabels: verification.missingPermissionLabels,
               remediationUrl: verification.remediationUrl,

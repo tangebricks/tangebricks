@@ -101,6 +101,8 @@ export async function buildEnvironmentPlanContext(
       graphs: Record<string, string>;
       configuredSecretValues: Record<string, string>;
       deployedState: PersistedDeployedState;
+      /** Connected to another account, whose database could not be read: some of the migrations may have run there. */
+      databaseNotRead?: true;
       /** Story 6.1: the lock of the build live in this environment (null when nothing is deployed there yet). */
       previousLock: ProjectLock | null;
       /** Story 6.1: the lock of the build this plan deploys. */
@@ -347,7 +349,11 @@ export async function buildEnvironmentPlanContext(
     if (refusals.length > 0) return { ok: false, status: 422, error: upgradeRefusalError(refusals) };
   }
 
-  const { state: deployedState, databaseExists } = await stateInAccount({
+  const {
+    state: deployedState,
+    databaseExists,
+    databaseNotRead,
+  } = await stateInAccount({
     env,
     deploy: deployContext.appOptions.deploy,
     saved,
@@ -570,6 +576,7 @@ export async function buildEnvironmentPlanContext(
     graphs,
     configuredSecretValues,
     deployedState,
+    ...(databaseNotRead ? { databaseNotRead } : {}),
     previousLock,
     nextLock,
     upgradeBaseline: nextLock ? checkedAgainst((nextLock.bricks ?? []).map((b) => b.id)) : null,

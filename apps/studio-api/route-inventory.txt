@@ -1327,6 +1327,7 @@ POST /api/projects/:project/sandbox/promote-to-byoc
     refuses authz.status if !authz.ok
     guard refuseUnseenMove(rawBody, promoted) -> exits if unseen with its own answer
     guard verifyDeployTokenForRoute(c.env, inlineToken, bodyData?.accountId, appOptions.deploy) -> exits if !inlineVerified.ok with its own answer [when inlineToken]
+    calls seesPrivateDetails
     guard refuseConnectingProject(db, authz.orgId, project) -> exits if connectRefusal with connectRefusal.status
     refuses connectRefusal.status if connectRefusal
     calls moveApprovalOf
@@ -1334,7 +1335,6 @@ POST /api/projects/:project/sandbox/promote-to-byoc
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote_to_byoc", env: bodyData?.deployProduction ? "production" : "preview", target: byocDestination.accountId, blueprintRev: sandboxSummary.deployedRev, planFingerprint: await sha256Hex(JSON.stringify({ accountId: byocDestination.accountId, token: byocDestination.token, buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, confirmDestructive: bodyData?.confirmDestructive === true, confirmedMigrationNames: [...(bodyData?.confirmedMigrationNames ?? [])].sort(), migrations: move.digests})), summary: { accountId: byocDestination.accountId, accountName: inlineVerification?.accountName ?? existingByocToken?.accountName ?? null, token: byocDestination.token.startsWith("ref:") ? byocDestination.token : "inline token (sha256 bound)", buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, ...move.summary}}, bodyData?.approvalId) -> exits if byocGate with its own answer
     refuses ctx.status if !ctx.ok
     guard refuseChangedMove(c.req.raw, move, "preview", ctx) -> exits if changed with its own answer
-    calls seesPrivateDetails
     calls executeEnvironmentDeployment
     calls stoppedAtProduction
     guard refuseChangedMove(c.req.raw, move, "production", prodCtx) -> exits if changedProduction with its own answer [when bodyData?.deployProduction]

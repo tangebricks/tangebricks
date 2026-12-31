@@ -48,7 +48,7 @@ export async function customMigrations(
       };
     }
     if (!taken.has(migrationKey(name))) taken.set(migrationKey(name), sql);
-    migrations.push({ name, sql: item.sql, sha256: item.sha256 ?? (await sha256Hex(item.sql)) });
+    migrations.push({ name, sql: item.sql, sha256: await sha256Hex(item.sql) });
   }
   return { ok: true, migrations };
 }

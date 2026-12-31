@@ -105,7 +105,7 @@ describe("exportOmit: columns a privacy export leaves out (story 14.17)", () => 
     expect(parse(omit()).success).toBe(false);
   });
 
-  test("no brick exports a value it keeps encrypted or as a hash (story 14.15)", () => {
+  test("no brick exports a column that is named as an encrypted value or a hash, or a hashed SCIM token (story 14.15)", () => {
     const exported: string[] = [];
     const omitted: string[] = [];
     for (const [id, brick] of Object.entries(catalog.bricks)) {
@@ -114,7 +114,7 @@ describe("exportOmit: columns a privacy export leaves out (story 14.17)", () => 
         if (!rule.export) continue;
         const left = new Set(rule.exportOmit?.map(({ column }) => column));
         for (const column of tables.get(table) ?? [])
-          if (/sealed|cipher|_hash$|^iv_/.test(column)) (left.has(column) ? omitted : exported).push(`${id}: ${table}.${column}`);
+          if (/sealed|cipher|_hash$|^iv_|^scim_token$/.test(column)) (left.has(column) ? omitted : exported).push(`${id}: ${table}.${column}`);
       }
     }
     expect(exported).toEqual([]);

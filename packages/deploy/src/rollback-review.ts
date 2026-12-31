@@ -150,7 +150,13 @@ export function reviewRollbackSchema(current: RollbackSchemaSide, target: Rollba
     for (const t of tablesCreatedBy([sql])) known.add(t);
     migrationsSinceTarget.push(reason ? { name, additive: false, reason } : { name, additive: true });
   }
-  const targetMigrationsMissing = target.appliedMigrations.filter((name) => !currentSet.has(name));
+  // The same name can stand for other SQL in another account: then the target's own did not run here.
+  const ranHere = new Map(current.appliedMigrations.map((name) => [migrationKey(name), current.appliedMigrationSql?.[name]]));
+  const ranOther = (name: string) => {
+    const sql = target.appliedMigrationSql?.[name];
+    return sql !== undefined && ranHere.get(migrationKey(name)) !== sql;
+  };
+  const targetMigrationsMissing = target.appliedMigrations.filter((name) => !currentSet.has(name) || ranOther(name));
   const blocking = migrationsSinceTarget.filter((m) => !m.additive);
   const names = (list: RollbackSchemaMigration[]) => list.map((m) => m.name).join(", ");
   const note =

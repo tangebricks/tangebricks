@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "bf446d23d51e9eba6f63a42b9acbbeca0a05a136246f13a34378d5fb9264ef84",
+  "catalogVersion": "8ee1e8e5a6c108911d54df9be3e6077520ed945b8d3beb4d3fe762c63bfea7ba",
   "bricks": {
     "agent-sandbox": {
       "manifestVersion": 2,
@@ -2596,7 +2596,13 @@
           "sso_connections": {
             "subject": "workspace",
             "erase": "delete",
-            "export": true
+            "export": true,
+            "exportOmit": [
+              {
+                "column": "scim_token",
+                "reason": "The value the app checks the token of your directory with. The token itself is not kept"
+              }
+            ]
           },
           "sso_federated_identities": {
             "subject": "user",

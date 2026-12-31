@@ -122,6 +122,18 @@ describe("the name of the Cloudflare account in the answer to", { timeout: 60_00
   });
 });
 
+it("a move with a token that lacks a right names the account the same way", { timeout: 60_000 }, async () => {
+  const w = await world();
+  await sandbox(w);
+  for (const who of ["owner", "builder"] as const) {
+    const res = await w.as(who, move, { token: "cf_missing_d1_token_0123456789", accountId: w.accountId });
+    expect(res.status, res.text).toBe(422);
+    expect(res.body.verification.accountId).toBeTruthy();
+    // The name that the fake Cloudflare gives.
+    expect(res.text.includes("Acme"), res.text).toBe(who === "owner");
+  }
+});
+
 describe("what is read afterwards", () => {
   let w: World;
   beforeAll(async () => {

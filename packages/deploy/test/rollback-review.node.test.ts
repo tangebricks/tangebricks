@@ -112,6 +112,15 @@ describe("reviewRollbackSchema", () => {
     });
   });
 
+  test("the same name with other SQL is another migration (story 14.15)", () => {
+    const [target, current] = ["CREATE TABLE extra (id TEXT);", "ALTER TABLE orders RENAME COLUMN note TO memo;"].map((sql) =>
+      side({ ...BASE, "9900_custom_migration.sql": sql }),
+    );
+    expect(reviewRollbackSchema(current!, target!)).toMatchObject({ rollbackAllowed: false, targetMigrationsMissing: ["9900_custom_migration.sql"] });
+    expect(reviewRollbackSchema({ ...current!, appliedMigrationSql: BASE }, target!).codeOnlyAllowed).toBe(false);
+    expect(reviewRollbackSchema(target!, target!).codeOnlyAllowed).toBe(true);
+  });
+
   test("a migration whose SQL is not on record cannot be shown to only add", () => {
     const review = reviewRollbackSchema({ appliedMigrations: [...Object.keys(BASE), "0002_x.sql"], appliedMigrationSql: BASE }, side(BASE));
     expect(review.codeOnlyAllowed).toBe(false);

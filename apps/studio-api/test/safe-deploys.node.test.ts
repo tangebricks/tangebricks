@@ -98,7 +98,7 @@ test("connected to another account at the same revision, the plan says there is 
   await s.connect("0123456789abcdef0123456789abcdef");
   // Nothing of this account can be read here: the plan lists every migration.
   const there = await s.ok(s.plan());
-  expect(there).toMatchObject({ accountChanged: true, action: "update", d1: { createDatabase: true, destructiveWarnings: [] } });
+  expect(there).toMatchObject({ accountChanged: true, databaseNotRead: true, action: "update", d1: { createDatabase: true, destructiveWarnings: [] } });
   expect(pending(there).length).toBeGreaterThan(5);
   expect(pending(there)).toContainEqual(expect.stringContaining("entity__notes.sql"));
 });
@@ -117,12 +117,31 @@ describe("the plan of an environment whose record is of another account", { time
     const before = s.fake.state();
     const plan = await s.ok(s.plan());
     expect(plan).toMatchObject({ accountChanged: true, d1: { createDatabase: false } });
+    expect(plan.databaseNotRead).toBeUndefined();
     expect(pending(plan)).toEqual(["9004_add_column__notes_body.sql"]);
     expect(s.fake.state()).toEqual(before);
     await s.ok(s.deploy("preview", { shown: plan.shown }));
     const after = await s.ok(s.plan());
     expect(after.accountChanged).toBeUndefined();
     expect(pending(after)).toEqual([]);
+  });
+
+  test("a rollback judges a migration by what ran in this account, not by the one of that name in the other", async () => {
+    const s = await recordOfAnother();
+    const name = "9900_custom_migration.sql";
+    s.control.healthy = false;
+    s.control.code = "v2";
+    expect(code(await s.deploy("preview", { migrations: [{ name, sql: "UPDATE ent_notes SET title = 'x';" }] }))).toBe("SMOKE_CHECK_FAILED");
+    s.control.healthy = true;
+    await s.db
+      .prepare(
+        "UPDATE project_environments SET deployed_state_json = json_set(deployed_state_json, '$.appliedMigrationSql', json_patch(json_extract(deployed_state_json, '$.appliedMigrationSql'), ?))",
+      )
+      .bind(JSON.stringify({ [name]: "CREATE TABLE extra (id TEXT);" }))
+      .run();
+    const refused = await s.rollback(0);
+    expect(code(refused)).toBe("ROLLBACK_NEEDS_DATA_RESTORE");
+    expect(refused.body.error!.message).toContain("UPDATE ent_notes");
   });
 
   test("a deploy of what the plan showed runs, and what it ran is on record", async () => {
