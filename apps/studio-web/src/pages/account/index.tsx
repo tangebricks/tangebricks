@@ -21,6 +21,7 @@ import { toast } from "../../ui/toast.tsx";
 import { DownloadSection } from "./download.tsx";
 import { Lines, OwnFrame, OwnSection, Said, useFocusWhen, useStayWhile } from "./frame.tsx";
 import { LeftAtCloudflare, NotDone } from "./outcome.tsx";
+import { ChangePasswordSection } from "./password.tsx";
 
 // Story 16.8: the person's own account: who they are, their organizations, their data as a file, and the end of the account.
 // Deleting signs them out, so what the server answered is kept in `useLeaving` and shown without a session.
@@ -60,6 +61,9 @@ export function AccountPage({ go }: { go?: "download" | "delete" }) {
   // Nothing of a deleted account is left behind for the next person at this computer.
   useEffect(() => () => setLeaving(null), []);
 
+  // The same question as in the section that deletes the account, so it is asked once.
+  const facts = useQuery({ queryKey: ["me", person?.id, "account"], queryFn: fetchAccountFacts, staleTime: 0, enabled: person !== null && leaving === null });
+
   if (!person) return null;
   const mine = leaving?.id === person.id ? leaving : null;
   const over = mine?.outcome;
@@ -97,6 +101,7 @@ export function AccountPage({ go }: { go?: "download" | "delete" }) {
           </ul>
         </OwnSection>
       ) : null}
+      {facts.data?.hasPassword ? <ChangePasswordSection email={person.email} /> : null}
       <DownloadSection
         orgId={null}
         headingRef={downloadRef}
@@ -208,7 +213,7 @@ function DeleteAccountSection({
             />
           </Field>
           {facts.data.hasPassword ? (
-            <Field label={COPY.password} helper={COPY.forgot(contact)}>
+            <Field label={COPY.password} helper={facts.data.passwordReset ? COPY.forgotReset : COPY.forgot(contact)}>
               <Input
                 data-testid="delete-password"
                 type="password"

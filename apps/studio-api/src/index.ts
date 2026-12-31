@@ -93,6 +93,7 @@ import { createClosedGate } from "./closed.ts";
 import { createHealthRoutes } from "./routes/health.ts";
 import { createLogRoutes } from "./routes/logs.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
+import { waitForWholeBody } from "./whole-body.ts";
 import { createSignUpRoutes } from "./routes/sign-up.ts";
 import { createProjectListRoutes } from "./routes/project-list.ts";
 import { moveApprovalOf, moveDestination, refuseChangedMove, stoppedAtProduction } from "./move-approval.ts";
@@ -940,6 +941,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
   app.route("/", createHealthzRoutes()); // before everything that needs a session or the tables
 
+  app.use("*", waitForWholeBody);
   app.use("*", oneSchemaCheckPerRequest);
   app.use("*", auditAddressCodes);
 

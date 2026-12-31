@@ -52,7 +52,7 @@ export const WITHOUT_TERMS = new RegExp(
     // Accepting, confirming the address, deleting the account, saying no to an invitation. Operators are not asked at all.
     "^POST /api/me/(terms|delete|email/(start|confirm)|invites/[^/]+/decline)/?$",
     // Signing up, in and out, and keeping others out of the account.
-    "^POST /api/(sign-up/start|auth/(login|logout|signup|sign-in/.+|sign-up/.+|sign-out|callback/.+|change-password|revoke-.+))/?$",
+    "^POST /api/(sign-up/start|password/(forgot|reset)|auth/(login|logout|signup|sign-in/.+|sign-up/.+|sign-out|callback/.+|change-password|revoke-.+))/?$",
     // Taking away what is theirs, and handing an organization over: some of it stands in the way of deleting the account.
     "^DELETE /api/(orgs/.+|projects/[^/]+)$",
     "^PATCH /api/orgs/[^/]+/members/[^/]+$",

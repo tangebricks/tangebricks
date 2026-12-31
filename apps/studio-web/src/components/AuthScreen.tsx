@@ -5,8 +5,10 @@ import { fetchAuthMe, fetchSignInMethods, fetchStudioOrgs, fetchStudioProjects, 
 import type { SignInMethods } from "../api.ts";
 import { AUTH_COPY, SIGN_UP_COPY } from "../copy/auth.ts";
 import { TERMS_COPY } from "../copy/terms.ts";
+import { PASSWORD_COPY } from "../copy/password.ts";
+import { AuthFrame } from "./auth-frame.tsx";
 import { BotCheck } from "./bot-check.tsx";
-import { BrandMark } from "./brand-mark.tsx";
+import { ForgotPassword } from "./forgot-password.tsx";
 import { TermsBox, TermsLinks } from "./terms.tsx";
 import { nothingLeft } from "../session.ts";
 import { useStudioStore } from "../store.ts";
@@ -57,7 +59,7 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
   const [githubError, setGithubError] = useState<string | null>(
     providerError ? (CANCELLED.includes(providerError) ? AUTH_COPY.githubCancelled : (GITHUB_NOTES[providerError] ?? AUTH_COPY.githubRefused)) : null,
   );
-  const [methods, setMethods] = useState<SignInMethods>({ github: false });
+  const [methods, setMethods] = useState<SignInMethods>({ github: false, unknown: true });
   const [botToken, setBotToken] = useState<string | null>(null);
   const [botTry, setBotTry] = useState(0);
   const [code, setCode] = useState("");
@@ -65,6 +67,8 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
   const [accepted, setAccepted] = useState<string | null>(null);
   /** The address a code was asked for; the second step of a sign-up that needs one. */
   const [sentTo, setSentTo] = useState<string | null>(null);
+  /** The form for a forgotten password; "changed" when a new one was just set. */
+  const [forgotten, setForgotten] = useState<"asking" | "changed" | null>(null);
   const [startingGithub, setStartingGithub] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -154,6 +158,7 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
   };
 
   const choose = (next: Mode) => {
+    setForgotten(null);
     setMode(next);
     setSentTo(null);
     setCode("");
@@ -162,141 +167,152 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
     setGithubError(null);
   };
 
+  if (forgotten === "asking")
+    return (
+      <ForgotPassword
+        methods={methods}
+        address={email}
+        onDone={(address, changed) => {
+          choose("signin");
+          setEmail(address);
+          setPassword("");
+          setForgotten(changed ? "changed" : null);
+        }}
+      />
+    );
   return (
-    <main data-testid="auth-screen" className="flex min-h-screen items-center justify-center bg-surface-0 px-4 py-10 text-text-primary">
-      <div className="flex w-full max-w-sm min-w-0 flex-col gap-6">
-        <div className="flex flex-col gap-3">
-          <span className="flex items-center gap-2">
-            <BrandMark data-testid="auth-brand-mark" className="size-6 shrink-0" />
-            <span className="type-label text-text-primary">{AUTH_COPY.brand}</span>
-          </span>
-          <div className="flex flex-col gap-1">
-            <h1 className="type-h1 text-balance text-text-primary">
-              {mode === "signin" ? AUTH_COPY.signInHeading : sentTo ? SIGN_UP_COPY.sentHeading : AUTH_COPY.signUpHeading}
-            </h1>
-            <p role={sentTo ? "status" : undefined} data-testid="auth-lead" className="type-body wrap-anywhere text-text-secondary">
-              {leadOf(methods.signUp, asking, sentTo)}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-5 rounded-md p-5 elev-1">
-          <div role="group" aria-label={AUTH_COPY.modeLabel} className="flex min-w-0 gap-0.5 rounded elev-sunk p-0.5">
-            <button type="button" data-testid="auth-tab-signin" aria-pressed={mode === "signin"} onClick={() => choose("signin")} className={MODE_BUTTON}>
-              {AUTH_COPY.signInTab}
-            </button>
-            <button type="button" data-testid="auth-tab-signup" aria-pressed={mode === "signup"} onClick={() => choose("signup")} className={MODE_BUTTON}>
-              {AUTH_COPY.signUpTab}
-            </button>
-          </div>
-
-          {error || githubError ? (
-            <div role="alert" data-testid="auth-error">
-              <Callout
-                variant="danger"
-                title={
-                  githubError
-                    ? providerError === "ON_THE_WAITING_LIST"
-                      ? SIGN_UP_COPY.waitingTitle
-                      : AUTH_COPY.githubFailed
-                    : mode === "signin"
-                      ? AUTH_COPY.signInFailed
-                      : AUTH_COPY.signUpFailed
-                }
-              >
-                {githubError ?? error}
-              </Callout>
-            </div>
-          ) : null}
-
-          <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-            {sentTo ? (
-              <Field label={SIGN_UP_COPY.code} id="auth-code">
-                <Input
-                  data-testid="auth-code-input"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  required
-                />
-              </Field>
-            ) : null}
-            {signingUp && !asking ? (
-              <Field label={AUTH_COPY.name} id="auth-name">
-                <Input
-                  data-testid="auth-name-input"
-                  autoComplete="name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder={AUTH_COPY.namePlaceholder}
-                  required
-                />
-              </Field>
-            ) : null}
-            {sentTo ? null : (
-              <Field label={AUTH_COPY.email} id="auth-email">
-                <Input
-                  data-testid="auth-email-input"
-                  type="email"
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder={AUTH_COPY.emailPlaceholder}
-                  required
-                />
-              </Field>
-            )}
-            {asking ? null : (
-              <Field label={AUTH_COPY.password} id="auth-password" helper={signingUp ? AUTH_COPY.passwordHelper : undefined}>
-                <Input
-                  data-testid="auth-password-input"
-                  type="password"
-                  autoComplete={signingUp ? "new-password" : "current-password"}
-                  minLength={sentTo ? 8 : undefined}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
-              </Field>
-            )}
-            {checkingBot && methods.botCheck ? <BotCheck key={botTry} {...methods.botCheck} onToken={setBotToken} /> : null}
-            {terms ? <TermsBox terms={terms} checked={accepted === terms.version} onChange={(checked) => setAccepted(checked ? terms.version : null)} /> : null}
-            <Button type="submit" variant="primary" reasonPlacement="tooltip" loading={submitting} data-testid="auth-submit-button" className="w-full">
-              {mode === "signin" ? AUTH_COPY.signInSubmit : asking ? SIGN_UP_COPY.startSubmit : AUTH_COPY.signUpSubmit}
-            </Button>
-            {sentTo ? (
-              <Button type="button" variant="secondary" onClick={() => choose("signup")} data-testid="auth-other-address" className="w-full">
-                {SIGN_UP_COPY.otherAddress}
-              </Button>
-            ) : null}
-          </form>
-
-          {methods.github && onGitHub ? (
-            <>
-              <div className="flex items-center gap-3" aria-hidden="true">
-                <span className="h-px flex-1 bg-border-1" />
-                <span className="type-caption text-text-muted">{AUTH_COPY.or}</span>
-                <span className="h-px flex-1 bg-border-1" />
-              </div>
-              <Button
-                variant="secondary"
-                reasonPlacement="tooltip"
-                icon={GithubLogoIcon}
-                loading={startingGithub}
-                onClick={() => void handleGithub()}
-                data-testid="auth-github-button"
-                className="w-full"
-              >
-                {AUTH_COPY.github}
-              </Button>
-              {methods.terms ? <p className="type-caption text-text-secondary">{TERMS_COPY.githubNote}</p> : null}
-            </>
-          ) : null}
-          <TermsLinks terms={methods.terms} privacyUrl={methods.privacyUrl} />
-        </div>
+    <AuthFrame
+      heading={mode === "signin" ? AUTH_COPY.signInHeading : sentTo ? SIGN_UP_COPY.sentHeading : AUTH_COPY.signUpHeading}
+      lead={leadOf(methods.signUp, asking, sentTo)}
+      announce={sentTo !== null}
+    >
+      <div role="group" aria-label={AUTH_COPY.modeLabel} className="flex min-w-0 gap-0.5 rounded elev-sunk p-0.5">
+        <button type="button" data-testid="auth-tab-signin" aria-pressed={mode === "signin"} onClick={() => choose("signin")} className={MODE_BUTTON}>
+          {AUTH_COPY.signInTab}
+        </button>
+        <button type="button" data-testid="auth-tab-signup" aria-pressed={mode === "signup"} onClick={() => choose("signup")} className={MODE_BUTTON}>
+          {AUTH_COPY.signUpTab}
+        </button>
       </div>
-    </main>
+
+      {error || githubError ? (
+        <div role="alert" data-testid="auth-error">
+          <Callout
+            variant="danger"
+            title={
+              githubError
+                ? providerError === "ON_THE_WAITING_LIST"
+                  ? SIGN_UP_COPY.waitingTitle
+                  : AUTH_COPY.githubFailed
+                : mode === "signin"
+                  ? AUTH_COPY.signInFailed
+                  : AUTH_COPY.signUpFailed
+            }
+          >
+            {githubError ?? error}
+          </Callout>
+        </div>
+      ) : null}
+
+      {forgotten === "changed" ? (
+        <div role="status" data-testid="password-changed">
+          <Callout variant="info" title={PASSWORD_COPY.changedTitle}>
+            {PASSWORD_COPY.forgot.done}
+          </Callout>
+        </div>
+      ) : null}
+
+      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+        {sentTo ? (
+          <Field label={SIGN_UP_COPY.code} id="auth-code">
+            <Input
+              data-testid="auth-code-input"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              required
+            />
+          </Field>
+        ) : null}
+        {signingUp && !asking ? (
+          <Field label={AUTH_COPY.name} id="auth-name">
+            <Input
+              data-testid="auth-name-input"
+              autoComplete="name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={AUTH_COPY.namePlaceholder}
+              required
+            />
+          </Field>
+        ) : null}
+        {sentTo ? null : (
+          <Field label={AUTH_COPY.email} id="auth-email">
+            <Input
+              data-testid="auth-email-input"
+              type="email"
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder={AUTH_COPY.emailPlaceholder}
+              required
+            />
+          </Field>
+        )}
+        {asking ? null : (
+          <Field label={AUTH_COPY.password} id="auth-password" helper={signingUp ? AUTH_COPY.passwordHelper : undefined}>
+            <Input
+              data-testid="auth-password-input"
+              type="password"
+              autoComplete={signingUp ? "new-password" : "current-password"}
+              minLength={sentTo ? 8 : undefined}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+          </Field>
+        )}
+        {checkingBot && methods.botCheck ? <BotCheck key={botTry} {...methods.botCheck} onToken={setBotToken} /> : null}
+        {terms ? <TermsBox terms={terms} checked={accepted === terms.version} onChange={(checked) => setAccepted(checked ? terms.version : null)} /> : null}
+        <Button type="submit" variant="primary" reasonPlacement="tooltip" loading={submitting} data-testid="auth-submit-button" className="w-full">
+          {mode === "signin" ? AUTH_COPY.signInSubmit : asking ? SIGN_UP_COPY.startSubmit : AUTH_COPY.signUpSubmit}
+        </Button>
+        {signingUp ? null : (
+          <Button type="button" variant="ghost" onClick={() => setForgotten("asking")} data-testid="auth-forgot" className="w-full">
+            {PASSWORD_COPY.forgot.link}
+          </Button>
+        )}
+        {sentTo ? (
+          <Button type="button" variant="secondary" onClick={() => choose("signup")} data-testid="auth-other-address" className="w-full">
+            {SIGN_UP_COPY.otherAddress}
+          </Button>
+        ) : null}
+      </form>
+
+      {methods.github && onGitHub ? (
+        <>
+          <div className="flex items-center gap-3" aria-hidden="true">
+            <span className="h-px flex-1 bg-border-1" />
+            <span className="type-caption text-text-muted">{AUTH_COPY.or}</span>
+            <span className="h-px flex-1 bg-border-1" />
+          </div>
+          <Button
+            variant="secondary"
+            reasonPlacement="tooltip"
+            icon={GithubLogoIcon}
+            loading={startingGithub}
+            onClick={() => void handleGithub()}
+            data-testid="auth-github-button"
+            className="w-full"
+          >
+            {AUTH_COPY.github}
+          </Button>
+          {methods.terms ? <p className="type-caption text-text-secondary">{TERMS_COPY.githubNote}</p> : null}
+        </>
+      ) : null}
+      <TermsLinks terms={methods.terms} privacyUrl={methods.privacyUrl} />
+    </AuthFrame>
   );
 }
 

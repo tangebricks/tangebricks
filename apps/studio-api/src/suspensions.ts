@@ -71,7 +71,7 @@ export const addressDigest = (
 };
 
 /** The tokens a person made (those of an organization they left were revoked): they may hold the secret of one that acts for somebody else. */
-const TOKENS_MADE_BY = `SELECT json_extract(a.details_json, '$.tokenId') AS id FROM studio_audit_logs a
+export const TOKENS_MADE_BY = `SELECT json_extract(a.details_json, '$.tokenId') AS id FROM studio_audit_logs a
   WHERE a.action = 'org.mcp_token.create' AND a.status = 'succeeded' AND a.actor_type = 'human' AND a.actor_id = ?1
     AND a.org_id IN (SELECT org_id FROM studio_org_members WHERE user_id = ?1)`;
 
