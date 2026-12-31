@@ -16,8 +16,8 @@
 
 ### Changed
 
-- A privacy export lists a workspace's connections without `sealed_credentials`, the encrypted key, and says so under
-  `$omitted_columns` with the reason. An erasure still deletes the whole row.
+- A privacy export lists a workspace's connections without `sealed_credentials`, the encrypted key, and a person's
+  sign-ins under way (`int_oauth_states`) without `state` and `code_verifier`. It says so under `$omitted_columns` with the reason. An erasure still deletes the whole row.
 
 ## 1.0.2 — hono 4.13.28
 

@@ -4,6 +4,8 @@
 
 ### Changed
 
+- A privacy export lists `wh_endpoints` without `signing_secret` and `previous_secret`, and `wh_subscriptions` without
+  `signing_secret`: the keys that sign and check webhooks.
 - A privacy export lists `px_connections` without `ciphertext_b64` and `iv_b64`, the encrypted key, and says so under
   `$omitted_columns` with the reason. An erasure still deletes the whole row.
 

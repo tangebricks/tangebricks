@@ -8,14 +8,14 @@
   "scored": {
     "session": "the whole invoices project (workspaces, wallet, entities)",
     "toolCalls": 4,
-    "conversationTokens": 3486,
-    "modelVisibleTokens": 3078,
+    "conversationTokens": 3482,
+    "modelVisibleTokens": 3074,
     "firstPartySourceTokens": 83752,
     "generatedFilesOnlyTokens": 22754,
     "ratioPercent": 4.2,
     "ratioAgainstGeneratedFilesOnlyPercent": 15.3,
     "modelVisibleRatioPercent": 3.7,
-    "projectHash": "e1f76e0cbfa2d6b63367cdb0b32c4666b90430162f9d269394ed43c7a309c587",
+    "projectHash": "cf81274aadfe2c0f70321df64b705a8d5c132768abe7721ce4568e23e28d583a",
     "files": 19,
     "byMessage": [
       {
@@ -51,7 +51,7 @@
       {
         "what": "tools/call build_project",
         "requestTokens": 33,
-        "responseTokens": 114
+        "responseTokens": 110
       }
     ],
     "sourceByFile": [
@@ -282,7 +282,7 @@
     "filteredDiscovery": {
       "session": "the whole invoices project with filtered list_bricks ({ query: 'workspace' })",
       "toolCalls": 4,
-      "conversationTokens": 3398,
+      "conversationTokens": 3394,
       "firstPartySourceTokens": 83752,
       "ratioPercent": 4.1
     },
@@ -297,30 +297,30 @@
     "smallerProject": {
       "session": "workspaces and invoices without the wallet",
       "toolCalls": 4,
-      "conversationTokens": 2962,
+      "conversationTokens": 2964,
       "firstPartySourceTokens": 42383,
       "ratioPercent": 7
     },
     "eightTables": {
       "session": "three bricks and eight tables: in four calls with lists, and one item per call",
       "listsToolCalls": 4,
-      "listsConversationTokens": 3788,
+      "listsConversationTokens": 3785,
       "oneItemPerCallToolCalls": 13,
-      "oneItemPerCallConversationTokens": 4641,
+      "oneItemPerCallConversationTokens": 4638,
       "tokensSavedByLists": 853,
       "filesBuilt": 26
     },
     "oneBrickPerCall": {
       "session": "the same project built one brick per call, the way the first version of the tools required",
       "toolCalls": 6,
-      "conversationTokens": 3608,
+      "conversationTokens": 3604,
       "toolListTokens": 1936,
       "ratioPercent": 4.3
     }
   },
   "provenance": {
-    "generatedAt": "2026-12-31T08:35:48.880Z",
-    "gitSha": "a35cdcc201760ebd3388cb1be1c66be32e61da6d",
+    "generatedAt": "2026-12-31T08:32:48.013Z",
+    "gitSha": "ea0f0677a3587be972798d216eeb0e7203de575b",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"

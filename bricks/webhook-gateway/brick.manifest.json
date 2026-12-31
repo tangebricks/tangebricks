@@ -135,7 +135,17 @@
       "wh_endpoints": {
         "subject": "workspace",
         "erase": "delete",
-        "export": true
+        "export": true,
+        "exportOmit": [
+          {
+            "column": "signing_secret",
+            "reason": "The key that signs the webhooks. Whoever has it can send webhooks in your name"
+          },
+          {
+            "column": "previous_secret",
+            "reason": "The signing key from before the last change, which can still be in use"
+          }
+        ]
       },
       "wh_deliveries": {
         "subject": "workspace",
@@ -145,7 +155,13 @@
       "wh_subscriptions": {
         "subject": "workspace",
         "erase": "delete",
-        "export": true
+        "export": true,
+        "exportOmit": [
+          {
+            "column": "signing_secret",
+            "reason": "The key the app checks incoming webhooks with"
+          }
+        ]
       },
       "px_webhook_deliveries": {
         "subject": "workspace",

@@ -105,7 +105,10 @@ describe("exportOmit: columns a privacy export leaves out (story 14.17)", () => 
     expect(parse(omit()).success).toBe(false);
   });
 
-  test("no brick exports a column that is named as an encrypted value or a hash, or a hashed SCIM token (story 14.15)", () => {
+  test("no brick exports a secret, its encrypted value or its hash (story 14.15)", () => {
+    const SECRET = /sealed|cipher|_hash$|^iv_|secret|password|recovery|credential|verifier|(access|refresh|id|scim)_?token|^(token|state|nonce|code)$/i;
+    // Which kind of signature a webhook has. Its column is called "verifier".
+    const NO_SECRET = new Set(["wh_subscriptions.verifier"]);
     const exported: string[] = [];
     const omitted: string[] = [];
     for (const [id, brick] of Object.entries(catalog.bricks)) {
@@ -114,7 +117,8 @@ describe("exportOmit: columns a privacy export leaves out (story 14.17)", () => 
         if (!rule.export) continue;
         const left = new Set(rule.exportOmit?.map(({ column }) => column));
         for (const column of tables.get(table) ?? [])
-          if (/sealed|cipher|_hash$|^iv_|^scim_token$/.test(column)) (left.has(column) ? omitted : exported).push(`${id}: ${table}.${column}`);
+          if (SECRET.test(column) && !column.endsWith("_at") && !NO_SECRET.has(`${table}.${column}`))
+            (left.has(column) ? omitted : exported).push(`${id}: ${table}.${column}`);
       }
     }
     expect(exported).toEqual([]);

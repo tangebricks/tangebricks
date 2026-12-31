@@ -179,10 +179,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   step of an API first uses the connection, the app notes the API's address. If the app later calls that API at another address, the
   step fails with `CONNECTION_ADDRESS_CHANGED` and nothing is sent, until the workspace connects again. Existing connections keep working:
   the first use after the update notes the address the app has then. This matters for apps that give the brick a provider of their own.
-- **A privacy export leaves out what a brick keeps encrypted or as a hash:** the keys of connections (integration-connections,
-  webhook-gateway) and channels (omnichannel-outbound), and the hashes of API keys (public-api-keys), codes, SCIM tokens
-  (identity-federation) and client secrets (oauth-server 1.0.1). The rows are still in it, and it names each column with the reason. An app gets this with `upgrade`, which
-  rewrites `src/privacy.generated.ts`.
+- **A privacy export leaves out keys, tokens and codes, and what a brick keeps encrypted or as a hash:** the keys of connections
+  (integration-connections, webhook-gateway) and channels (omnichannel-outbound), the keys that sign webhooks (outbound-webhooks,
+  webhook-gateway), the secrets of sign-in connections (identity-federation), the hashes of API keys (public-api-keys), and the
+  tokens, codes and client secrets of oauth-server 1.0.1. The rows are still in it, and it names each column with the reason. An
+  app gets this with `upgrade`, which rewrites `src/privacy.generated.ts`.
 - **Studio reads at most 1 MiB of a request before it knows who sends it.** The rest, up to 32 MiB, is read for a known sign-in or
   agent token; otherwise the answer is 401. Imports work as before.
 - **Studio no longer lists an issue that is none** for a project with a brick that leaves a column out of its privacy export
