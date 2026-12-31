@@ -325,6 +325,7 @@ describe("the composed Worker, in a real workerd", () => {
         .filter((p) => p.startsWith("migrations/"))
         .sort())
         await applyMigration(db, files[path]!);
+      await db.prepare("INSERT INTO mw_workspaces (id, name, owner_id) VALUES ('ws-a', 'A', 'alice')").run();
       const body = JSON.stringify({
         requestId: crypto.randomUUID(),
         nodeId: "record",

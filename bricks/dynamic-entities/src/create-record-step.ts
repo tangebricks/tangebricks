@@ -1,4 +1,4 @@
-import { NotConfiguredError, parseEntities } from "@tangebricks/sdk";
+import { NotConfiguredError, findWorkspaceState, parseEntities } from "@tangebricks/sdk";
 import type { D1Like, ExecutionContext } from "@tangebricks/sdk";
 import { entityRecords } from "./records.ts";
 import type { EntityRoutesOptions } from "./routes.ts";
@@ -52,7 +52,16 @@ export function createEntityRecordExecutor(options: EntityRoutesOptions) {
       const wanted = typeof name === "string" && name !== "" ? `this app declares no entity "${name}"` : 'the "entity" setting is empty';
       throw new StepRefusedError(ctx.nodeId, "UNKNOWN_ENTITY", `${wanted} (declared: ${[...byName.keys()].join(", ") || "none"}); nothing was created`);
     }
-    const created = await records.create(ctx.binding<D1Like>("DB"), workspaceId, ctx.inputs.in, await recordId(workspaceId, idempotencyKey));
+    const db = ctx.binding<D1Like>("DB");
+    // The routes stop at the workspace guard for a workspace that is gone or suspended; a run may outlive its workspace.
+    const workspace = await findWorkspaceState(db, workspaceId);
+    if (!workspace || workspace.suspended)
+      throw new StepRefusedError(
+        ctx.nodeId,
+        workspace ? "WORKSPACE_SUSPENDED" : "NO_WORKSPACE",
+        `the run's workspace ${workspace ? "is suspended" : "does not exist"}; nothing was created`,
+      );
+    const created = await records.create(db, workspaceId, ctx.inputs.in, await recordId(workspaceId, idempotencyKey));
     if (!created.ok) throw new StepRefusedError(ctx.nodeId, "VALIDATION_ERROR", `${created.message}; no ${String(name)} record was created`);
     return { out: { entity: name, created: true, record: created.item } };
   };

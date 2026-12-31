@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { scoped } from "@tangebricks/sdk";
+import { findWorkspaceState, scoped } from "@tangebricks/sdk";
 import type { D1Like, ExecutionContext } from "@tangebricks/sdk";
 import { NotificationService } from "./notifications.ts";
 import type { CreateOnceResult } from "./notifications.ts";
@@ -43,6 +43,24 @@ export async function sendToMember(
 
 const STEP = "in-app-notifications.send";
 
+/** What the step takes: a recipient always, and the table's own limits, so that a bad value is named and not repeated. */
+const StepInputSchema = CreateNotificationSchema.required({ userId: true }).extend({
+  title: z
+    .string()
+    .max(255)
+    .refine((title) => title.trim() !== "", "must not be empty"),
+  metadata: z
+    .record(z.string(), z.unknown())
+    .refine((metadata) => JSON.stringify(metadata).length <= 2048, "must be at most 2048 characters as JSON")
+    .optional(),
+});
+
+/** One key per step of a run. Hashed, because step ids can be longer than the column; the prefix keeps it apart from callers' keys. */
+async function onceKey(idempotencyKey: string): Promise<string> {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(idempotencyKey)));
+  return `workflow:${[...hash].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
 /** A refusal the same input always gets, so the Workflow engine does not repeat the step. */
 class StepRefusedError extends Error {
   readonly retryable = false;
@@ -66,13 +84,16 @@ export function createSendInAppNotificationExecutor() {
       throw new StepRefusedError(ctx.nodeId, "NO_WORKSPACE", "the run has no verified workspace");
     if (typeof idempotencyKey !== "string" || idempotencyKey.length === 0)
       throw new StepRefusedError(ctx.nodeId, "NO_IDEMPOTENCY_KEY", "the run gave no key to send the notification once");
-    const parsed = CreateNotificationSchema.required({ userId: true }).safeParse(ctx.inputs.in);
+    const parsed = StepInputSchema.safeParse(ctx.inputs.in);
     if (!parsed.success) {
       const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ");
       throw new StepRefusedError(ctx.nodeId, "VALIDATION_ERROR", issues);
     }
-    // The prefix keeps a run's keys apart from the ones callers of the route choose.
-    const sent = await sendToMember(ctx.binding<D1Like>("DB"), workspaceId, parsed.data, `workflow:${idempotencyKey}`);
+    const db = ctx.binding<D1Like>("DB");
+    // The route stops at the workspace guard for a suspended workspace; one that is gone has no members either.
+    if ((await findWorkspaceState(db, workspaceId))?.suspended)
+      throw new StepRefusedError(ctx.nodeId, "WORKSPACE_SUSPENDED", "the run's workspace is suspended");
+    const sent = await sendToMember(db, workspaceId, parsed.data, await onceKey(idempotencyKey));
     if (sent.status === "not_a_member") throw new StepRefusedError(ctx.nodeId, "NOT_A_MEMBER", "userId is not a member of the run's workspace");
     if (sent.status === "key_reused")
       throw new StepRefusedError(ctx.nodeId, "IDEMPOTENCY_KEY_REUSED", "this step of the run already sent a different notification");

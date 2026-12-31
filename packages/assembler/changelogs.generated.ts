@@ -219,6 +219,7 @@ export const brickChangelogs: Record<string, Record<string, string>> = {
     "1.0.0": "initial versioned release"
   },
   "scripting-sandbox": {
+    "0.1.1": "the run_script step no longer pretends (story 14.50)\n\n- `scripting-sandbox.run_script` handed its input back as the output of a script. It fails with `NOT_CONFIGURED` until\n  workflows have a script runner. The routes are unchanged.",
     "0.1.0": "initial versioned release"
   },
   "search-faceted": {

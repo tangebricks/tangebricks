@@ -55,8 +55,9 @@ The step **Send In-App Notification** (`in-app-notifications.send`) stores the n
 `{ userId, title, body, type?, actionUrl?, metadata? }`, with the limits of `POST /notifications`.
 
 - `userId` is required and must be a member of the run's workspace; otherwise the step fails (`NOT_A_MEMBER`) and nothing is
-  stored.
-- It is sent once: a step that is repeated finds the notification it already stored. A new run sends a new one.
+  stored. It also fails for a suspended workspace.
+- It is sent once: a step that is repeated finds the notification it already stored. A new run
+  sends a new one, and so does a rerun of the step from the run history.
 - **No person's permission is asked.** A run has no signed-in user, so whoever may change the app's workflows decides who is
   notified, as with the wallet's debit step.
 

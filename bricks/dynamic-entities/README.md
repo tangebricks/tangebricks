@@ -14,7 +14,8 @@ named in its `entity` setting. Use **Field map** before it to give the fields th
   entity that is not declared fails it with `UNKNOWN_ENTITY`.
 - It belongs to the workspace of the run. A `workspace_id` or `id` on the input is left out.
 - It is made once: the run and the step decide its `id`, so a step that is repeated finds the record it already made. A new
-  run makes a new record.
+  run makes a new record, and so does a rerun of the step from the run history.
+- A workspace that was deleted or suspended meanwhile gets no record: the step fails.
 - **No person's permission is asked.** A run has no signed-in user, so whoever may change the app's workflows decides what is
   written, as with the wallet's debit step. Keep that in mind for a workflow that starts from data of people with fewer
   rights than `entities.create`.

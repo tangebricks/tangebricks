@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "9d40984052377bd7e815cbbb725b0c401410b06f36357655f990a1a7880e765d",
+  "catalogVersion": "6a3770cc279b2f35fb9e31c731450f2eec946c337b53a3c6d8cba212b681ef62",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -9080,7 +9080,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "scripting-sandbox",
-        "version": "0.1.0",
+        "version": "0.1.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -9183,6 +9183,7 @@
         "migrations/0001_scripting_sandbox.sql": "-- Scripting Sandbox Migration\n-- Schema prefix: scr_\n\nCREATE TABLE IF NOT EXISTS scr_scripts (\n  id TEXT PRIMARY KEY,\n  workspace_id TEXT NOT NULL,\n  name TEXT NOT NULL,\n  description TEXT,\n  trigger_event TEXT NOT NULL,\n  source_code TEXT NOT NULL,\n  is_enabled INTEGER NOT NULL DEFAULT 1,\n  timeout_ms INTEGER NOT NULL DEFAULT 2000,\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL\n);\n\nCREATE INDEX IF NOT EXISTS idx_scr_scripts_ws ON scr_scripts(workspace_id);\nCREATE INDEX IF NOT EXISTS idx_scr_scripts_event ON scr_scripts(workspace_id, trigger_event);\n\nCREATE TABLE IF NOT EXISTS scr_executions (\n  id TEXT PRIMARY KEY,\n  script_id TEXT NOT NULL REFERENCES scr_scripts(id) ON DELETE CASCADE,\n  workspace_id TEXT NOT NULL,\n  trigger_event TEXT NOT NULL,\n  status TEXT NOT NULL CHECK(status IN ('success', 'error', 'timeout')),\n  duration_ms INTEGER NOT NULL DEFAULT 0,\n  input_payload_json TEXT NOT NULL,\n  output_payload_json TEXT,\n  error_message TEXT,\n  created_at TEXT NOT NULL\n);\n\nCREATE INDEX IF NOT EXISTS idx_scr_exec_script ON scr_executions(script_id);\nCREATE INDEX IF NOT EXISTS idx_scr_exec_ws ON scr_executions(workspace_id);\nCREATE INDEX IF NOT EXISTS idx_scr_exec_created ON scr_executions(created_at);\n"
       },
       "changelog": {
+        "0.1.1": "the run_script step no longer pretends (story 14.50)\n\n- `scripting-sandbox.run_script` handed its input back as the output of a script. It fails with `NOT_CONFIGURED` until\n  workflows have a script runner. The routes are unchanged.",
         "0.1.0": "initial versioned release"
       }
     },

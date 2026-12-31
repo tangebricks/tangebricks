@@ -259,6 +259,30 @@ describe("dynamic-entities.create_record in a deployed app", () => {
   });
 });
 
+describe("a workspace that is gone or suspended", () => {
+  test("neither step writes for a suspended one, as the routes do not", async () => {
+    const ws = "ws-suspended";
+    await db.prepare("INSERT INTO mw_workspaces (id, name, owner_id, suspended) VALUES (?, ?, ?, 1)").bind(ws, ws, OWNER_A).run();
+    await db.prepare("INSERT INTO mw_members (workspace_id, user_id, role) VALUES (?, ?, 'owner')").bind(ws, OWNER_A).run();
+    const before = await contents();
+    for (const [path, type, data, input] of [
+      ["/api/customers", "dynamic-entities.create_record", { entity: "customers" }, { name: "Late" }],
+      ["/api/notifications", "in-app-notifications.send", {}, NOTE],
+    ] as const) {
+      expect((await call("POST", path, input, { ...asRoute, "x-workspace-id": ws })).status, path).toBe(403);
+      expect((await deployedRun(oneStep(type, data), input, ws)).failed.step).toMatch(/WORKSPACE_SUSPENDED/);
+    }
+    expect(await contents()).toEqual(before);
+  });
+
+  test("create_record writes nothing for one that was deleted", async () => {
+    const before = await contents();
+    const run = await deployedRun(oneStep("dynamic-entities.create_record", { entity: "customers" }), { name: "Late" }, "ws-gone");
+    expect(run.failed.step).toMatch(/NO_WORKSPACE/);
+    expect(await contents()).toEqual(before);
+  });
+});
+
 describe("in-app-notifications.send in a deployed app", () => {
   test("stores what POST /api/notifications stores, for a member of the run's workspace, who then sees it", async () => {
     const route = await call("POST", "/api/notifications", NOTE, asRoute);
@@ -277,6 +301,8 @@ describe("in-app-notifications.send in a deployed app", () => {
     ["somebody of another workspace", { ...NOTE, userId: OWNER_B }, /NOT_A_MEMBER/],
     ["nobody", { ...NOTE, userId: undefined }, /VALIDATION_ERROR: userId/],
     ["a notification without a title", { ...NOTE, title: undefined }, /VALIDATION_ERROR: title/],
+    ["a title of spaces", { ...NOTE, title: "  " }, /VALIDATION_ERROR: title/],
+    ["metadata that does not fit", { ...NOTE, metadata: { text: "x".repeat(2100) } }, /VALIDATION_ERROR: metadata/],
     ["text", "hello", /VALIDATION_ERROR/],
   ])("refuses %s and stores nothing", async (_name, input, reason) => {
     const before = await contents();
@@ -322,6 +348,36 @@ describe("once per step, also after a retry", () => {
     expect(await count()).toBe(before + 1);
     expect((await run(oneStep(type, data), payload, crypto.randomUUID())).failed).toEqual({});
     expect(await count()).toBe(before + 2);
+  });
+
+  test("two attempts of a step at the same time write one row, also with a very long step id", async () => {
+    const { executors } = createDeployBricks({ entities: declaredEntities });
+    for (const [type, data, input, table] of [
+      ["dynamic-entities.create_record", { entity: "customers" }, { name: "At once" }, "ent_customers"],
+      ["in-app-notifications.send", {}, NOTE, "notif_notifications"],
+    ] as const) {
+      const nodeId = "n".repeat(300);
+      const ctx = { nodeId, runId: "r", idempotencyKey: `${crypto.randomUUID()}:${nodeId}`, workspaceId: WS_A, data, inputs: { in: input }, payload: null };
+      const attempt = () => executors.get(type)!({ ...ctx, secret: () => "", binding: () => db } as never);
+      const before = (await rows(`SELECT id FROM ${table}`)).length;
+      const [one, two] = await Promise.all([attempt(), attempt()]);
+      expect(two, type).toEqual(one);
+      expect((await rows(`SELECT id FROM ${table}`)).length, type).toBe(before + 1);
+    }
+  });
+
+  test("a step with nothing behind it is not repeated", async () => {
+    let refused = 0;
+    await saveGraph("retry", oneStep("credit-wallet.credit"));
+    await runStoredGraph({
+      step: { do: (async (_name: string, a: unknown, b?: unknown) => ((typeof a === "function" ? a : b) as () => Promise<unknown>)()) as StepLike["do"] },
+      db,
+      params: { graphId: "retry", workspaceId: WS_A, payload: {}, runId: crypto.randomUUID() },
+      env: { DB: db },
+      ...createDeployBricks(),
+      nonRetryable: (message) => (refused++, new Error(message)),
+    });
+    expect(refused).toBe(1);
   });
 
   test("the same run id in another workspace is another record, and never shows the first one", async () => {
@@ -397,7 +453,7 @@ describe("no shipped step pretends", () => {
         expect(result.failed).toEqual({});
         expect(after).not.toEqual(before);
       } else {
-        expect(result.failed.step).toMatch(/^(NotConfiguredError: )?NOT_CONFIGURED: /);
+        expect(result.failed.step).toMatch(/^(\w+Error: )?NOT_CONFIGURED: /);
         expect(after).toEqual(before);
       }
     });
