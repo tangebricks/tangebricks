@@ -1,5 +1,6 @@
 // Issue #218: a project's workflow runs, their history and reruns, moved from index.ts.
 import { Hono } from "hono";
+import { runDataRules } from "../run-data-rules.ts";
 import { STUDIO_PREVIEW_WORKSPACE } from "../preview-workspace.ts";
 import type { Executors } from "@tangebricks/sdk";
 import type { Catalog } from "@tangebricks/assembler";
@@ -237,6 +238,8 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
     }
     // Story 1.17: the project's own bindings (derived secrets only, never the root), applied last.
     Object.assign(runEnv, stored.bindings, signing.bindings);
+    const rules = await runDataRules(db, project, targetEnv);
+    runEnv.PX_CAPTURE_STEP_IO_IN_PROD = rules.keepStepData;
 
     const connections =
       typeof rawBody.connections === "object" && rawBody.connections !== null && !Array.isArray(rawBody.connections)
@@ -320,6 +323,7 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
       telemetryWebhookSecret: signing.webhook,
       telemetryWebhookFetcher: async (input, init) => app.fetch(new Request(input, init), c.env),
       secretValues,
+      secretFieldNames: rules.keys,
       ...(testMode ? { testMode: true } : {}),
     });
 
@@ -826,6 +830,8 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
     if (!signing) return signingSecretNotConfigured();
     // Story 1.17: the project's own bindings (derived secrets only, never the root), applied last.
     Object.assign(runEnv, stored.bindings, signing.bindings);
+    const rules = await runDataRules(db, project, targetEnv);
+    runEnv.PX_CAPTURE_STEP_IO_IN_PROD = rules.keepStepData;
 
     const newRunId =
       typeof rawBody.runId === "string" && rawBody.runId.trim().length > 0
@@ -886,6 +892,7 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
       telemetryWebhookSecret: signing.webhook,
       telemetryWebhookFetcher: async (input, init) => app.fetch(new Request(input, init), c.env),
       secretValues,
+      secretFieldNames: rules.keys,
     });
 
     if (!workerRes) {

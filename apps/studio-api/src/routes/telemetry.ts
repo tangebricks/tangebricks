@@ -12,16 +12,14 @@ import {
   TelemetryWebhookPayloadSchema,
   ensureTelemetryTables,
   findTelemetryIdCollision,
-  insertStepEvent,
-  insertStructuredLog,
   listRunRecords,
   listStepEventsAfterCursor,
   listStepEventsForRun,
   signControlPlaneRequest,
-  upsertRunRecord,
   verifyTelemetryWebhook,
 } from "@tangebricks/telemetry";
-import type { RunRecord, StepEvent, StructuredLogEntry } from "@tangebricks/telemetry";
+import type { RunRecord, StepEvent } from "@tangebricks/telemetry";
+import { runDataRules, storeRunData, type RunData } from "../run-data-rules.ts";
 import { isTenantWorkspaceId } from "@tangebricks/runtime";
 import { organizationSuspended } from "../suspensions.ts";
 
@@ -114,10 +112,8 @@ export function createTelemetryRoutes() {
 
     // Every row is stamped with this (signed, URL-matching) project. A run or event id held by another workspace or
     // project is a collision: 409, and nothing is broadcast.
-    const stamp = { projectId: project };
     const payload = validated.data;
-    const persistedEvents: StepEvent[] = [];
-    const persistedLogs: StructuredLogEntry[] = [];
+    let stored: RunData = { events: [], logs: [] };
     // Refuse the whole payload, before writing any of it, when one of its ids is held by another workspace or project.
     const rows = [
       ...(payload.run ? [{ table: "px_runs" as const, id: payload.run.runId, workspaceId: payload.run.workspaceId, projectId: project }] : []),
@@ -128,9 +124,11 @@ export function createTelemetryRoutes() {
     if (webhookCollision) return idCollisionResponse(webhookCollision);
     const refused = await refusedWriteAs409(async () => {
       const rowsDb = await reporter.telemetryDb();
-      if (payload.run) await upsertRunRecord(rowsDb, payload.run, stamp);
-      for (const ev of payload.events) persistedEvents.push(await insertStepEvent(rowsDb, ev, stamp));
-      for (const logItem of payload.logs ?? []) persistedLogs.push(await insertStructuredLog(rowsDb, logItem, {}, stamp));
+      stored = await storeRunData(rowsDb, project, await runDataRules(db, project, payload.envName), {
+        ...(payload.run ? { runs: [payload.run] } : {}),
+        events: payload.events,
+        logs: payload.logs ?? [],
+      });
     });
     if (refused) return refused;
 
@@ -142,9 +140,10 @@ export function createTelemetryRoutes() {
         project,
         orgId: reporter.orgId,
         uniqueId: reporter.uniqueId,
-        run: payload.run,
-        events: persistedEvents,
-        logs: persistedLogs,
+        envName: payload.envName,
+        run: stored.run,
+        events: stored.events,
+        logs: stored.logs,
       }),
     });
     const doBody = (await doRes.json()) as {
@@ -156,8 +155,8 @@ export function createTelemetryRoutes() {
       {
         ok: true,
         project,
-        ingestedEvents: persistedEvents.length,
-        ingestedLogs: persistedLogs.length,
+        ingestedEvents: stored.events.length,
+        ingestedLogs: stored.logs.length,
         broadcastedCount: doBody.broadcastedCount ?? 0,
       },
       200,
@@ -358,7 +357,6 @@ export function createTelemetryRoutes() {
     };
 
     // Only rows of the workspace that was pulled are kept, each stamped with this project.
-    const stamp = { projectId: project };
     const pulledRuns = (pulled.runs ?? []).filter((run) => run?.workspaceId === workspaceId);
     const pulledEvents = (pulled.events ?? []).filter((ev) => ev?.workspaceId === workspaceId);
     const rows = [
@@ -367,11 +365,10 @@ export function createTelemetryRoutes() {
     ];
     const reconcileCollision = await findTelemetryIdCollision(db, rows);
     if (reconcileCollision) return idCollisionResponse(reconcileCollision);
-    const persistedEvents: StepEvent[] = [];
+    let stored: RunData = { events: [], logs: [] };
     const reconcileRefused = await refusedWriteAs409(async () => {
       const rowsDb = await reporter.telemetryDb();
-      for (const run of pulledRuns) await upsertRunRecord(rowsDb, run, stamp);
-      for (const ev of pulledEvents) persistedEvents.push(await insertStepEvent(rowsDb, ev, stamp));
+      stored = await storeRunData(rowsDb, project, await runDataRules(rowsDb, project, targetEnv), { runs: pulledRuns, events: pulledEvents });
     });
     if (reconcileRefused) return reconcileRefused;
 
@@ -383,8 +380,9 @@ export function createTelemetryRoutes() {
         project,
         orgId: authz.orgId,
         uniqueId: reporter.uniqueId,
-        ...(pulledRuns[0] ? { run: pulledRuns[0] } : {}),
-        events: persistedEvents,
+        envName: targetEnv,
+        ...(stored.run ? { run: stored.run } : {}),
+        events: stored.events,
       }),
     });
 
@@ -392,7 +390,7 @@ export function createTelemetryRoutes() {
       {
         ok: true,
         project,
-        reconciledEvents: persistedEvents.length,
+        reconciledEvents: stored.events.length,
         nextCursor: pulled.nextCursor ?? after,
         hasMore: pulled.hasMore ?? false,
       },

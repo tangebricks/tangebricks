@@ -93,6 +93,8 @@ export type LogWsFrame = z.infer<typeof LogWsFrameSchema>;
 
 export const TelemetryWebhookPayloadSchema = z.object({
   project: z.string().min(1).optional(),
+  /** The environment the run is in, "preview" or "production". Optional: older apps do not say it. */
+  envName: z.string().optional(),
   run: RunRecordSchema.optional(),
   events: z.array(StepEventSchema).default([]),
   logs: z.array(StructuredLogEntrySchema).optional(),
