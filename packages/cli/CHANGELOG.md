@@ -2,6 +2,14 @@
 
 `@tangebricks/cli` stays at 0.0.0. Notable changes are listed here.
 
+## Story 15.12 — ready-made account screens
+
+- `tangebricks account` adds sign-in and account pages to an app that has core-auth (`src/add-account.ts`, the pages are in
+  `screens/`). They become files of the app; a file that is there is kept, and when the app cannot have them nothing is written.
+- `npm run account` (`src/account-screens.ts`) builds them with the app's own TypeScript. wrangler runs it before `dev` and
+  `deploy`; `--check` is part of `npm run typecheck`.
+- `eject` and `upgrade` write what they wrote before: an app gets the screens only from this command.
+
 ## Story 15.11 — a typed client for the app's API
 
 - Eject writes `client/api.ts`, `client/api.types.ts` and `npm run client` (`src/api-client.ts`), and puts its `--check` in

@@ -19,6 +19,8 @@
 
 ### Added
 
+- A page can name the user it shows in the header `x-expected-user`. When another tab signed in somebody else meanwhile,
+  the request is refused with 409 `OTHER_USER` and nothing is changed. Without the header nothing is different (story 15.12).
 - The manifest says what each route takes and what it answers (`httpRoutes`, with the new `answers`), so the app's [typed
   client](../../docs/typed-client.md) covers them. No route behaves differently. The package exports the
   schemas of the bodies (story 15.12).

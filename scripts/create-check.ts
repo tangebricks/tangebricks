@@ -20,7 +20,9 @@
  *    a built registry copy (no vendor/, nothing from the repository), no file but package-lock.json names the registry,
  *    `npm run add-entity field_notes ...` adds a table and a second run for the name fails and changes nothing (story
  *    4.18; scripts/lib/create-add-entity.ts), the typed API client knows the new table, refuses a field it does not have and
- *    is reported when older than openapi.json (story 15.11; scripts/lib/create-client.ts), `npm run typecheck` and `npm run build` pass (every bundled @tangebricks file from node_modules/<name>/dist/),
+ *    is reported when older than openapi.json (story 15.11; scripts/lib/create-client.ts), `npx @tangebricks/cli account` adds
+ *    the account screens, which type-check, build and are served, and the app builds again without them (story 15.12;
+ *    scripts/lib/create-account.ts), `npm run typecheck` and `npm run build` pass (every bundled @tangebricks file from node_modules/<name>/dist/),
  *    `npx wrangler deploy --dry-run --env staging` and `--env production` each list every binding the top level declares
  *    (story 4.30: wrangler does not inherit bindings into an env), `npm test` passes (story 4.26: the app's example tests in the Workers runtime; a failing one fails this check), and
  *    `npm run dev` (local migrations, then wrangler dev) answers GET /readyz 200 and serves the landing page. All of
@@ -49,6 +51,7 @@ import { DEFAULT_PRESET } from "../packages/create/src/index.ts";
 import { auditApiKey } from "./app-audit.ts";
 import { registryInstallProblems, registryLeaks } from "./eject-build-check.ts";
 import { signInByEmailCode } from "./lib/auth-profile-drill.ts";
+import { accountPageProblems, accountScreenProblems } from "./lib/create-account.ts";
 import { ADDED_TABLE, addEntityProblems } from "./lib/create-add-entity.ts";
 import { clientCallProblems, typedClientProblems } from "./lib/create-client.ts";
 import { APP_ENVS, envDryRunProblems, readAppWrangler } from "./lib/create-env-check.ts";
@@ -286,13 +289,15 @@ async function devCheck(folder: string, env: NodeJS.ProcessEnv, template: string
     }
     if (!out.includes("Migrations to be applied") && !out.includes("No migrations to apply") && !/applied|✅/i.test(out))
       throw new Error(`npm run dev did not apply the local migrations first:\n${hide(out.slice(-2000))}`);
+    const screens = await accountPageProblems(base);
+    if (screens.length > 0) throw new Error(`npm run dev: ${screens.join("; ")}:\n${hide(out.slice(-2000))}`);
     let agent: string;
     try {
       agent = await agentAccessCheck(folder, base, template, accessKey, entity);
     } catch (error) {
       throw new Error(`${hide((error as Error).message)}\nwrangler dev's output:\n${hide(out.slice(-3000))}`);
     }
-    return `npm run dev: local migrations applied, GET /readyz 200${hasLanding ? " and GET / the landing page" : ""} on port ${port}; ${agent}`;
+    return `npm run dev: local migrations applied, GET /readyz 200${hasLanding ? " and GET / the landing page" : ""}, the account screens at /account/, on port ${port}; ${agent}`;
   } finally {
     await stopTree(child);
   }
@@ -436,6 +441,15 @@ export async function main(argv: string[]): Promise<number> {
             direct.filter((d) => imported.has(d)),
           ),
           `the build (${c.dir})`,
+        );
+        // Story 15.12: the account screens, with the packed command. `npm run dev` below builds and serves them.
+        fail(
+          accountScreenProblems(folder, (command, args) => {
+            console.log(`$ ${command} ${args.join(" ")}`);
+            const ran = runNpm(command, args, folder, "pipe", env);
+            return { status: ran.error ? null : ran.status, output: `${ran.output ?? ""}${ran.error?.message ?? ""}` };
+          }),
+          `the account screens (${c.dir})`,
         );
         const dev = await devCheck(folder, env, c.preset, ADDED_TABLE);
         passed.push(

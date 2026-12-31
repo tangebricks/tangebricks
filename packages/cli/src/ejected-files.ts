@@ -92,6 +92,25 @@ export function clientFiles(header: string): Record<string, string> {
   };
 }
 
+/** Story 15.12: where `npm run account` (account-screens.ts as JavaScript) lands in an app with the account screens. */
+export const ACCOUNT_SCRIPT = "scripts/account-screens.mjs";
+const ACCOUNT_LIBRARY = "scripts/account-screens.lib.mjs";
+
+/** The command that builds and checks the account screens. */
+export function accountCommand(header: string): Record<string, string> {
+  return {
+    [ACCOUNT_LIBRARY]: scriptLibrary(header, new URL("./account-screens.ts", import.meta.url), new URL("../src/account-screens.ts", import.meta.url), false),
+    [ACCOUNT_SCRIPT]: [
+      header,
+      "// Builds the account screens: npm run account [-- --check]. The code is in account-screens.lib.mjs.",
+      `import { main } from "./${ACCOUNT_LIBRARY.slice("scripts/".length)}";`,
+      "",
+      "process.exitCode = main(process.argv.slice(2));",
+      "",
+    ].join("\n"),
+  };
+}
+
 /** package.json with the `client` script and its check in front of `typecheck`; a script of the user's own is kept, with a note. */
 export function withClientScripts(packageText: string): { text: string; notes: string[] } {
   const pkg = JSON.parse(packageText) as { scripts?: Record<string, string> };

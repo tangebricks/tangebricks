@@ -35,6 +35,7 @@ const GUIDES: ReadonlyArray<{ section: string; docs: ReadonlyArray<[path: string
     section: "Guides",
     docs: [
       ["docs/add-a-table.md", "Add a table", "npm run add-entity, the field types, and the steps by hand"],
+      ["docs/account-screens.md", "Account screens", "adding ready-made sign-up, sign-in, two-factor and account pages to an app"],
       ["docs/typed-client.md", "Typed client", "calling an app's API with typed input and answers, from a browser, a Worker or a script"],
       ["docs/test-your-app.md", "Test your app", "npm test: the example test, adding a test for a route, and the limits of the Workers test pool"],
       ["docs/mcp-on-your-app.md", "MCP on your app", "the MCP server every app serves at /mcp: API keys, which routes become tools, limits"],

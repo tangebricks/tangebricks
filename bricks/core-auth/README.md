@@ -618,6 +618,13 @@ curl -X POST "$APP/api/auth/account/delete" -b cookies.txt -H "Origin: $APP" -H 
   per new address; confirmations 20 per 10 minutes per IP and 10 per user. Better Auth's email-code limit applies as
   well: 3 calls a minute per IP to each of the two (429 `RATE_LIMITED`).
 
+### A page that shows somebody else (story 15.12)
+
+All tabs of a browser share one session. When a person signs in as somebody else in one tab, a button in another tab would
+act for the new user. Send the id of the user the page shows (`user.id` of `GET /auth/me`) in the header
+`x-expected-user`: when somebody else is signed in, the answer is 409 `OTHER_USER` and nothing is changed. The header only
+refuses; it never signs anybody in, and without it nothing is different.
+
 ## Two-factor sign-in (story 14.8)
 
 A user can protect their account with an authenticator app (6-digit codes, RFC 6238). It is each user's own choice, on

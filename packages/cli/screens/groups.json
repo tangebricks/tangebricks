@@ -1,0 +1,13 @@
+[
+  {
+    "brick": "core-auth",
+    "folder": "sign-in",
+    "needs": [
+      "get /api/auth/methods",
+      "get /api/auth/me",
+      "get /api/auth/sessions",
+      "post /api/auth/two-factor/verify",
+      "post /api/auth/account/delete"
+    ]
+  }
+]
