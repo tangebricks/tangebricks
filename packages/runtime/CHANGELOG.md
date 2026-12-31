@@ -1,8 +1,9 @@
 # Changelog
 
-`@tangebricks/runtime` stays at 0.0.0. Notable changes are listed here.
+`@tangebricks/runtime` has the version of the tangebricks release it came with. Changes are listed here by story, the newest first; the
+[changelog of the releases](https://github.com/tangebricks/tangebricks/blob/main/CHANGELOG.md) says what each release brought.
 
-## Unreleased
+## The connection a step names
 
 - **Breaking:** a step that names a connection (`connectionRef` or `connection` in its settings, a string or a reference with a
   `ref`) uses that one or fails with `INTEGRATION_CONNECTION_MISSING`, naming the step and the connection, before anything is

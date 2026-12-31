@@ -101,13 +101,15 @@ export interface TrustOptions {
 export interface TrustResult {
   commands: string[];
   trusted: string[];
+  /** Those of `trusted` that had one before. Neither npm's 409 nor its list says whether it has expired. */
+  before: string[];
   failed: Array<{ name: string; why: string }>;
 }
 
 /** Prints the trust commands, or (apply) runs them 2 s apart and verifies each with `npm trust list`. */
 export async function setUpTrust(options: TrustOptions): Promise<TrustResult> {
   const commands = options.packages.map((name) => `npm ${trustArgs(name).join(" ")}`);
-  const result: TrustResult = { commands, trusted: [], failed: [] };
+  const result: TrustResult = { commands, trusted: [], before: [], failed: [] };
   if (!options.apply) {
     for (const c of commands) options.log(c);
     options.log(`dry run: ${commands.length} commands printed, nothing run; run them with --apply (npm >= ${MIN_NPM_FOR_TRUST}, logged in with 2FA)`);
@@ -118,13 +120,16 @@ export async function setUpTrust(options: TrustOptions): Promise<TrustResult> {
     throw new Error(`npm ${version || "(unknown)"} cannot set up trusted publishing: it needs npm >= ${MIN_NPM_FOR_TRUST} (npm i -g npm@latest)`);
   const who = options.npm(["whoami"]);
   if (who.status !== 0) throw new Error("npm is not logged in: run npm login (the owner's account, with 2FA) first; this never takes a token");
+  const had = new Set<string>();
   for (const [i, name] of options.packages.entries()) {
     if (i > 0) await options.sleep(TRUST_PAUSE_MS);
     options.log(commands[i]!);
     const run = options.npm(trustArgs(name));
     // npm answers 409 when the package already has this trusted publisher: the list check below decides
-    if (run.status !== 0 && alreadyTrusted(run.out)) options.log(`${name}: already has a trusted publisher; checked with npm trust list`);
-    else if (run.status !== 0) result.failed.push({ name, why: `npm trust github exited ${run.status}: ${run.out.trim().slice(-400)}` });
+    if (run.status !== 0 && alreadyTrusted(run.out)) {
+      had.add(name);
+      options.log(`${name}: already has a trusted publisher; checked with npm trust list`);
+    } else if (run.status !== 0) result.failed.push({ name, why: `npm trust github exited ${run.status}: ${run.out.trim().slice(-400)}` });
   }
   for (const name of options.packages) {
     if (result.failed.some((f) => f.name === name)) continue;
@@ -132,6 +137,12 @@ export async function setUpTrust(options: TrustOptions): Promise<TrustResult> {
     if (listed.status === 0 && trustListed(listed.out)) result.trusted.push(name);
     else result.failed.push({ name, why: `npm trust list does not show ${TRUST_REPO} ${TRUST_WORKFLOW}: ${listed.out.trim().slice(-400)}` });
   }
+  result.before = result.trusted.filter((name) => had.has(name));
+  if (result.before.length > 0)
+    options.log(
+      `these had a trusted publisher before, and it may have expired (then their publish fails): ${result.before.join(", ")}\n` +
+        "look at each on https://www.npmjs.com/package/<package>/access; delete an expired one there and run this again for it",
+    );
   return result;
 }
 
