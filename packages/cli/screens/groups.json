@@ -9,5 +9,39 @@
       "post /api/auth/two-factor/verify",
       "post /api/auth/account/delete"
     ]
+  },
+  {
+    "brick": "multi-workspace",
+    "folder": "workspaces",
+    "needs": [
+      "get /api/workspaces",
+      "get /api/workspaces/invites/mine",
+      "get /api/workspaces/{id}/two-factor",
+      "get /api/workspaces/{id}/invites",
+      "post /api/workspaces/invites/{token}/accept"
+    ]
+  },
+  {
+    "brick": "public-api-keys",
+    "folder": "api-keys",
+    "with": "workspaces",
+    "needs": [
+      "get /api/api-keys",
+      "post /api/api-keys"
+    ]
+  },
+  {
+    "brick": "subscription-plans",
+    "folder": "plans",
+    "with": "workspaces",
+    "needs": [
+      "get /api/plans",
+      "get /api/subscriptions/current",
+      "post /api/subscriptions/cancel"
+    ],
+    "fill": {
+      "__CURRENCY__": "paymentCurrency",
+      "__SUBSCRIPTIONS__": "recurringSubscriptions"
+    }
   }
 ]

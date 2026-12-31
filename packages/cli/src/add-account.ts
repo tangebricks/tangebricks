@@ -21,6 +21,10 @@ interface ScreenGroupEntry {
   brick: string;
   folder: string;
   needs: string[];
+  /** The folder of a group whose parts this one uses: it is added only together with that one. */
+  with?: string;
+  /** Names in the group's files, and the brick's setting that goes in their place. */
+  fill?: Record<string, string>;
 }
 
 const HEADER = "// Added by `npx @tangebricks/cli account`. This code is yours to edit.";
@@ -160,10 +164,11 @@ function plan(folder: string): { files: Record<string, string>; kept: string[]; 
   const pages = has("public/account") ? readdirSync(join(folder, "public/account")).filter((name) => name !== "js") : [];
   if (!ours && pages.length > 0 && !(has("public/account/links.js") && read("public/account/links.js").includes("reset-token"))) throw taken("public/account");
 
-  const project = JSON.parse(read("project.json")) as { identity?: unknown; bricks?: Array<{ id: string }> };
-  const bricks = new Set((project.bricks ?? []).map((brick) => brick.id));
+  const project = JSON.parse(read("project.json")) as { identity?: unknown; bricks?: Array<{ id: string; settings?: Json }> };
+  const bricks = new Map((project.bricks ?? []).map((brick) => [brick.id, brick.settings ?? {}]));
   const every = screenGroups();
-  const groups = every.filter((group) => bricks.has(group.brick));
+  const wantedGroups = every.filter((group) => bricks.has(group.brick));
+  const groups = wantedGroups.filter((group) => !group.with || wantedGroups.some((other) => other.folder === group.with));
   if (groups[0] !== every[0]) throw new Error(`the screens sign people in with ${every[0]!.brick}, and this app does not have that brick`);
   if (typeof project.identity === "string" && project.identity !== every[0]!.brick)
     throw new Error(`the screens sign people in with ${every[0]!.brick}, and this app uses ${project.identity} for that`);
@@ -177,6 +182,10 @@ function plan(folder: string): { files: Record<string, string>; kept: string[]; 
         );
     }
 
+  const notes: string[] = [];
+  for (const group of wantedGroups)
+    if (!groups.includes(group))
+      notes.push(`no screens for ${group.brick}: they need ${every.find((other) => other.folder === group.with)!.brick}, which this app does not have`);
   const files: Record<string, string> = {};
   const kept: string[] = [];
   const appName = String((JSON.parse(read("package.json")) as { name?: unknown }).name ?? "My app").replace(/[^\w .-]/g, "");
@@ -184,14 +193,17 @@ function plan(folder: string): { files: Record<string, string>; kept: string[]; 
   const others = new Set<string>(every.map((group) => group.folder).filter((name) => !mine.has(name)));
   for (const [path, text] of Object.entries(screenFiles())) {
     if (others.has(path.split("/")[1]!)) continue;
-    const ours = `${path.endsWith(".ts") ? `${HEADER}\n` : ""}${text.replaceAll(NAME, appName)}`;
+    const group = groups.find(({ folder }) => path.startsWith(`account/${folder}/`));
+    let filled = text.replaceAll(NAME, appName);
+    for (const [name, setting] of Object.entries(group?.fill ?? {}))
+      filled = filled.replaceAll(name, JSON.stringify(bricks.get(group!.brick)![setting] ?? null));
+    const ours = `${path.endsWith(".ts") ? `${HEADER}\n` : ""}${filled}`;
     if (!has(path)) files[path] = ours;
     // Somebody who has a home page keeps it, without a word.
     else if (path !== HOME && read(path) !== ours) kept.push(path);
   }
   for (const [path, text] of Object.entries(accountCommand(HEADER))) if (!has(path)) files[path] = text;
 
-  const notes: string[] = [];
   const folders = groups.map((group) => group.folder);
   const wanted = `${HEADER}\n${groupsFile(folders)}`;
   if (!has(GROUPS_FILE)) files[GROUPS_FILE] = wanted;

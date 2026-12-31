@@ -9,6 +9,10 @@
 - `npm run account` (`src/account-screens.ts`) builds them with the app's own TypeScript. wrangler runs it before `dev` and
   `deploy`; `--check` is part of `npm run typecheck`.
 - `eject` and `upgrade` write what they wrote before: an app gets the screens only from this command.
+- An app with multi-workspace also gets screens for workspaces, their people and invites; with public-api-keys for API keys;
+  with subscription-plans for its plan. Run again, the command adds the groups of bricks added since. `screens/groups.json`
+  can name a group another one needs (`with`) and settings of the brick to write into its files (`fill`).
+- After a sign-in that leads back to a screen of the same page, the page is not loaded again, so an invite waits in memory.
 
 ## Story 15.11 — a typed client for the app's API
 

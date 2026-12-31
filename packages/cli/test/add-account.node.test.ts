@@ -69,6 +69,81 @@ test("the screens are added, type check and build; a second run changes nothing;
   expect(again.status, again.output).toBe(0);
 });
 
+/** The blueprint's bricks with `change` applied to project.json, which is what the command reads. */
+function withBricks(dir: string, change: (bricks: Array<{ id: string; settings?: object }>) => Array<{ id: string; settings?: object }>): void {
+  const project = JSON.parse(read(dir, "project.json")) as { bricks: Array<{ id: string; settings?: object }> };
+  project.bricks = change(project.bricks);
+  writeFileSync(join(dir, "project.json"), JSON.stringify(project, null, 2));
+}
+
+test("an app gets the groups of the bricks it has, and later those of the bricks it got since", { timeout: 120_000 }, () => {
+  const dir = made();
+  const every = JSON.parse(read(dir, "project.json")) as { bricks: Array<{ id: string }> };
+  const ids = every.bricks.map((brick) => brick.id);
+  expect(ids).toEqual(expect.arrayContaining(["core-auth", "multi-workspace", "public-api-keys"]));
+  withBricks(dir, (bricks) => bricks.filter((brick) => !["multi-workspace", "public-api-keys"].includes(brick.id)));
+  expect(add(dir).status).toBe(0);
+  expect(existsSync(join(dir, "account/sign-in"))).toBe(true);
+  for (const folder of ["workspaces", "api-keys", "plans"]) expect(existsSync(join(dir, "account", folder)), folder).toBe(false);
+  expect(read(dir, "account/groups.ts")).toContain("= [signIn];");
+
+  // Keys without the workspaces they are in: said, and not added.
+  withBricks(dir, (bricks) => [...bricks, { id: "public-api-keys" }]);
+  const alone = add(dir);
+  expect(alone.status, alone.output).toBe(0);
+  expect(alone.output).toContain("no screens for public-api-keys: they need multi-workspace");
+  expect(existsSync(join(dir, "account/api-keys"))).toBe(false);
+
+  writeFileSync(join(dir, "account/settings.ts"), `${read(dir, "account/settings.ts")}// mine\n`);
+  writeFileSync(join(dir, "public/account/styles.css"), "/* mine */\n");
+  withBricks(dir, (bricks) => [...bricks, { id: "multi-workspace" }]);
+  const later = add(dir);
+  expect(later.status, later.output).toBe(0);
+  expect(later.output).toContain("account/workspaces/group.ts");
+  expect(read(dir, "account/groups.ts")).toContain("= [signIn, workspaces, apiKeys];");
+  expect(read(dir, "account/settings.ts")).toContain("// mine");
+  expect(read(dir, "public/account/styles.css")).toBe("/* mine */\n");
+  expect(existsSync(join(dir, "public/account/js/account/workspaces/invites.js"))).toBe(true);
+  expect(existsSync(join(dir, "account/plans"))).toBe(false);
+  const before = snapshot(dir);
+  add(dir);
+  expect(snapshot(dir)).toEqual(before);
+});
+
+test("a changed list of groups is kept, and the line to add is said", () => {
+  const dir = app();
+  writeTypes([], dir, () => undefined);
+  withBricks(dir, (bricks) => bricks.filter((brick) => !["multi-workspace", "public-api-keys"].includes(brick.id)));
+  expect(add(dir).status).toBe(0);
+  const mine = `${read(dir, "account/groups.ts")}// mine\n`;
+  writeFileSync(join(dir, "account/groups.ts"), mine);
+  withBricks(dir, (bricks) => [...bricks, { id: "multi-workspace" }]);
+  const { status, output } = add(dir);
+  expect(status, output).toBe(0);
+  expect(read(dir, "account/groups.ts")).toBe(mine);
+  expect(output).toContain("add the group of ./workspaces/group.ts");
+});
+
+test("the page about plans gets the currency and the kind of plans from the app's settings", () => {
+  const dir = app();
+  writeTypes([], dir, () => undefined);
+  const api = JSON.parse(read(dir, "openapi.json")) as { paths: Record<string, object> };
+  const answers = { responses: { 200: { description: "ok" } } };
+  Object.assign(api.paths, {
+    "/api/plans": { get: answers },
+    "/api/subscriptions/current": { get: answers },
+    "/api/subscriptions/cancel": { post: answers },
+  });
+  writeFileSync(join(dir, "openapi.json"), JSON.stringify(api));
+  withBricks(dir, (bricks) => [...bricks, { id: "subscription-plans", settings: { paymentCurrency: "EUR", recurringSubscriptions: true } }]);
+  const { status, output } = add(dir);
+  expect(status, output).toBe(0);
+  const settings = read(dir, "account/plans/settings.ts");
+  expect(settings).toContain('currency: "EUR",');
+  expect(settings).toContain("subscriptions: true,");
+  expect(settings).not.toContain("__");
+});
+
 test("an app that cannot have the screens is told why, and nothing is written", () => {
   const dir = app();
   const refused = (change: () => void, why: string) => {

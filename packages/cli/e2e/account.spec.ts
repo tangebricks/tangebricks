@@ -152,7 +152,7 @@ test("a code by email signs in and makes an account, with the keyboard alone", a
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
   // Every control can be reached, shows where the focus is, and a new screen puts it on its heading.
   const reached: string[] = [];
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 9; i++) {
     await page.keyboard.press("Tab");
     reached.push(
       await page.evaluate(
@@ -160,9 +160,18 @@ test("a code by email signs in and makes an account, with the keyboard alone", a
       ),
     );
   }
-  expect(reached).toEqual(["Where you are signed in", "Two-factor sign-in", "Delete your account", "Sign out"]);
-  await page.keyboard.press("Shift+Tab");
-  await page.keyboard.press("Shift+Tab");
+  expect(reached).toEqual([
+    "Where you are signed in",
+    "Two-factor sign-in",
+    "Delete your account",
+    "Workspaces",
+    "People in a workspace",
+    "Invites",
+    "API keys",
+    "Plan",
+    "Sign out",
+  ]);
+  for (let i = 0; i < 7; i++) await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Two-factor sign-in" })).toBeFocused();
 });
