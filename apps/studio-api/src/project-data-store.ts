@@ -323,7 +323,9 @@ export async function resolveProjectDataStore(
   }
   if (kind !== "preview") return null;
   const activeSbx = await db
-    .prepare("SELECT sandbox_id FROM studio_sandboxes WHERE project_id = ? AND org_id = ? AND status = 'active' ORDER BY created_at DESC LIMIT 1")
+    .prepare(
+      "SELECT sandbox_id FROM studio_sandboxes WHERE project_id = ? AND org_id = ? AND status = 'active' ORDER BY created_at DESC, expires_at DESC LIMIT 1",
+    )
     .bind(project, orgId)
     .first<{ sandbox_id: string }>()
     .catch((error: unknown) => {

@@ -128,6 +128,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Moving a sandbox to your Cloudflare account keeps what is newer and goes where you said.**
+  - A sandbox that was deployed again while it moved, or is being deployed when the move ends, stays. The answer and the audit log
+    then have `sandboxKept: "newer_deploy"`.
+  - A move that names a saved token your organization does not have answers 404 `TOKEN_NOT_FOUND`, and nothing is deployed.
+    One that names an account and would go to another one (`accountId`, or a saved token next to a new one) answers 409
+    `TOKEN_ACCOUNT_MISMATCH`. Until now `accountId` without a token was ignored.
+  - A sandbox that was already moved can't be moved again: 409 `SANDBOX_ALREADY_MOVED`. One that has ended still can.
+- **A sandbox deploy no longer replaces a running app with an empty page.** When the project can't be built, it answers 422
+  `ASSEMBLE_FAILED` and the sandbox keeps running what it ran. An empty project still gets its first sandbox.
+- **A sandbox gets today's version of a build.** A build that Studio saved before an update, and no longer uses for Preview, was still
+  used for the sandbox.
+- **Smaller things for sandboxes.** A project with more than one sandbox shows the one made last. The sandbox deploy and the move
+  refuse a body they can't read with 400 `INVALID_DEPLOY_BODY`, as other deploys do (until now 422 `VALIDATION_FAILED`, or broken
+  JSON was ignored). One expired sandbox that can't be removed no longer keeps the others from being removed; the answer says how many failed (`failedCount`),
+  and `ok` is then `false`. An agent's approval counts as used once its sandbox deploy has changed something.
+- **A deploy, promotion or move that was recorded no longer answers with an error when reading it back fails.** The answer then has
+  `status: "deployed"` in place of `environment`.
 - **Studio carries out a deploy request as it was sent, or refuses it.** For the plan, the deploy and the promotion:
   - A field Studio can't read now gives 400 `INVALID_DEPLOY_BODY`, which names the field. Until now the whole body was left out
     and the deploy went ahead. No body, an empty one and extra fields are fine, as before.

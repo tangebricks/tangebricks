@@ -345,6 +345,10 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   // Sandbox
   SANDBOX_NOT_FOUND: { sentence: "The sandbox has ended.", fix: "Deploy again to start a new free sandbox." },
   SANDBOX_EXPIRED: { sentence: "The sandbox's 7 days are over.", fix: "Deploy again for a new sandbox, or move to your Cloudflare account." },
+  SANDBOX_ALREADY_MOVED: {
+    sentence: "This sandbox was already moved to your Cloudflare account.",
+    fix: "Deploy from the Deploys page, or start a new sandbox first.",
+  },
   SANDBOX_ID_IN_USE: { sentence: "That sandbox is already in use.", fix: "Try again; Studio picks a new one." },
   SANDBOX_ID_REQUIRED: BAD_REQUEST,
   SANDBOX_ID_RESERVED: { sentence: "That sandbox name is kept for the project's test data.", fix: "Leave the name empty and Studio picks one." },
@@ -443,6 +447,10 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   CLOUDFLARE_ACCOUNT_BEING_CHECKED: { sentence: "Studio is already checking an account for this sign-in.", fix: "Wait a moment, then look again." },
   INVALID_CLOUDFLARE_SIGN_IN_BODY: { sentence: "Studio could not start the Cloudflare sign-in.", fix: "Reload the page and try again." },
   TOKEN_REVOKED: { sentence: "The saved Cloudflare token was removed.", fix: "Connect your Cloudflare account again.", action: "Connect Cloudflare" },
+  TOKEN_ACCOUNT_MISMATCH: {
+    sentence: "The token and the account you named don't belong together.",
+    fix: "Use a token of the account the app should go to, or leave the account ID empty.",
+  },
   TOKEN_NOT_ACTIVE: {
     sentence: "That Cloudflare token can't be used: it's revoked, expired, or hasn't passed its permission check yet.",
     fix: "Pick a connected token, or connect your Cloudflare account again.",

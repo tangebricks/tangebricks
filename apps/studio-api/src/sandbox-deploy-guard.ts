@@ -59,7 +59,7 @@ export async function claimSandboxDeploy(
     ? await db
         .prepare(
           `SELECT sandbox_id, dispatch_namespace FROM studio_sandboxes
-           WHERE project_id = ?1 AND status = 'active' AND sandbox_id = COALESCE(?2, sandbox_id) ORDER BY created_at DESC LIMIT 1`,
+           WHERE project_id = ?1 AND status = 'active' AND sandbox_id = COALESCE(?2, sandbox_id) ORDER BY created_at DESC, expires_at DESC LIMIT 1`,
         )
         .bind(claim.project, askedId ?? null)
         .first<{ sandbox_id: string; dispatch_namespace: string }>()

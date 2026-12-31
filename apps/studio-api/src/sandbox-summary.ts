@@ -47,7 +47,7 @@ export async function loadProjectSandboxSummary(
               created_at, expires_at, destroyed_at
        FROM studio_sandboxes
        WHERE project_id = ?
-       ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END ASC, created_at DESC
+       ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END ASC, created_at DESC, expires_at DESC
        LIMIT 1`,
     )
     .bind(project)
