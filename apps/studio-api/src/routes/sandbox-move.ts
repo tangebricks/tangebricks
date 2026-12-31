@@ -109,10 +109,11 @@ export function createSandboxMoveRoutes(deployContext: DeployContext) {
     }
 
     // Story 14.56: what it ran went to the account then, and the app there may be newer by now. One that ended can still move.
-    if (sandboxSummary.status === "promoted") {
+    const alreadyMoved = () => {
       const message = `The sandbox of "${project}" was already moved to your Cloudflare account. Nothing was deployed. Deploy from the Deploys page, or start a new sandbox first.`;
       return c.json({ error: { code: "SANDBOX_ALREADY_MOVED", message } }, 409);
-    }
+    };
+    if (sandboxSummary.status === "promoted") return alreadyMoved();
     // Story 14.56: the one answer for a token that is not this organization's, whether or not there is one. Without this the
     // move would go to the account already connected.
     const namedToken = bodyData?.tokenRef ? await getDeployTokenMetadata(db, bodyData.tokenRef, authz.orgId) : null;
@@ -196,6 +197,12 @@ export function createSandboxMoveRoutes(deployContext: DeployContext) {
       : existingByocToken && isUsableDeployToken(existingByocToken)
         ? { accountId: existingByocToken.accountId, token: `ref:${existingByocToken.tokenRef}` }
         : { accountId: currentPreviewTarget?.accountId ?? "", token: `ref:${currentPreviewTarget?.tokenRef ?? ""}` };
+    // Story 14.56: whatever else the request names is the same account, or nothing moves.
+    const alsoNamed = [bodyData?.accountId?.trim(), namedToken?.accountId];
+    if (alsoNamed.some((accountId) => accountId && accountId !== byocDestination.accountId)) {
+      const message = `This move would go to the Cloudflare account ${byocDestination.accountId}, and the request names another one. Nothing was deployed. Send a token of the account it should go to.`;
+      return c.json({ error: { code: "TOKEN_ACCOUNT_MISMATCH", message } }, 409);
+    }
     move.accountId = byocDestination.accountId;
     const byocGate = await gateDestructiveAction(
       c,
@@ -280,6 +287,12 @@ export function createSandboxMoveRoutes(deployContext: DeployContext) {
     const { ctx } = ready;
     const changed = await refuseChangedMove(c.req.raw, move, "preview", ctx);
     if (changed) return changed;
+    // Another move of it may have ended since, and the app may be newer. A deploy from here on is stopped by the plan it was made for.
+    const movedNow = await db
+      .prepare("SELECT 1 AS hit FROM studio_sandboxes WHERE sandbox_id = ? AND project_id = ? AND status = 'promoted'")
+      .bind(sandboxSummary.sandboxId, project)
+      .first();
+    if (movedNow) return alreadyMoved();
 
     const assembleCountAfter = getProjectAssembleCount(project);
     const assembleCalledDuringPromote = assembleCountAfter > assembleCountBefore;

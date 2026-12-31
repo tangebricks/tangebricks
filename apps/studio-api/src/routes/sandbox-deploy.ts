@@ -308,9 +308,9 @@ export function createSandboxDeployRoutes({ catalog, appOptions, dataSchemas }: 
         const runningApp = await db
           .prepare(
             `SELECT 1 AS hit FROM studio_sandboxes s JOIN builds b ON b.build_hash = s.build_hash AND b.project_id = s.project_id
-             WHERE s.project_id = ? AND s.status = 'active' LIMIT 1`,
+             WHERE s.project_id = ? AND s.status = 'active' AND s.expires_at > ? LIMIT 1`,
           )
-          .bind(project)
+          .bind(project, nowIso)
           .first();
         if (runningApp) {
           const message = `Revision ${current.revision} could not be built, so nothing was deployed and the sandbox still runs what it ran: ${assembled.errors.join("; ")}`;
@@ -514,7 +514,8 @@ export function createSandboxDeployRoutes({ catalog, appOptions, dataSchemas }: 
               (step) => reporter.provisionerStepStarted(step),
             ),
             onStep: (step) => {
-              if (step.status === "succeeded") keepApprovalSpent(c.req.raw); // changed from here on, also when a later step fails
+              // Changed from here on, also when a later step fails. After the Worker's step, new secrets are set without one.
+              if (step.status === "succeeded" || step.stepName === "worker_bundle") keepApprovalSpent(c.req.raw);
               return reporter.provisionerStepFinished(step, clock());
             },
           },

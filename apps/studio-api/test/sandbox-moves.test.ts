@@ -99,6 +99,24 @@ describe("a move that names a saved token", () => {
   });
 });
 
+describe("a move that names another account than it would go to", () => {
+  const OTHER = "d4e5f60718293a4b5c6d7e8f90a1b2c3";
+  it("is refused, with the connected account, a saved token or a new token", async () => {
+    const p = await startProject("move-account");
+    await run(p);
+    const was = await connected(p);
+    const tokenRef = await tokenOf(p);
+    for (const body of [{ accountId: OTHER }, { tokenRef, accountId: OTHER }, { tokenRef, token: `cf_valid_token_other_${p.project}`, accountId: OTHER }]) {
+      const answer = await move(p, body);
+      expect(answer.status, JSON.stringify(answer.body).slice(0, 300)).toBe(409);
+      expect(answer.body.error.code).toBe("TOKEN_ACCOUNT_MISMATCH");
+    }
+    expect(await connected(p)).toEqual(was);
+    expect(await count(p, "deployments")).toBe(0);
+    expect((await move(p, { accountId: (was[0] as { account_id: string }).account_id })).status).toBe(200);
+  });
+});
+
 describe("a deploy to the sandbox while it moves", () => {
   it.each([
     ["another revision", true],
@@ -186,6 +204,24 @@ describe("which sandbox moves", () => {
     expect((await move(p)).status).toBe(200);
   });
 
+  it("one that another move took meanwhile does not go over the newer app", async () => {
+    const p = await startProject("move-two");
+    await run(p);
+    let live = "";
+    // While this move plans, another one ends and a newer app is deployed.
+    TEST_ENV.STUDIO_DB = before(/SELECT revision, semantic_hash FROM builds/, async () => {
+      TEST_ENV.STUDIO_DB = studioDb as typeof TEST_ENV.STUDIO_DB;
+      expect((await move(p)).status).toBe(200);
+      await p.edit({ type: "add_workflow", workflow: cronWorkflow("wf-newer", "0 6 * * *") });
+      expect((await p.ship("preview")).status).toBe(200);
+      live = (await p.recorded("preview")).buildHash;
+    }).STUDIO_DB;
+    const second = await move(p);
+    expect(second.status, JSON.stringify(second.body).slice(0, 300)).toBe(409);
+    expect(second.body.error.code).toBe("SANDBOX_ALREADY_MOVED");
+    expect((await p.recorded("preview")).buildHash).toBe(live);
+  });
+
   it("the newest is the one made last, and a sandbox that is made again counts from then", async () => {
     const p = await startProject("newest");
     const first = `a-${p.project}`.slice(0, 60);
@@ -239,6 +275,10 @@ describe("what a sandbox deploy builds", () => {
     expect((await p.call(at(p, "deploy"), { sandboxId: `other-${p.project}`.slice(0, 60) })).status).toBe(422);
     // The refused deploy holds nothing.
     expect((await p.call(at(p, "deploy"), {})).body.error.code).toBe("ASSEMBLE_FAILED");
+
+    // One whose days are over runs nothing.
+    await studioDb.prepare("UPDATE studio_sandboxes SET expires_at = '2026-01-01T00:00:00.000Z' WHERE project_id = ?").bind(p.project).run();
+    expect((await p.call(at(p, "deploy"), {})).status).toBe(200);
 
     // A new, empty project cannot be built either: its first sandbox answers for it, again and again.
     const empty = `empty-${crypto.randomUUID().slice(0, 8)}`;
@@ -332,15 +372,53 @@ describe("a deploy that is recorded", () => {
     expect(done.status, JSON.stringify(done.body).slice(0, 300)).toBe(200);
     expect(done.body).toMatchObject({ ok: true, envName });
     expect(done.body.environment).toBeUndefined();
+    expect(done.body.status).toBe("deployed");
     expect((await p.recorded(envName)).rev).toBe(done.body.revision);
   });
 
-  it("a move answers that it is done as well", async () => {
+  it.each(["the deploy's own", "the move's last"])("a move answers that it is done as well: %s read fails", async (which) => {
     const p = await startProject("after-move");
     await run(p);
-    TEST_ENV.STUDIO_DB = before(/FROM deployment_steps\s+WHERE deploy_id = \?/, () => Promise.reject(new Error("D1 is away"))).STUDIO_DB;
+    const away = () => Promise.reject(new Error("D1 is away"));
+    if (which === "the deploy's own") TEST_ENV.STUDIO_DB = before(/FROM deployment_steps\s+WHERE deploy_id = \?/, away).STUDIO_DB;
+    else {
+      // Every read of the environments fails once the sandbox is gone.
+      const platform = getStudioSandboxPlatform();
+      const destroy = platform.destroySandbox.bind(platform);
+      vi.spyOn(platform, "destroySandbox").mockImplementationOnce(((space: string, id: string) => {
+        const db = studioDb as unknown as { prepare: (sql: string) => unknown };
+        const prepare = db.prepare.bind(db);
+        vi.spyOn(db, "prepare").mockImplementation((sql) => {
+          if (/SELECT[^]*FROM project_environments/.test(sql)) throw new Error("D1 is away");
+          return prepare(sql);
+        });
+        return destroy(space, id);
+      }) as never);
+    }
     const moved = await move(p);
     expect(moved.status, JSON.stringify(moved.body).slice(0, 300)).toBe(200);
     expect(moved.body).toMatchObject({ ok: true, oldSandboxDestroyed: true });
+  });
+});
+
+describe("an agent's approved sandbox deploy that fails", () => {
+  it.each([
+    ["before it changed anything", "ensureDatabase", "approved"],
+    ["after the app was uploaded", "putSecret", "consumed"],
+  ] as const)("%s", async (_when, method, status) => {
+    const p = await startProject("approval-spent");
+    await run(p);
+    await p.edit({ type: "add_entity", entity: { name: "tasks", workspaceScoped: true, fields: [{ name: "a", type: "text", required: false }] } });
+    const agent = await agentOf(p);
+    const body = { secrets: { NEW_ONE: "a-value" } };
+    const asked = await p.call(at(p, "deploy"), body, agent);
+    const approvalId = asked.body.error.approvalId as string;
+    await p.ok(`/api/projects/${p.project}/approvals/${approvalId}/approve`, {});
+    vi.spyOn(getStudioSandboxPlatform(), method).mockImplementationOnce(() => {
+      throw new Error("no answer");
+    });
+    expect((await p.call(at(p, "deploy"), { ...body, approvalId }, agent)).status).toBe(500);
+    const row = await studioDb.prepare("SELECT status FROM studio_approval_requests WHERE id = ?").bind(approvalId).first<{ status: string }>();
+    expect(row!.status).toBe(status);
   });
 });

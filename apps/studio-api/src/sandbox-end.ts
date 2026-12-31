@@ -90,8 +90,8 @@ export async function withSandboxHeld(
     )
     .bind(holdId, moved.project, moved.sandboxId, new Date().toISOString(), moved.buildHash, moved.expiresAt, deployAliveSince())
     .run();
-  if (!(await db.prepare("SELECT 1 AS hit FROM sandbox_deploys WHERE deploy_id = ?").bind(holdId).first())) return false;
   try {
+    if (!(await db.prepare("SELECT 1 AS hit FROM sandbox_deploys WHERE deploy_id = ?").bind(holdId).first())) return false;
     await remove();
   } finally {
     await db

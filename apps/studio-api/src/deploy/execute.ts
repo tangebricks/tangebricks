@@ -508,6 +508,7 @@ async function deployHeldEnvironment(params: Execution, claim: EnvironmentClaim,
       assembleCount: ctx.assembleCount,
     },
     plan: ctx.plan,
-    ...(enrichedEnvRecord ? { environment: accountAsSeen(enrichedEnvRecord, params.privateDetails) } : {}),
+    // Without the environment the answer says itself what was recorded: an agent reads the status there.
+    ...(enrichedEnvRecord ? { environment: accountAsSeen(enrichedEnvRecord, params.privateDetails) } : { environment: undefined, status: "deployed" as const }),
   };
 }

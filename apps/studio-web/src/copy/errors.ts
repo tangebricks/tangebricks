@@ -447,6 +447,10 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   CLOUDFLARE_ACCOUNT_BEING_CHECKED: { sentence: "Studio is already checking an account for this sign-in.", fix: "Wait a moment, then look again." },
   INVALID_CLOUDFLARE_SIGN_IN_BODY: { sentence: "Studio could not start the Cloudflare sign-in.", fix: "Reload the page and try again." },
   TOKEN_REVOKED: { sentence: "The saved Cloudflare token was removed.", fix: "Connect your Cloudflare account again.", action: "Connect Cloudflare" },
+  TOKEN_ACCOUNT_MISMATCH: {
+    sentence: "The token and the account you named don't belong together.",
+    fix: "Use a token of the account the app should go to, or leave the account ID empty.",
+  },
   TOKEN_NOT_ACTIVE: {
     sentence: "That Cloudflare token can't be used: it's revoked, expired, or hasn't passed its permission check yet.",
     fix: "Pick a connected token, or connect your Cloudflare account again.",
