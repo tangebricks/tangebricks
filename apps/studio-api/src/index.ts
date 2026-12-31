@@ -65,6 +65,7 @@ import {
   studioSandboxPlatformFor,
 } from "./studio-sandbox-platform.ts";
 import { studioTelemetryScope } from "./telemetry-scope.ts";
+import { loadProjectSandboxSummary } from "./sandbox-summary.ts";
 import { isTestOrDevelopmentEnvironment } from "./test-environment.ts";
 import { createConnectedProjectRoutes } from "./routes/connected-projects.ts";
 import { createChangeRoutes } from "./routes/changes.ts";
@@ -168,6 +169,8 @@ import { saveBuild } from "./studio-builds.ts";
 import { changedUploadSecrets } from "./deploy-secrets.ts";
 import { composedBundleParts, kitRecordOf } from "./deploy-kits.ts";
 import type { DeployContext } from "./deploy/context.ts";
+import { accountPlanProbeCache } from "./deploy/account-plan-cache.ts";
+import { AcknowledgeUpgradesSchema, ConfirmTimedJobsSchema } from "./deploy/request-schemas.ts";
 import { deployedLockHistory, deployedLockOf, deployedLockUnreadable } from "./deploy/deployed-locks.ts";
 import { generateApprovedDeploySecrets } from "./deploy/approved-secrets.ts";
 import { executeEnvironmentDeployment } from "./deploy/execute.ts";
@@ -284,10 +287,8 @@ import {
   wrapSandboxD1WithStorageCap,
 } from "../../../packages/deploy/src/target.ts";
 import { AppliedMigrationSet } from "../../../packages/deploy/src/migration-key.ts";
-import { AccountPlanTokenUnavailable, checkAccountPlan, createAccountPlanProbeCache, pendingPlanHints } from "../../../packages/deploy/src/account-plan.ts";
+import { AccountPlanTokenUnavailable, checkAccountPlan, pendingPlanHints } from "../../../packages/deploy/src/account-plan.ts";
 
-/** Story 6.18 (review): each account's plan probe is kept 5 minutes, so plan views do not decrypt the token and call Cloudflare each time. */
-export const accountPlanProbeCache = createAccountPlanProbeCache();
 import { describeDataRestoreWindow } from "../../../packages/deploy/src/rollback-review.ts";
 import type { RollbackSchemaReview } from "../../../packages/deploy/src/rollback-review.ts";
 import type { StatusFetchDeps } from "./connected-projects.ts";
@@ -307,6 +308,8 @@ import { SUCCEEDED_DEPLOYMENT_STATUS, liveDeploymentChanged, refuseRollbackTarge
 export { getStudioControlPlane, getStudioFakeControlPlane, getStudioVerificationClient, studioDeployClientMode, StudioDeployClientConfigError };
 export type { StudioDeployClientEnv, StudioDeployOptions };
 export { requireTelemetrySecret, studioTelemetryScope };
+export { accountPlanProbeCache };
+export type { StudioSandboxSummary } from "./sandbox-summary.ts";
 export { getIntegrationOAuthConfig } from "./connection-oauth.ts";
 export { defaultStudioRuntimeExecutors, studioExecutorsFor } from "./run-support.ts";
 export { getProjectAssembleCount, getStudioSandboxPlatform, resetStudioDeployTestState, studioSandboxPlatformFor };
@@ -550,33 +553,6 @@ export type {
   StudioOrgRoleInput,
 };
 
-export interface StudioSandboxSummary {
-  sandboxId: string;
-  projectId: string;
-  orgId: string;
-  dispatchNamespace: string;
-  buildHash: string;
-  codeHash: string;
-  graphHash: string;
-  deployedRev: number;
-  previewUrl: string;
-  url: string;
-  status: "active" | "expired" | "promoted" | "destroyed";
-  createdAt: string;
-  expiresAt: string;
-  destroyedAt: string | null;
-  remainingDays: number;
-  isExpired: boolean;
-  quotas: {
-    dailyRequestLimit: number;
-    dailyRequestsUsed: number;
-    d1MaxRows: number;
-    d1RowsUsed: number;
-    d1MaxBytes: number;
-    d1BytesUsed: number;
-  };
-}
-
 export interface PruneExpiredSandboxesResult {
   ok: true;
   evaluatedAt: string;
@@ -703,94 +679,6 @@ export async function pruneExpiredSandboxes(
     prunedCount: prunedSandboxIds.length,
     prunedSandboxIds,
     prunedProjects,
-  };
-}
-
-async function loadProjectSandboxSummary(
-  db: D1Like,
-  project: string,
-  platformFor: () => SandboxPlatform,
-  nowMs: number = Date.now(),
-): Promise<StudioSandboxSummary | null> {
-  await ensureStudioD1Schema(db);
-  const row = await db
-    .prepare(
-      `SELECT sandbox_id, project_id, org_id, dispatch_namespace, build_hash, code_hash, graph_hash,
-              deployed_rev, preview_url, status, daily_requests_used, d1_rows_used, d1_bytes_used,
-              created_at, expires_at, destroyed_at
-       FROM studio_sandboxes
-       WHERE project_id = ?
-       ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END ASC, created_at DESC
-       LIMIT 1`,
-    )
-    .bind(project)
-    .first<{
-      sandbox_id: string;
-      project_id: string;
-      org_id: string;
-      dispatch_namespace: string;
-      build_hash: string;
-      code_hash: string;
-      graph_hash: string;
-      deployed_rev: number;
-      preview_url: string;
-      status: "active" | "expired" | "promoted" | "destroyed";
-      daily_requests_used: number;
-      d1_rows_used: number;
-      d1_bytes_used: number;
-      created_at: string;
-      expires_at: string;
-      destroyed_at: string | null;
-    }>();
-
-  if (!row) return null;
-
-  let dailyRequestsUsed = Number(row.daily_requests_used ?? 0);
-  let d1RowsUsed = Number(row.d1_rows_used ?? 0);
-  let d1BytesUsed = Number(row.d1_bytes_used ?? 0);
-
-  // Story 8.15: one call to the sandbox's platform (its Durable Object in a deployed Studio) for its live usage.
-  if (row.status === "active") {
-    const usage = await platformFor().getSandboxUsage(row.sandbox_id, nowMs);
-    if (usage.hasWorker) {
-      dailyRequestsUsed = Math.max(dailyRequestsUsed, usage.dailyRequestsUsed);
-    }
-    if (usage.storage) {
-      d1RowsUsed = Math.max(d1RowsUsed, usage.storage.totalRows);
-      d1BytesUsed = Math.max(d1BytesUsed, usage.storage.totalBytes);
-    }
-  }
-
-  const expMs = Date.parse(row.expires_at);
-  const diffMs = Number.isFinite(expMs) ? expMs - nowMs : 0;
-  const remainingDays = Math.max(0, Math.min(7, Math.ceil(diffMs / (24 * 60 * 60 * 1000))));
-  const isExpired = row.status === "expired" || (Number.isFinite(expMs) && expMs <= nowMs);
-
-  return {
-    sandboxId: row.sandbox_id,
-    projectId: row.project_id,
-    orgId: row.org_id,
-    dispatchNamespace: row.dispatch_namespace,
-    buildHash: row.build_hash,
-    codeHash: row.code_hash,
-    graphHash: row.graph_hash,
-    deployedRev: Number(row.deployed_rev),
-    previewUrl: row.preview_url,
-    url: row.preview_url,
-    status: isExpired && row.status === "active" ? "expired" : row.status,
-    createdAt: row.created_at,
-    expiresAt: row.expires_at,
-    destroyedAt: row.destroyed_at,
-    remainingDays,
-    isExpired,
-    quotas: {
-      dailyRequestLimit: SANDBOX_DAILY_REQUEST_LIMIT,
-      dailyRequestsUsed,
-      d1MaxRows: SANDBOX_D1_MAX_ROWS,
-      d1RowsUsed,
-      d1MaxBytes: SANDBOX_D1_MAX_BYTES,
-      d1BytesUsed,
-    },
   };
 }
 
@@ -1517,16 +1405,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     );
   });
 
-  /** Story 6.1: the major brick upgrades a deploy acknowledges, as `<brick>@<major>` (or the exact `<brick>@<x.y.z>`). */
-  const AcknowledgeUpgradesSchema = z
-    .array(
-      z
-        .string()
-        .max(140)
-        .regex(/^[a-z][a-z0-9-]*@\d+(\.\d+\.\d+)?$/),
-    )
-    .max(64);
-
   const EnvironmentPlanBodySchema = z
     .object({
       rev: z.number().int().min(0).optional(),
@@ -1556,7 +1434,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     })
     .optional();
 
-  const ConfirmTimedJobsSchema = z.array(z.string().max(300)).max(200).optional(); // story 14.54, deploy/timed-jobs.ts
   const EnvironmentDeployBodySchema = z
     .object({
       rev: z.number().int().min(0).optional(),
