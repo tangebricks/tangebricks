@@ -212,10 +212,10 @@ describe("compose", () => {
     // Story 15.11: openapi.json describes answers, errors, placeholders and the workspace header, so both hashes move.
     // Story 14.46: multi-workspace 3.0.0 (a version bump only, no migration) changes project.json and the entry, so both hashes move.
     // Story 14.47: credit-wallet 3.0.0 (its migration 0006) and the export without the invites' token move them again.
-    expect(await computeBuildHash(files)).toBe("e9475aeff3654903dbcf3e88aba4207486a83c0f9979ec458734a8225af8fe22");
+    expect(await computeBuildHash(files)).toBe("ebf22a0303cc0ed50a56dd14206e6d9b550972e20438ed219306e55dc3b2280d");
     const two = assemble(TWO_BRICK_BLUEPRINT, catalog);
     if (!two.ok) throw new Error(two.errors.join("; "));
-    expect(await computeBuildHash(two.files)).toBe("19ac5704993a25c6b8b6b35bb37e81cc030fe76fa66586ad5d1fcc032bb4fcdd");
+    expect(await computeBuildHash(two.files)).toBe("e446c5160958632a7b10ff3aff13d5687f5f7e4f93a903df4525ca1760461c14");
   });
 
   test.each([

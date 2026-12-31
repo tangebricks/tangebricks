@@ -199,8 +199,9 @@ describe("a first deploy to an empty account", () => {
       "0006_credit-wallet__0003_order_currency.sql",
       "0007_credit-wallet__0004_milli_credits.sql",
       "0008_credit-wallet__0005_paid_credits.sql", // story 6.9: credit-wallet's paid marker
-      "0009_entity__invoices.sql",
-      "0010_shell__px_rate_limits.sql",
+      "0009_credit-wallet__0006_ledger_by_user.sql", // story 14.47: a person's own entries
+      "0010_entity__invoices.sql",
+      "0011_shell__px_rate_limits.sql",
     ]);
     const w = world();
     await deploy(w.input({ migrations }));
