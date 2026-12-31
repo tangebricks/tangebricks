@@ -93,12 +93,26 @@ function checkedPageUrl(manifest: IntegrationManifestFile, state: PaginationStat
  * Story 6.14: continue a `link` or `bodyNextUrl` operation from the next URL an earlier run returned as `nextCursor`.
  * The URL passes the same checks as a followed next link before anything is fetched.
  */
-export function continueFromPageUrl(manifest: IntegrationManifestFile, operation: IntegrationOperation, state: PaginationState, pageUrl: string): void {
+export function continueFromPageUrl(
+  manifest: IntegrationManifestFile,
+  operation: IntegrationOperation,
+  state: PaginationState,
+  pageUrl: string,
+  imported = false,
+): void {
   const style = operation.pagination?.style;
   if (style !== "link" && style !== "bodyNextUrl") {
     throw new IntegrationCallError(`INTEGRATION_INVALID_PARAM: pageUrl applies only to link or bodyNextUrl pagination`, { code: "INTEGRATION_INVALID_PARAM" });
   }
-  state.currentPageUrl = checkedPageUrl(manifest, state, pageUrl, "page URL");
+  const url = checkedPageUrl(manifest, state, pageUrl, "page URL");
+  // One host can serve many customers by path, and this URL comes from the step, not from the API's answer.
+  const basePath = new URL(manifest.baseUrl).pathname.replace(/\/+$/, "");
+  if (imported && url.pathname !== basePath && !url.pathname.startsWith(`${basePath}/`)) {
+    throw new IntegrationCallError(`INTEGRATION_HOST_FORBIDDEN: Pagination page URL "${url.origin}${url.pathname}" is not under ${manifest.baseUrl}`, {
+      code: "INTEGRATION_HOST_FORBIDDEN",
+    });
+  }
+  state.currentPageUrl = url;
 }
 
 export function updatePaginationOnPage(

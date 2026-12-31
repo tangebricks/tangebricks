@@ -200,7 +200,7 @@ export function createProjectListRoutes({ catalog, app }: ProjectListRoutesOptio
       Array.isArray((body.readiness as { needs?: unknown[] }).needs)
     ) {
       const readiness = body.readiness as { ready: boolean; needs: Array<{ code: string; path: string; message: string; suggestedFix?: string }> };
-      const needs = await needsWithSavedConnections(c.env.STUDIO_DB, project, body.state as ProjectStatePayload["state"] | undefined, readiness.needs, catalog);
+      const needs = await needsWithSavedConnections(c.env, project, body.state as ProjectStatePayload["state"] | undefined, readiness.needs, catalog);
       body.readiness = { ...readiness, ready: needs.length === 0, needs };
     }
 

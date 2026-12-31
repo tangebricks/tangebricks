@@ -424,7 +424,7 @@ export const EXPORT_TABLES: Readonly<Record<string, TableExport>> = {
     project: {
       name: "savedConnections",
       what: "Connections that have a key saved in Studio, by name, without the key",
-      columns: ["ref", "app", "auth_type", "label", "env_name", "scopes_json", "status", "expires_at", "last_checked_at", "updated_at"],
+      columns: ["ref", "app", "auth_type", "label", "env_name", "scopes_json", "status", "expires_at", "last_checked_at", "updated_at", "saved_for"],
     },
     without: {
       "ciphertext_b64, iv_b64, key_hint": SECRET,
@@ -572,7 +572,7 @@ export const EXPORT_BLUEPRINT_TABLES: Readonly<
   project_meta: {
     list: "blueprint",
     columns: ["current_revision", "current_state", "updated_at"],
-    without: { "project_id, org_id": "The project's own entry says it", semantic_hash: FINGERPRINT },
+    without: { "project_id, org_id": "The project's own entry says it", semantic_hash: FINGERPRINT, api_addresses_at_upgrade: INTERNAL },
   },
   revisions: {
     list: "revisions",

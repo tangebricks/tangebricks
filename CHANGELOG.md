@@ -140,6 +140,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   approval request name the secrets of Preview that Production gets. With nothing on Preview it deploys the draft directly, as before.
   While something is on Preview, a `rev` other than its revision is refused (`PRODUCTION_SHIPS_PREVIEW`), and an approval for
   Production that an agent asked for before this release and has not used yet is asked for again.
+- **Studio: a saved key is used only for the address it was saved for.** This is about APIs you imported into a project. When
+  such an API gets another address (another base URL, or one more allowed host), its steps stop with
+  `CONNECTION_ADDRESS_CHANGED` before anything is sent. The message names both addresses; save the key again in Connections if
+  you trust the new one. Connections and the project's readiness say which keys this is about.
+  - Keys you saved before this version go on working for the APIs your projects have when you upgrade. You don't need to save
+    them again.
+  - Built-in apps are not affected: a new version may change their address.
+  - A sign-in for an imported API is renewed only at a token address that was saved with it, and a `pageUrl` that a step gives
+    must be below the API's base URL.
+- **The runtime keeps the address of a stored connection.** `px_connections` has a new column `saved_for`; the runtime adds it
+  to a table that lacks it. An app that writes this table itself can leave it empty, and its connections work as before.
 - **Studio: a key you chose for a workflow step ends with the step.** When a step or its workflow is removed, or its trigger is
   replaced by one with another id, the key is unbound in the same change. A step added later with the same id gets no key until you
   choose one for it. Undo and going back to an earlier revision bring the step back with its key, and a renamed step keeps it. When two

@@ -35,6 +35,8 @@ export interface CallOperationOptions {
    * It must pass the same allowedHosts checks as a followed next link.
    */
   readonly pageUrl?: string;
+  /** An API the project imported: a page URL the step gives stays under its base URL (story 14.48). */
+  readonly imported?: boolean;
 }
 
 export interface CallOperationResult {
@@ -277,7 +279,7 @@ export async function callOperation(
     const followPages = options.followPages ?? operation.pagination?.followPages ?? true;
     const paginationState = initPaginationState(operation, targetUrl, followPages);
     if (options.pageUrl !== undefined && options.pageUrl !== "") {
-      continueFromPageUrl(manifest, operation, paginationState, options.pageUrl);
+      continueFromPageUrl(manifest, operation, paginationState, options.pageUrl, options.imported === true);
     }
 
     while (paginationState.pagesFetched < paginationState.maxPages) {

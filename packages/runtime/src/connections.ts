@@ -1,5 +1,6 @@
-import type { ConnectionLookupSelector, D1Like, D1Statement } from "@tangebricks/sdk";
+import type { ConnectionLookupSelector, ConnectionUse, D1Like, D1Statement } from "@tangebricks/sdk";
 import { collectSecretStringsFromValue, insertStructuredLog } from "@tangebricks/telemetry";
+import { requireSavedFor } from "./saved-address.ts";
 
 const OAUTH_REFRESH_BUFFER_MS = 60_000;
 const REFRESH_LOCK_DURATION_MS = 15_000;
@@ -22,6 +23,7 @@ CREATE TABLE IF NOT EXISTS px_connections (
   refresh_lock_until INTEGER,
   last_checked_at TEXT,
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  saved_for TEXT,
   PRIMARY KEY (project_id, ref)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_px_connections_project_ref ON px_connections(project_id, ref);
@@ -88,6 +90,8 @@ export interface PxConnectionRow {
   refresh_lock_until: number | null;
   last_checked_at: string | null;
   updated_at: string;
+  /** Where its key may be sent (saved-address.ts); null in a row saved before that was kept. */
+  saved_for?: string | null;
 }
 
 export interface UpsertSealedConnectionInput {
@@ -102,6 +106,8 @@ export interface UpsertSealedConnectionInput {
   status?: CaseAConnectionStatus;
   expiresAt?: number | string | null;
   lastCheckedAt?: string | null;
+  /** The address the key is saved for (saved-address.ts). */
+  savedFor?: string | null;
   credentials: SealedConnectionCredentials;
 }
 
@@ -145,6 +151,10 @@ export interface ResolveCaseAConnectionOptions {
   envName?: string;
   /** Set by a host that keeps one table for several environments (Studio): a run outside production is refused a connection saved for production. */
   separateProduction?: boolean;
+  /** The API the key is for (story 14.48). */
+  use?: ConnectionUse;
+  /** Set by a host that keeps every key's address (Studio): a key without one is not used. */
+  savedAddresses?: boolean;
   workspaceId?: string;
   defaultApp?: string;
   tokenUrlByApp?: Readonly<Record<string, string>>;
@@ -349,6 +359,7 @@ export async function ensureConnectionsTable(db: D1Like): Promise<void> {
         refresh_lock_until INTEGER,
         last_checked_at TEXT,
         updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        saved_for TEXT,
         PRIMARY KEY (project_id, ref)
       )`,
     )
@@ -356,6 +367,24 @@ export async function ensureConnectionsTable(db: D1Like): Promise<void> {
   // Connection refs are per project. A table created before the composite key still has `ref` as its primary key; this
   // index lets the upsert below name (project_id, ref) as its conflict target there too.
   await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_px_connections_project_ref ON px_connections(project_id, ref)").run();
+  await addSavedForColumn(db);
+}
+
+const withSavedFor = new WeakSet<object>();
+
+/** Story 14.48: a table made before a key's address was kept gets the column, empty. */
+async function addSavedForColumn(db: D1Like): Promise<void> {
+  if (withSavedFor.has(db as object)) return;
+  const columns = await db.prepare("PRAGMA table_info(px_connections)").all<{ name: string }>();
+  if (!(columns.results ?? []).some((column) => column.name === "saved_for")) {
+    try {
+      await db.prepare("ALTER TABLE px_connections ADD COLUMN saved_for TEXT").run();
+    } catch (error) {
+      // Another isolate added it first.
+      if (!/duplicate column/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    }
+  }
+  withSavedFor.add(db as object);
 }
 
 export const ensurePxConnectionsTable = ensureConnectionsTable;
@@ -405,8 +434,8 @@ export async function prepareSealedConnection(
       `INSERT INTO px_connections (
         ref, project_id, env_name, workspace_id, app, auth_type, label,
         scopes_json, ciphertext_b64, iv_b64, key_hint, status,
-        expires_at, refresh_lock_until, last_checked_at, updated_at
-      ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ? WHERE ${onlyWhere.sql}
+        expires_at, refresh_lock_until, last_checked_at, updated_at, saved_for
+      ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ? WHERE ${onlyWhere.sql}
       ON CONFLICT(project_id, ref) DO UPDATE SET
         env_name = excluded.env_name,
         workspace_id = excluded.workspace_id,
@@ -421,7 +450,8 @@ export async function prepareSealedConnection(
         expires_at = excluded.expires_at,
         refresh_lock_until = NULL,
         last_checked_at = excluded.last_checked_at,
-        updated_at = excluded.updated_at`,
+        updated_at = excluded.updated_at,
+        saved_for = excluded.saved_for`,
     )
     .bind(
       input.ref,
@@ -439,6 +469,7 @@ export async function prepareSealedConnection(
       expiresAt,
       lastCheckedAt,
       nowIso,
+      input.savedFor ?? null,
       ...onlyWhere.values,
     );
 
@@ -907,6 +938,8 @@ export async function resolveCaseAConnection(
     throw new Error(`CONNECTION_EXPIRED: Connection "${row.ref}" for app "${row.app}" has been revoked`);
   }
 
+  requireSavedFor(row, options.use, options.savedAddresses === true);
+
   const decrypted = await unsealConnectionCredentials(row.ciphertext_b64, row.iv_b64, options.connKey);
 
   if (options.trackedSecrets) {
@@ -958,6 +991,13 @@ export async function resolveCaseAConnection(
           // As it stands in the request's body.
           options.trackedSecrets.add(new URLSearchParams([["", client.clientSecret]]).toString().slice(1));
         }
+        const ownTokenUrl = client?.tokenUrl || (typeof decrypted.tokenUrl === "string" && decrypted.tokenUrl.trim());
+        // The guess below is for apps of the catalog. An imported API's name says nothing about where it is.
+        if (!ownTokenUrl && options.use?.imported) {
+          throw new Error(
+            `CONNECTION_EXPIRED: Connection "${row.ref}" for app "${row.app}" is expired, and it was saved without the address to renew it at. Save it again.`,
+          );
+        }
         const lockUntil = nowMs + REFRESH_LOCK_DURATION_MS;
         await db
           .prepare(
@@ -966,11 +1006,7 @@ export async function resolveCaseAConnection(
           .bind(lockUntil, row.project_id, row.ref, nowMs)
           .run();
 
-        const tokenUrl =
-          client?.tokenUrl ||
-          (typeof decrypted.tokenUrl === "string" && decrypted.tokenUrl.trim()) ||
-          options.tokenUrlByApp?.[row.app] ||
-          `https://oauth.${row.app}.com/oauth/token`;
+        const tokenUrl = ownTokenUrl || options.tokenUrlByApp?.[row.app] || `https://oauth.${row.app}.com/oauth/token`;
 
         const form = new URLSearchParams();
         form.set("grant_type", "refresh_token");
@@ -1058,6 +1094,7 @@ export async function resolveCaseAConnection(
             status: "connected",
             expiresAt: newExpiresAt,
             lastCheckedAt: new Date(nowMs).toISOString(),
+            savedFor: row.saved_for ?? null,
             credentials: updatedCredentials,
           },
           options.connKey,

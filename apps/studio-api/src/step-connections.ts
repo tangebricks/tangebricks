@@ -5,7 +5,10 @@ import type { Catalog } from "@tangebricks/assembler";
 import { boundStepConnection, catalogForState, isSharedStepId, stepConnectionName } from "@tangebricks/blueprint";
 import type { BlueprintState } from "@tangebricks/blueprint";
 import type { D1Like } from "@tangebricks/sdk";
+import { fitsAddress, otherAddress } from "@tangebricks/runtime";
 import { ensureStudioD1Schema } from "./blueprint-do.ts";
+import { appOfKey, fillKeyAddresses } from "./key-addresses.ts";
+import type { StudioApiEnv } from "./blueprint-do.ts";
 
 type State = Partial<Pick<BlueprintState, "secretRefs" | "workflows" | "integrations">> | null | undefined;
 type StepLike = { id: string; type: string; data?: unknown };
@@ -50,8 +53,26 @@ interface NamedStep {
   app: string | null;
 }
 
+interface LiveRow {
+  ref: string;
+  app: string;
+  production: number;
+  workspace_id: string;
+  saved_for: string | null;
+}
+
+/** Why a saved key is not used for the project's API of that name (story 14.48); null when it is, and for an app of the catalog. */
+export function savedForOther(state: State, row: { ref: string; app: string; saved_for: string | null }, catalog: Catalog): string | null {
+  const app = appOfKey(row.app);
+  const shipped = catalog.integrations?.[app]?.manifest;
+  const manifest = shipped ?? state?.integrations?.[app]?.manifest;
+  if (!manifest) return null;
+  const use = { app, imported: !shipped, baseUrl: manifest.baseUrl, allowedHosts: manifest.allowedHosts };
+  return fitsAddress(row.saved_for, use) ? null : otherAddress(row.ref, row.saved_for, use);
+}
+
 /** Why an app step can't use the connection it names, as a run would find it; null when it can. */
-function whyUnusable(app: string, row: { app: string; production: number } | undefined): string | null {
+function whyUnusable(app: string, row: LiveRow | undefined): string | null {
   if (!row) return "which is not saved in this project";
   if ((/^int:([^.]+)\./.exec(row.app)?.[1] ?? row.app) !== app) return `which is saved for "${row.app}", not for ${app}`;
   return row.production ? "which is saved for production only, so it fails in every run in Studio" : null;
@@ -62,14 +83,17 @@ function whyUnusable(app: string, row: { app: string; production: number } | und
  * whose connection it can't use is named with the reason, also when only a binding to a deleted key is left.
  */
 export async function needsWithSavedConnections<N extends Need>(
-  db: D1Like,
+  env: StudioApiEnv,
   project: string,
   state: State,
   needs: readonly N[],
   catalog: Catalog,
 ): Promise<Array<N | Need>> {
+  const db: D1Like = env.STUDIO_DB;
   const known = catalogOf(state, catalog);
   const steps: NamedStep[] = [];
+  /** Steps of an imported API that name no connection: they use the one saved last for it. */
+  const unnamed: Array<Omit<NamedStep, "ref"> & { app: string }> = [];
   const shared: Need[] = [];
   for (const wf of state?.workflows ?? []) {
     for (const step of wf.nodes ?? []) {
@@ -88,17 +112,24 @@ export async function needsWithSavedConnections<N extends Need>(
         });
       }
       if (ref) steps.push({ ref, path, workflowId: wf.id, stepId: step.id, app });
+      else if (app && state?.integrations?.[app]) unnamed.push({ path, workflowId: wf.id, stepId: step.id, app });
     }
   }
-  if (steps.length === 0) return [...needs, ...shared];
+  if (steps.length === 0 && unnamed.length === 0) return [...needs, ...shared];
   await ensureStudioD1Schema(db);
   const [vault, metadata, live] = await db.batch([
     db.prepare("SELECT ref FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'").bind(project),
     db.prepare("SELECT ref FROM studio_connections_metadata WHERE project_id = ? AND status = 'connected'").bind(project),
-    db.prepare("SELECT ref, app, env_name = 'production' AS production FROM px_connections WHERE project_id = ?").bind(project),
+    db
+      .prepare(
+        "SELECT ref, app, env_name = 'production' AS production, workspace_id, saved_for FROM px_connections WHERE project_id = ? ORDER BY updated_at DESC",
+      )
+      .bind(project),
   ]);
   const usable = new Set([...(vault?.results ?? []), ...(metadata?.results ?? [])].map((row) => (row as { ref: string }).ref));
-  const rows = new Map(((live?.results ?? []) as Array<{ ref: string; app: string; production: number }>).map((row) => [row.ref, row]));
+  const liveRows = (live?.results ?? []) as unknown as LiveRow[];
+  await fillKeyAddresses(env, db, project, liveRows);
+  const rows = new Map(liveRows.map((row) => [row.ref, row]));
   const byPath = new Map(steps.map((step) => [step.path, step]));
   const kept = needs.filter((need) => need.code !== "UNBOUND_CONNECTION" || !usable.has(byPath.get(need.path ?? "")?.ref ?? ""));
   const listed = new Set(kept.map((need) => need.path));
@@ -114,5 +145,21 @@ export async function needsWithSavedConnections<N extends Need>(
       },
     ];
   });
-  return [...kept, ...failing, ...shared];
+  const failed = new Set(failing.map((need) => need.path));
+  const lastOf = (app: string) => liveRows.find((row) => row.app === app && !row.production);
+  const moved = [...steps.map((step) => ({ step, row: rows.get(step.ref) })), ...unnamed.map((step) => ({ step, row: lastOf(step.app) }))].flatMap(
+    ({ step, row }): Need[] => {
+      const why = row && step.app && !failed.has(step.path) ? savedForOther(state, row, catalog) : null;
+      if (!why) return [];
+      return [
+        {
+          code: "CONNECTION_ADDRESS_CHANGED",
+          path: step.path,
+          message: `workflow "${step.workflowId}" node "${step.stepId}": ${why}`,
+          suggestedFix: `Save the key for ${step.app} again in Connections, if you trust the new address`,
+        },
+      ];
+    },
+  );
+  return [...kept, ...failing, ...moved, ...shared];
 }

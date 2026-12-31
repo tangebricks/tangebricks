@@ -534,10 +534,18 @@ export function buildExecutorsFromCatalog(
     for (const operation of integrationEntry.manifest.operations ?? []) {
       const nodeType = `int:${integrationEntry.manifest.app}.${operation.operationId}`;
       if (!merged.has(nodeType)) {
-        merged.set(nodeType, createIntegrationOperationExecutor(integrationEntry.manifest, operation, options?.integration));
+        merged.set(
+          nodeType,
+          createIntegrationOperationExecutor(integrationEntry.manifest, operation, {
+            ...options?.integration,
+            ...(integrationEntry.scope === "project" ? { imported: true } : {}),
+          }),
+        );
       }
     }
   }
   assertNoPlaceholderExecutors(merged, options?.environment);
   return merged;
 }
+
+export { CONNECTION_ADDRESS_CHANGED, SAVED_FOR_CATALOG, SAVED_FOR_NONE, addressText, fitsAddress, otherAddress, savedForApi } from "./saved-address.ts";

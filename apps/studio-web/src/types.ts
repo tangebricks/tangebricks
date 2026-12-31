@@ -346,6 +346,8 @@ export interface StudioSecretMetadata {
   lastCheckedAt?: string | null;
   createdBy?: string;
   updatedAt: string;
+  /** Why the key has to be saved again: the project's API now has another address than the one it was saved for. */
+  saveAgain?: string | null;
   /** When a provider sign-in last completed (OAuth connections only; set by the OAuth callback alone). */
   authorizedAt?: string | null;
 }

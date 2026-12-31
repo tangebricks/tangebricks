@@ -1,6 +1,7 @@
 // Story 14.27: saving a credential under a ref. A ref can have up to three rows: the value deploys get (studio_secret_vault),
 // the connection runs use (px_connections) and what Studio lists (studio_connections_metadata). They are read together and
 // written in one batch, and a new value keeps everything the request does not name.
+import { addressForNewKey } from "./key-addresses.ts";
 import { HTTPException } from "hono/http-exception";
 import type { D1Like } from "@tangebricks/sdk";
 import { prepareSealedConnection } from "@tangebricks/runtime";
@@ -248,6 +249,7 @@ export async function writeSecret(p: {
       status: "connected",
       expiresAt: write.expiresAt ?? null,
       lastCheckedAt: nowIso,
+      savedFor: await addressForNewKey(env, project, write.app),
     },
     connectionKeyOf(env),
     unchanged,
