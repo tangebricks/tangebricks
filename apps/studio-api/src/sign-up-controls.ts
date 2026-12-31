@@ -44,7 +44,7 @@ const CODE_HEADER = "x-sign-up-code";
 const CODE_MINUTES = 15;
 const CODE_ATTEMPTS = 5;
 /** Better Auth's own limits for a password in Studio. */
-const PASSWORD_LENGTH = { min: 8, max: 128 };
+export const PASSWORD_LENGTH = { min: 8, max: 128 };
 const DAY_MS = 86_400_000;
 const WAITING_DAYS = 90;
 export const INVITED_DAYS = 30;
@@ -137,10 +137,10 @@ export async function makeCode(env: Env, owner: string): Promise<string> {
   return code;
 }
 
-export async function sendCode(env: Env, email: string, owner = email): Promise<void> {
+export async function sendCode(env: Env, email: string, owner = email, mail: { subject?: string; more?: string } = {}): Promise<void> {
   const code = await makeCode(env, owner);
-  const text = `Your code for Tangebricks Studio is ${code}\n\nIt works once, for ${CODE_MINUTES} minutes. If you did not ask for it, ignore this email: nothing happens without the code.`;
-  await sendEmail(env, email, "Your Tangebricks Studio code", text);
+  const text = `Your code for Tangebricks Studio is ${code}\n\nIt works once, for ${CODE_MINUTES} minutes. If you did not ask for it, ignore this email: nothing happens without the code.${mail.more ?? ""}`;
+  await sendEmail(env, email, mail.subject ?? "Your Tangebricks Studio code", text);
 }
 
 /** Whether `code` is the one made for `owner`. A guess is counted in the statement that reads the code, and a code works once. */

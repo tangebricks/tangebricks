@@ -27,6 +27,8 @@ export { PASSWORD_PATHS, blockedAuthPath, passwordsDisabledBody, resolveAuthProf
 export type { AuthProfile } from "./profile.ts";
 export { VERIFICATION_SWEEP_LIMIT, createAuthRoutes, sweepExpiredVerifications } from "./routes.ts";
 export type { AuthRoutesOptions } from "./routes.ts";
+// The bodies the manifest's `httpRoutes` name (`body.from`), so an app can check a form with the same rules.
+export { CodeBody, ConfirmBody, DeleteAccountBody, EmailChangeConfirmBody, EmailChangeRequestBody, LoginBody, SignupBody, VerifyBody } from "./routes.ts";
 export { SESSION_LIST_LIMIT } from "./account-routes.ts";
 export { STEP_UP_CHECKS, STEP_UP_SECONDS, emailProven, requireStepUp, secondFactorRecent, signedInRecently, stepUpRefusal } from "./step-up.ts";
 export { RECOVERY_CODE_COUNT, TWO_FACTOR_ACCOUNT_LIMITS, TWO_FACTOR_CHALLENGE_SECONDS, twoFactorOn } from "./two-factor.ts";

@@ -411,6 +411,19 @@ describe("an upgrade across a platform minor", () => {
     expect(held.out).toContain("held back: its manifest changes permissionExempt");
     const added = run(app(), [], fakeRegistry({ [AUTH]: change((list) => [...list, { ...list[0]!, path: "/auth/fixture" }]) }));
     expect(added.out).toContain("it adds routes that need no workspace permission");
+    // Story 15.12: a release that declared no routes may have had them, so they are not called new.
+    const same = change((list) => [...list, { ...list[0]!, path: "/auth/fixture" }]);
+    const registry = fakeRegistry({ [AUTH]: same });
+    const listed = run(app(), [], {
+      ...registry,
+      files: (name, version) => {
+        const files = registry.files(name, version);
+        if (!files.ok || name !== AUTH || version !== pinned(AUTH)) return files;
+        const { httpRoutes: _routes, ...manifest } = JSON.parse(files.value.get("brick.manifest.json")!.toString("utf8")) as Record<string, unknown>;
+        return { ok: true, value: new Map([...files.value, ["brick.manifest.json", Buffer.from(JSON.stringify(manifest))]]) };
+      },
+    });
+    expect(listed.out).toContain("it now lists routes that need no workspace permission");
   });
 
   test("only one of two breaking moves accepted: nothing crosses, and the other flag is named", () => {

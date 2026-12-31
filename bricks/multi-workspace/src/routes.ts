@@ -8,20 +8,20 @@ import { inviteId, looksLikeInviteId } from "./invite-id.ts";
 import { WORKSPACE_PERMISSIONS } from "./permissions.ts";
 import { TWO_FACTOR_RULES, membershipWithRule, twoFactorRefusal } from "./two-factor-rule.ts";
 
-const CreateWorkspaceSchema = z.object({ name: z.string().trim().min(1).max(100) });
+export const CreateWorkspaceSchema = z.object({ name: z.string().trim().min(1).max(100) });
 /** The longest an invite may live: 90 days. */
 const MAX_INVITE_TTL_SECONDS = 90 * 24 * 60 * 60;
 /** The shortest an invite may live: one minute. */
 const MIN_INVITE_TTL_SECONDS = 60;
-const InviteSchema = z.object({
+export const InviteSchema = z.object({
   role: z.enum(["owner", "admin", "member"]).default("member"),
   // Optional: an emailed invite can be accepted only by a caller whose verified email matches (case-insensitively).
   email: z.string().trim().toLowerCase().max(254).pipe(z.email()).optional(),
   // Optional: without it the invite never expires (as before).
   expiresInSeconds: z.number().int().min(MIN_INVITE_TTL_SECONDS).max(MAX_INVITE_TTL_SECONDS).optional(),
 });
-const TwoFactorRuleSchema = z.object({ rule: z.enum(TWO_FACTOR_RULES), stopApiKeys: z.boolean().default(false) });
-const SetRoleSchema = z.object({ role: z.enum(["owner", "admin", "member"]) });
+export const TwoFactorRuleSchema = z.object({ rule: z.enum(TWO_FACTOR_RULES), stopApiKeys: z.boolean().default(false) });
+export const SetRoleSchema = z.object({ role: z.enum(["owner", "admin", "member"]) });
 
 const err = (code: string, message: string) => ({ error: { code, message } });
 

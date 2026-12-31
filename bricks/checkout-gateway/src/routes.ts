@@ -78,7 +78,7 @@ const LineItemSchema = z.object({
   unitAmountCents: z.number().int().min(0).max(1_000_000_000_000),
 });
 
-const CreateSessionSchema = z.object({
+export const CreateSessionSchema = z.object({
   amountCents: z.number().int().min(0).optional(),
   currency: z.string().length(3).optional(),
   gateway: z.enum(["stripe", "lemonsqueezy", "cashfree", "paddle", "custom"]).optional(),

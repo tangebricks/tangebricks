@@ -18,7 +18,13 @@ More in the brick's [README](../../bricks/checkout-gateway/README.md).
 
 ## HTTP routes
 
-The manifest declares no routes one by one; the brick serves everything under `/api/checkout`. The routes the attack suite reached are listed under Attack tests.
+| Method | Path | Summary |
+| :-- | :-- | :-- |
+| POST | `/api/checkout/webhook` | The payment provider's signed notification |
+| POST | `/api/checkout/sessions` | Start a payment for a list of items |
+| GET | `/api/checkout/sessions/:id` | One payment: any with sessions.read, else one the caller started |
+| GET | `/api/checkout/invoices` | The workspace's invoices, newest first |
+| GET | `/api/checkout/invoices/:id` | One invoice of the workspace |
 
 ## Settings
 
@@ -51,7 +57,7 @@ Skipped conformance checks: none.
 
 ## Attack tests
 
-Cross-tenant attack suite: 50 cases over 7 routes, 0 failures. What it attacks: [threat model](../threat-model.md).
+Cross-tenant attack suite: 37 cases over 5 routes, 0 failures. What it attacks: [threat model](../threat-model.md).
 
 | Method | Route | Cases | Failures |
 | :-- | :-- | --: | :-- |
@@ -60,8 +66,6 @@ Cross-tenant attack suite: 50 cases over 7 routes, 0 failures. What it attacks: 
 | GET | `/api/checkout/sessions/:id` | 9 | 0 |
 | GET | `/api/checkout/invoices` | 6 | 0 |
 | GET | `/api/checkout/invoices/:id` | 9 | 0 |
-| GET | `/api/checkout` | 6 | 0 |
-| POST | `/api/checkout` | 7 | 0 |
 
 Not attacked:
 

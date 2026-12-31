@@ -28,8 +28,11 @@ export interface AccountRoutesOptions {
 
 type CurrentSession = NonNullable<Context<AuthAppEnv>["var"]["authSession"]>;
 
-const EmailChangeRequestBody = z.object({ newEmail: z.string().email().max(255) });
-const EmailChangeConfirmBody = z.object({ newEmail: z.string().email().max(255), code: z.string().regex(/^\d{6}$/) });
+export const EmailChangeRequestBody = z.object({ newEmail: z.string().email().max(255) });
+// `twoFactorCode` is described here and checked by secondFactorCodeRefusal, which has an answer of its own for a bad one.
+const twoFactorCode = z.unknown().meta({ type: "string", maxLength: 40, description: "Needed when the caller has two-factor sign-in on" }).optional();
+export const EmailChangeConfirmBody = z.object({ newEmail: z.string().email().max(255), code: z.string().regex(/^\d{6}$/), twoFactorCode });
+export const DeleteAccountBody = z.object({ twoFactorCode });
 
 /** Better Auth's codes for a wrong, used, expired or exhausted emailed code. */
 const BAD_CODE = new Set(["INVALID_OTP", "OTP_EXPIRED", "TOO_MANY_ATTEMPTS"]);
@@ -201,7 +204,7 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
     const guard = options.accountDeletionGuard;
     const refusal = guard ? await guard.refusal(db, current.userId) : null;
     if (refusal) return c.json({ error: refusal }, 409);
-    const body: unknown = await c.req.json().catch(() => null);
+    const body = DeleteAccountBody.safeParse(await c.req.json().catch(() => null)).data;
     const refused = await secondFactorCodeRefusal(c, options, { id: current.userId, email: current.email }, body, "deleting your account");
     if (refused) return refused;
     try {

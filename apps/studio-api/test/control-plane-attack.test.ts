@@ -621,6 +621,7 @@ let rw: RouteWorld;
 function isPublicRoute(method: string, path: string): boolean {
   if (path === "/api/auth" || path.startsWith("/api/auth/")) return true;
   if (method === "POST" && path === "/api/sign-up/start") return true; // asks for a code before there is an account
+  if (method === "POST" && /^\/api\/password\/(forgot|reset)$/.test(path)) return true; // for somebody who can't sign in (password.test.ts)
   if (method === "GET" && path === "/healthz") return true; // one word for an uptime check (healthz.test.ts)
   if (method === "GET" && (path === "/api/catalog" || path === "/api/templates")) return true;
   if (path === "/api/connections/oauth/:app/callback") return true;

@@ -47,6 +47,8 @@
 
 ### Added
 
+- The manifest says what each route takes and what it answers (`httpRoutes`, with the new `answers`), so the app's [typed
+  client](../../docs/typed-client.md) covers them. No route behaves differently (story 15.12).
 - `POST /subscriptions/checkout` answers `replaces_plan` `{ plan_id, paid_through }` when the payment would take the place of another
   plan that is paid for (or that you assigned), because the time left on that one is given up. Show it before you open the payment page. Nothing more
   is refused than before.

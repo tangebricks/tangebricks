@@ -7,6 +7,7 @@ import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { FRESH_SIGN_IN_MS, deletePerson } from "../person-deletion.ts";
 import { studioSandboxPlatformFor } from "../studio-sandbox-platform.ts";
+import { canSendEmail } from "../sign-up-controls.ts";
 import { contactOf, organizationsOf } from "../suspensions.ts";
 
 const DeleteAccountSchema = z
@@ -35,7 +36,13 @@ export function createAccountDeletionRoutes(): Hono<{ Bindings: StudioApiEnv }> 
       .first<{ signed_in: string; has_password: number }>();
     const onlyMemberOf = (await organizationsOf(c.env.STUDIO_DB, userId)).filter((org) => org.otherMembers === 0).map(({ id, name }) => ({ id, name }));
     const age = Date.now() - Date.parse(String(row?.signed_in));
-    return c.json({ hasPassword: Number(row?.has_password) === 1, justSignedIn: age >= 0 && age < FRESH_SIGN_IN_MS, contact: contactOf(c.env), onlyMemberOf });
+    return c.json({
+      hasPassword: Number(row?.has_password) === 1,
+      justSignedIn: age >= 0 && age < FRESH_SIGN_IN_MS,
+      contact: contactOf(c.env),
+      passwordReset: canSendEmail(c.env),
+      onlyMemberOf,
+    });
   });
 
   router.post("/api/me/delete", async (c) => {

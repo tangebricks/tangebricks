@@ -1,6 +1,7 @@
 // The denominator of the token budget's Session A (story 7.4) and of H9: the first-party source of the three bricks the
 // scored session builds (multi-workspace, credit-wallet, dynamic-entities) plus the files a direct assembly of the
-// invoices project emits, counted with the one tokenizer (test/support/tokens.ts). Node only: it reads the bricks from
+// invoices project emits, counted with the one tokenizer (test/support/tokens.ts). The app's openapi.json is left out
+// (story 15.12): it repeats what the manifests declare, so describing a route better would give a session more room. Node only: it reads the bricks from
 // disk. `pnpm mcp:budget` calls it directly; the workerd tests read the value the global setup writes to
 // out/h9-emitted-source.json (a workerd test cannot read the bricks' source).
 import { writeFileSync } from "node:fs";
@@ -17,7 +18,8 @@ export const H9_SOURCE_BRICK_DIRS = ["bricks/multi-workspace", "bricks/credit-wa
 export function measureH9EmittedSourceTokens(root?: string): number {
   const direct = assemble({ ...INVOICE_FLOW_BLUEPRINT, entities: [H9_INVOICES_ENTITY] }, catalog);
   if (!direct.ok) throw new Error(`Direct assembly failed: ${direct.errors.join("; ")}`);
-  return firstPartySource({ packageDirs: [...H9_SOURCE_BRICK_DIRS], generated: direct.files, ...(root ? { root } : {}) }).total;
+  const { "openapi.json": _described, ...generated } = direct.files;
+  return firstPartySource({ packageDirs: [...H9_SOURCE_BRICK_DIRS], generated, ...(root ? { root } : {}) }).total;
 }
 
 /** Written by the workerd global setup; read by the workerd token-budget tests. */

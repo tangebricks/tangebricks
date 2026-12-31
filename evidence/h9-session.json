@@ -8,15 +8,15 @@
   "scored": {
     "session": "the whole invoices project (workspaces, wallet, entities)",
     "toolCalls": 4,
-    "conversationTokens": 3483,
-    "modelVisibleTokens": 3075,
-    "firstPartySourceTokens": 71621,
-    "generatedFilesOnlyTokens": 15019,
-    "ratioPercent": 4.9,
-    "ratioAgainstGeneratedFilesOnlyPercent": 23.2,
-    "modelVisibleRatioPercent": 4.3,
-    "projectHash": "ebf22a0303cc0ed50a56dd14206e6d9b550972e20438ed219306e55dc3b2280d",
-    "files": 19,
+    "conversationTokens": 3485,
+    "modelVisibleTokens": 3077,
+    "firstPartySourceTokens": 82007,
+    "generatedFilesOnlyTokens": 22440,
+    "ratioPercent": 4.2,
+    "ratioAgainstGeneratedFilesOnlyPercent": 15.5,
+    "modelVisibleRatioPercent": 3.8,
+    "projectHash": "e9be14230fc6a8ee354e306e75d30270bd2ae46c12d17ca76215b7e24f005274",
+    "files": 18,
     "byMessage": [
       {
         "what": "initialize",
@@ -36,7 +36,7 @@
       {
         "what": "tools/call list_bricks",
         "requestTokens": 31,
-        "responseTokens": 358
+        "responseTokens": 360
       },
       {
         "what": "tools/call apply_ops",
@@ -65,7 +65,7 @@
       },
       {
         "path": "bricks/multi-workspace/src/index.ts",
-        "tokens": 100
+        "tokens": 150
       },
       {
         "path": "bricks/multi-workspace/src/invite-id.ts",
@@ -81,7 +81,7 @@
       },
       {
         "path": "bricks/multi-workspace/src/routes.ts",
-        "tokens": 11140
+        "tokens": 11144
       },
       {
         "path": "bricks/multi-workspace/src/two-factor-rule.ts",
@@ -101,7 +101,7 @@
       },
       {
         "path": "bricks/multi-workspace/brick.manifest.json",
-        "tokens": 1171
+        "tokens": 5150
       },
       {
         "path": "bricks/credit-wallet/src/brick.ts",
@@ -129,19 +129,15 @@
       },
       {
         "path": "bricks/credit-wallet/src/index.ts",
-        "tokens": 604
+        "tokens": 592
       },
       {
         "path": "bricks/credit-wallet/src/migrate.ts",
         "tokens": 39
       },
       {
-        "path": "bricks/credit-wallet/src/permissions.ts",
-        "tokens": 275
-      },
-      {
         "path": "bricks/credit-wallet/src/routes.ts",
-        "tokens": 9456
+        "tokens": 9042
       },
       {
         "path": "bricks/credit-wallet/src/wallet.ts",
@@ -168,12 +164,8 @@
         "tokens": 619
       },
       {
-        "path": "bricks/credit-wallet/migrations/0006_ledger_by_user.sql",
-        "tokens": 50
-      },
-      {
         "path": "bricks/credit-wallet/brick.manifest.json",
-        "tokens": 3172
+        "tokens": 2805
       },
       {
         "path": "bricks/dynamic-entities/src/index.ts",
@@ -232,21 +224,16 @@
         "countedOnceAs": "bricks/credit-wallet/migrations/0005_paid_credits.sql"
       },
       {
-        "path": "generated:migrations/0009_credit-wallet__0006_ledger_by_user.sql",
-        "tokens": 50,
-        "countedOnceAs": "bricks/credit-wallet/migrations/0006_ledger_by_user.sql"
-      },
-      {
-        "path": "generated:migrations/0010_entity__invoices.sql",
+        "path": "generated:migrations/0009_entity__invoices.sql",
         "tokens": 163
       },
       {
-        "path": "generated:migrations/0011_shell__px_rate_limits.sql",
+        "path": "generated:migrations/0010_shell__px_rate_limits.sql",
         "tokens": 38
       },
       {
         "path": "generated:openapi.json",
-        "tokens": 5954
+        "tokens": 13689
       },
       {
         "path": "generated:package.json",
@@ -254,7 +241,7 @@
       },
       {
         "path": "generated:project.json",
-        "tokens": 512
+        "tokens": 494
       },
       {
         "path": "generated:src/entities.json",
@@ -266,11 +253,11 @@
       },
       {
         "path": "generated:src/index.ts",
-        "tokens": 3321
+        "tokens": 3256
       },
       {
         "path": "generated:src/privacy.generated.ts",
-        "tokens": 1265
+        "tokens": 1084
       },
       {
         "path": "generated:wrangler.jsonc",
@@ -283,44 +270,44 @@
       "session": "the whole invoices project with filtered list_bricks ({ query: 'workspace' })",
       "toolCalls": 4,
       "conversationTokens": 3395,
-      "firstPartySourceTokens": 71621,
-      "ratioPercent": 4.7
+      "firstPartySourceTokens": 82007,
+      "ratioPercent": 4.1
     },
     "tenBricks": {
       "session": "ten bricks and the invoices table in four calls",
       "toolCalls": 4,
-      "conversationTokens": 3814,
-      "firstPartySourceTokens": 173932,
+      "conversationTokens": 3816,
+      "firstPartySourceTokens": 186605,
       "filesBuilt": 0,
-      "ratioPercent": 2.2
+      "ratioPercent": 2
     },
     "smallerProject": {
       "session": "workspaces and invoices without the wallet",
       "toolCalls": 4,
       "conversationTokens": 2960,
-      "firstPartySourceTokens": 30522,
-      "ratioPercent": 9.7
+      "firstPartySourceTokens": 42109,
+      "ratioPercent": 7
     },
     "eightTables": {
       "session": "three bricks and eight tables: in four calls with lists, and one item per call",
       "listsToolCalls": 4,
-      "listsConversationTokens": 3788,
+      "listsConversationTokens": 3785,
       "oneItemPerCallToolCalls": 13,
-      "oneItemPerCallConversationTokens": 4641,
+      "oneItemPerCallConversationTokens": 4638,
       "tokensSavedByLists": 853,
-      "filesBuilt": 26
+      "filesBuilt": 25
     },
     "oneBrickPerCall": {
       "session": "the same project built one brick per call, the way the first version of the tools required",
       "toolCalls": 6,
-      "conversationTokens": 3605,
+      "conversationTokens": 3607,
       "toolListTokens": 1936,
-      "ratioPercent": 5
+      "ratioPercent": 4.4
     }
   },
   "provenance": {
-    "generatedAt": "2026-12-31T02:46:06.703Z",
-    "gitSha": "a6f6bff0c4190ba7e3a4be477549c5b5e26cd239",
+    "generatedAt": "2026-12-31T02:58:56.142Z",
+    "gitSha": "aa2705fb4b77c39311de55afb58eec89905b89a4",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"

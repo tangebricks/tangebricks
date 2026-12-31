@@ -29,7 +29,16 @@
     "displayName": "Public API Key Infrastructure",
     "category": "developer",
     "summary": "Workspace SHA-256 API keys with scopes and revocation.",
-    "keywords": ["api", "access", "integrations", "tokens", "mcp", "agents", "keys", "developers"],
+    "keywords": [
+      "api",
+      "access",
+      "integrations",
+      "tokens",
+      "mcp",
+      "agents",
+      "keys",
+      "developers"
+    ],
     "maturity": "production",
     "behaviourTest": "test/keys.test.ts"
   },
@@ -78,7 +87,105 @@
       "path": "/api-keys",
       "operationId": "list_api_keys",
       "summary": "List the workspace's API keys (masked)",
-      "permission": "api_keys.read"
+      "permission": "api_keys.read",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "keys": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "workspace_id": {
+                      "type": "string"
+                    },
+                    "key_prefix": {
+                      "type": "string",
+                      "description": "The first characters of the key, to recognise it"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "member",
+                        "admin"
+                      ]
+                    },
+                    "created_by": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "revoked": {
+                      "type": "boolean"
+                    },
+                    "last_used_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "expires_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Null: it does not expire"
+                    },
+                    "created_at": {
+                      "type": "string"
+                    },
+                    "stopped_reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "membership_ended",
+                        "creator_role",
+                        "creator_two_factor",
+                        null
+                      ],
+                      "description": "Why the key is refused although it is neither revoked nor expired"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "workspace_id",
+                    "key_prefix",
+                    "name",
+                    "scopes",
+                    "role",
+                    "created_by",
+                    "revoked",
+                    "last_used_at",
+                    "expires_at",
+                    "created_at",
+                    "stopped_reason"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "keys"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
@@ -125,6 +232,216 @@
             "name"
           ]
         }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "rawKey": {
+                "type": "null",
+                "description": "An earlier request with this Idempotency-Key made the key, and only its answer had it"
+              },
+              "key": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "workspace_id": {
+                    "type": "string"
+                  },
+                  "key_prefix": {
+                    "type": "string",
+                    "description": "The first characters of the key, to recognise it"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "member",
+                      "admin"
+                    ]
+                  },
+                  "created_by": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "revoked": {
+                    "type": "boolean"
+                  },
+                  "last_used_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "expires_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Null: it does not expire"
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "stopped_reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "membership_ended",
+                      "creator_role",
+                      "creator_two_factor",
+                      null
+                    ],
+                    "description": "Why the key is refused although it is neither revoked nor expired"
+                  }
+                },
+                "required": [
+                  "id",
+                  "workspace_id",
+                  "key_prefix",
+                  "name",
+                  "scopes",
+                  "role",
+                  "created_by",
+                  "revoked",
+                  "last_used_at",
+                  "expires_at",
+                  "created_at",
+                  "stopped_reason"
+                ]
+              },
+              "replayed": {
+                "const": true
+              },
+              "warning": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "rawKey",
+              "key",
+              "replayed",
+              "warning"
+            ]
+          }
+        },
+        "201": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "rawKey": {
+                "type": "string",
+                "description": "The key itself. Shown in this answer only"
+              },
+              "key": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "workspace_id": {
+                    "type": "string"
+                  },
+                  "key_prefix": {
+                    "type": "string",
+                    "description": "The first characters of the key, to recognise it"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "member",
+                      "admin"
+                    ]
+                  },
+                  "created_by": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "revoked": {
+                    "type": "boolean"
+                  },
+                  "last_used_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "expires_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Null: it does not expire"
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "stopped_reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "membership_ended",
+                      "creator_role",
+                      "creator_two_factor",
+                      null
+                    ],
+                    "description": "Why the key is refused although it is neither revoked nor expired"
+                  }
+                },
+                "required": [
+                  "id",
+                  "workspace_id",
+                  "key_prefix",
+                  "name",
+                  "scopes",
+                  "role",
+                  "created_by",
+                  "revoked",
+                  "last_used_at",
+                  "expires_at",
+                  "created_at",
+                  "stopped_reason"
+                ]
+              },
+              "warning": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "rawKey",
+              "key",
+              "warning"
+            ]
+          }
+        }
       }
     },
     {
@@ -132,13 +449,30 @@
       "path": "/api-keys/:id",
       "operationId": "revoke_api_key",
       "summary": "Revoke an API key",
-      "permission": "api_keys.revoke"
+      "permission": "api_keys.revoke",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "success": {
+                "const": true
+              }
+            },
+            "required": [
+              "success"
+            ]
+          }
+        }
+      }
     }
   ],
   "worker": {
     "package": "@tangebricks/public-api-keys",
     "capabilityExports": {
-      "two-factor-rule-impact": ["apiKeyRuleImpact"]
+      "two-factor-rule-impact": [
+        "apiKeyRuleImpact"
+      ]
     },
     "identityAlternative": {
       "export": "apiKeyIdentity"
@@ -146,7 +480,10 @@
     "mcpAuthenticator": {
       "export": "apiKeyMcpAuthenticator",
       "auditWith": "audit-logging.auditRecorder",
-      "keyRoles": ["member", "admin"]
+      "keyRoles": [
+        "member",
+        "admin"
+      ]
     },
     "routes": [
       {

@@ -691,6 +691,18 @@ export const STUDIO_ROUTE_PARITY_RULES: ReadonlyArray<UIRouteParityRule> = [
     rationale: "Joining Studio and confirming an email address are for a person (agent tokens are refused or have no part in it).",
   },
   {
+    method: "POST",
+    path: "/api/password/forgot",
+    category: "human_only_custody_or_transport",
+    rationale: "A forgotten password is for a person who can't sign in; it needs a code from their own mailbox, and no caller.",
+  },
+  {
+    method: "POST",
+    path: "/api/password/reset",
+    category: "human_only_custody_or_transport",
+    rationale: "A forgotten password is for a person who can't sign in; it needs a code from their own mailbox, and no caller.",
+  },
+  {
     method: "GET",
     path: "/api/me/account",
     category: "human_only_custody_or_transport",

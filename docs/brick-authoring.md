@@ -57,6 +57,17 @@ that is all-tenant by design, with a reason), `secrets` and `bindings`, `trigger
 `permissionExempt` and `httpRoutes` (routes declared one by one; `pnpm routes:schemas` writes their body schemas).
 Use only fields the schema defines.
 
+A route in `httpRoutes` can also say what it answers when it succeeds, and then the app's [typed client](typed-client.md) knows
+it: `"answers": { "201": { "schema": { ... } }, "204": {} }`, one entry for each success status, with the answer's JSON Schema
+or, for no body, nothing. A route with `answers` and no `body` says that it takes no body. Put a field in `required` only when it
+is always there, and give one that can be null the type `["string", "null"]`. Refusals are not declared. Nothing at run time
+compares an answer with its schema, so test it: `test/support/declared-routes.ts` sends real requests to the routes and fails for
+every field, type and status that the manifest has and the answers do not, or the other way round. It does not notice an `enum`
+value that never comes, or a wrong `format`. See `test/declared-routes.rbac-policy.test.ts`.
+
+The `operationId` must be free in every app. A table takes `list_<table>`, `get_<table>`, `create_<table>`, `update_<table>` and
+`delete_<table>`, and an app with the same id twice does not assemble, so start a new one with another verb: `read_invoices`.
+
 ## Routes
 
 `createAuditRoutes()` returns a Hono app. The rules every route follows, and the gate that checks each:

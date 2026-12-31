@@ -214,6 +214,7 @@ describe("deleting an account", () => {
       hasPassword: true,
       justSignedIn: true,
       contact: null,
+      passwordReset: false,
       onlyMemberOf: expect.arrayContaining([{ id: org.id, name: "Team" }]),
     });
     await db.prepare(`UPDATE "account" SET "password" = NULL WHERE "userId" = ?`).bind(asker.id).run();

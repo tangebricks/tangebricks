@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { refuseMcpTokenOnOrgRoute, resolveStudioCaller } from "../auth.ts";
 import type { StudioCaller } from "../auth.ts";
+import { SESSION_OVER } from "../password.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import {
@@ -44,7 +45,7 @@ async function personOf(c: Ctx): Promise<Extract<StudioCaller, { kind: "session"
 }
 
 /** The person, a member of the route's org; or the refusal. */
-async function memberOf(c: Ctx): Promise<{ userId: string; orgId: string } | Refused> {
+async function memberOf(c: Ctx): Promise<{ userId: string; orgId: string; sessionId: string } | Refused> {
   const person = await personOf(c);
   if ("response" in person) return person;
   const orgId = c.req.param("orgId") ?? "";
@@ -57,7 +58,7 @@ async function memberOf(c: Ctx): Promise<{ userId: string; orgId: string } | Ref
   if (!member) {
     return { response: c.json({ error: { code: "FORBIDDEN_ORG", message: "Caller is not a member of this organization" } }, 403) };
   }
-  return { userId: person.userId, orgId };
+  return { userId: person.userId, orgId, sessionId: person.sessionId };
 }
 
 function tooMany(c: Ctx, retryAfter: number): Response {
@@ -95,6 +96,11 @@ export function createPushRoutes(): Hono<{ Bindings: StudioApiEnv }> {
     if (!device) {
       return c.json({ error: { code: "PUSH_DEVICE_IN_USE", message: "This browser already gets push for another person in this organization." } }, 409);
     }
+    const ended = await db
+      .prepare(`DELETE FROM studio_push_subscriptions WHERE id = ?1 AND user_id = ?2 AND ${SESSION_OVER("?3")}`)
+      .bind(device.id, member.userId, member.sessionId)
+      .run();
+    if ((ended.meta.changes ?? 0) > 0) return c.json({ error: { code: "UNAUTHORIZED", message: "Your sign-in has ended. Sign in again." } }, 401);
     return c.json({ device }, 201);
   });
 

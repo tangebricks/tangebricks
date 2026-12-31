@@ -64,6 +64,7 @@ export interface RouteDecl {
   idempotencyKey?: string;
   query?: Record<string, unknown>;
   body?: { from: string; required?: boolean; schema?: unknown };
+  answers?: Record<string, { schema?: unknown }>;
 }
 
 export interface HelperDecl {
@@ -576,7 +577,8 @@ export function checkDeclarations(brick: BrickInput): Problem[] {
       if (read.join(",") !== said.join(",")) problem(`${where} reads query parameters [${read.join(", ")}], but declares [${said.join(", ")}]`);
       if (decl.body !== undefined && !new RegExp(`\\b${decl.body.from}\\s*\\.\\s*(?:safeParse|parse|safeParseAsync|parseAsync)\\s*\\(`).test(span))
         problem(`${where} is declared with body schema ${decl.body.from}, which the route does not parse`);
-      if (decl.body === undefined && JSON_BODY_READ.test(span) && decl.exempt === undefined && decl.tool !== false)
+      // Story 15.12: a route that declares its answers and no body says that it takes none.
+      if (decl.body === undefined && JSON_BODY_READ.test(span) && ((decl.exempt === undefined && decl.tool !== false) || decl.answers !== undefined))
         problem(`${where} reads a JSON body but declares no body (body.from: the zod schema it parses it with)`);
     }
   }

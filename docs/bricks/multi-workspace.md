@@ -17,7 +17,23 @@ More in the brick's [README](../../bricks/multi-workspace/README.md).
 
 ## HTTP routes
 
-The manifest declares no routes one by one; the brick serves everything under `/api/workspaces`. The routes the attack suite reached are listed under Attack tests.
+| Method | Path | Summary |
+| :-- | :-- | :-- |
+| GET | `/api/workspaces` | The workspaces the caller is a member of |
+| POST | `/api/workspaces` | Create a workspace that the caller owns |
+| POST | `/api/workspaces/invites/:token/accept` | Join a workspace with an invite |
+| GET | `/api/workspaces/invites/mine` | The open invites sent to the caller's verified email |
+| GET | `/api/workspaces/:id` | One workspace of the caller |
+| DELETE | `/api/workspaces/:id` | Delete a workspace and its data |
+| POST | `/api/workspaces/:id/invites` | Make an invite that works once |
+| DELETE | `/api/workspaces/:id/members/:userId` | Remove a member, or leave the workspace |
+| GET | `/api/workspaces/:id/members` | The members of a workspace |
+| PATCH | `/api/workspaces/:id` | Rename a workspace |
+| GET | `/api/workspaces/:id/two-factor` | Who has to use two-factor sign-in in a workspace |
+| PUT | `/api/workspaces/:id/two-factor` | Set who has to use two-factor sign-in in a workspace |
+| PATCH | `/api/workspaces/:id/members/:userId` | Set the role of a member below the caller's own |
+| GET | `/api/workspaces/:id/invites` | The unused invites of a workspace (owner or admin) |
+| DELETE | `/api/workspaces/:id/invites/:token` | Delete an unused invite, named by its token or its id |
 
 ## Settings
 
