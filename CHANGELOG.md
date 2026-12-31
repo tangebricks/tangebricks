@@ -133,7 +133,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   called twice.
 - **Emails about a failed renewal reach large workspaces on Workers Free** (rbac-policy 4.0.0). With rbac-policy, a workspace with more
   than about 30 members got none, because each member took a database query of its own. All are read in one now; who may manage
-  billing is decided as before.
+  billing is decided as before. [What still limits them on Free](docs/workers-free-vs-paid.md).
 - **Moving a sandbox to your Cloudflare account keeps what is newer and goes where you said.**
   - A sandbox that was deployed again while it moved, or is being deployed when the move ends, stays. The answer and the audit log
     then have `sandboxKept: "newer_deploy"`.

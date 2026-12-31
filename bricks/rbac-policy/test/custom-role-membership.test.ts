@@ -150,8 +150,10 @@ describe("a custom role counts in the membership it was assigned in", () => {
       );
     await assigned("+1 minute");
     expect(await answers()).toEqual(all(true));
+    expect(await brickPermission()).toBe(true);
     await assigned("-1 day");
     expect(await answers()).toEqual(all(false));
+    expect(await brickPermission()).toBe(false);
   });
 
   it("not once the role is deleted, or belongs to another workspace", async () => {
@@ -160,10 +162,21 @@ describe("a custom role counts in the membership it was assigned in", () => {
     await new RbacService(db).assignRole(WS, ADA, role);
     await run("UPDATE rbac_roles SET workspace_id = 'ws-beta' WHERE id = ?", role);
     expect(await answers()).toEqual(all(false));
+    expect(await brickPermission()).toBe(false);
     await run("UPDATE rbac_roles SET workspace_id = ? WHERE id = ?", WS, role);
     expect(await answers()).toEqual(all(true));
+    expect(await brickPermission()).toBe(true);
     await run("DELETE FROM rbac_roles WHERE id = ?", role);
     expect(await answers()).toEqual(all(false));
+    expect(await brickPermission()).toBe(false);
+  });
+
+  it("whatever the case its grant was written in", async () => {
+    await join();
+    const role = await billingRole();
+    await new RbacService(db).assignRole(WS, ADA, role);
+    await run("UPDATE rbac_permissions SET resource = 'Subscription-Plans/SUBSCRIPTIONS', action = 'Change' WHERE role_id = ? AND action = 'change'", role);
+    expect(await brickPermission()).toBe(true);
   });
 
   it("is read in one statement", async () => {

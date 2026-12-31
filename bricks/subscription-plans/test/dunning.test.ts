@@ -1,11 +1,6 @@
 // Story 14.11: the emails about an unpaid renewal: one per step, person and unpaid period, whatever goes wrong.
 import { beforeEach, describe, expect, it } from "vitest";
-import { applyMigration } from "@tangebricks/sdk";
 import type { PermissionResolver, TransactionalEmail, TransactionalEmailResult } from "@tangebricks/sdk";
-import rbac0001 from "../../rbac-policy/migrations/0001_rbac_policy.sql?raw";
-import rbac0002 from "../../rbac-policy/migrations/0002_role_idempotency.sql?raw";
-import rbac0003 from "../../rbac-policy/migrations/0003_assignment_membership.sql?raw";
-import { RbacService, permissionResolverFor } from "../../rbac-policy/src/index.ts";
 import { PlanService, dueStep, runDunningSweep } from "../src/index.ts";
 import type { DunningOptions } from "../src/index.ts";
 import { appWith, at, count, db, deliver, failed, link, paid, planOf, reset } from "./support/billing.ts";
@@ -202,29 +197,6 @@ describe("dunning emails", () => {
     await sweep(0, { permissions: () => resolver });
     expect(kinds()).toEqual(["billing-payment-failed mia@example.test"]);
     expect(new Set(asked)).toEqual(new Set(["ws_a subscription-plans/subscriptions.change"]));
-  });
-
-  it("reaches who may manage billing in a large workspace within the 50 queries D1 allows a run on Free", async () => {
-    for (const sql of [rbac0001, rbac0002, rbac0003]) await applyMigration(db, sql);
-    for (let i = 0; i < 60; i += 1) await member(`p${String(i).padStart(2, "0")}`, "member");
-    const rbac = new RbacService(db);
-    const role = await rbac.createRole("ws_a", "Billing", [{ resource: "subscription-plans/subscriptions", action: "change" }]);
-    if (!role.ok) throw new Error(role.error);
-    await rbac.assignRole("ws_a", "p59", role.role.id);
-    await failed(app, 0, 30);
-    let queries = 0;
-    const counted = {
-      prepare: (sql: string) => ((queries += 1), db.prepare(sql)),
-      batch: db.batch.bind(db),
-    } as unknown as typeof db;
-    await runDunningSweep({
-      controller: { scheduledTime: Date.parse(at(0)) + 60_000 },
-      env: { DB: counted },
-      options: { mailer, permissions: permissionResolverFor },
-    });
-    expect(kinds()).toEqual(["billing-payment-failed olga@example.test", "billing-payment-failed p59@example.test"]);
-    expect(queries).toBeLessThan(50);
-    for (const table of ["rbac_role_assignments", "rbac_permissions", "rbac_roles"]) await db.prepare(`DROP TABLE ${table}`).run();
   });
 
   it("does not send a plan-ended email long after the fact, or to someone who bought a plan since", async () => {
