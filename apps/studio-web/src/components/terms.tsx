@@ -76,7 +76,7 @@ export function AcceptTerms() {
         noValidate
         className="flex w-full max-w-sm flex-col gap-4 rounded-md p-5 elev-1"
       >
-        <h1 id="accept-terms-title" ref={heading} tabIndex={-1} className="type-h2 text-text-primary outline-none">
+        <h1 id="accept-terms-title" ref={heading} tabIndex={-1} className="type-h2 text-text-primary outline-hidden">
           {TERMS_COPY.heading}
         </h1>
         <p className="type-body text-text-secondary">{TERMS_COPY.lead}</p>
