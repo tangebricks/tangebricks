@@ -297,7 +297,7 @@ describe("checkout with a payment gateway (story 2.3)", () => {
   });
 });
 
-describe("checkout without a payment gateway (behaviour unchanged; only migration 0002's empty columns are new)", () => {
+describe("checkout without a payment gateway (migration 0002's columns stay empty, except who started the session)", () => {
   it("sessions keep the placeholder URL and the webhook answers 503 NOT_CONFIGURED", async () => {
     const app = appWith();
     const res = await createSession(app, { lineItems: createBody.lineItems });
@@ -305,9 +305,9 @@ describe("checkout without a payment gateway (behaviour unchanged; only migratio
     const { session } = (await res.json()) as { session: { id: string; checkout_url: string; currency: string } };
     expect(session.checkout_url).toMatch(/^https:\/\/checkout\.example\.com\/stripe\/cs_/);
     expect(session.currency).toBe("usd");
-    // no gateway: nothing new is stored (no line items, no provider fields)
+    // no gateway: only who started it is stored (no line items, no provider fields)
     const stored = await db.prepare("SELECT line_items_json, provider_ref, customer_id FROM pay_checkout_sessions WHERE id = ?").bind(session.id).first();
-    expect(stored).toEqual({ line_items_json: null, provider_ref: null, customer_id: null });
+    expect(stored).toEqual({ line_items_json: null, provider_ref: null, customer_id: USER });
     const hook = await createFakeGateway().signWebhook(session.id);
     const webhook = await postWebhook(app, hook);
     expect(webhook.status).toBe(503);
