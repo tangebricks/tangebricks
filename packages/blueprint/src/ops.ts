@@ -213,6 +213,7 @@ export const BindSecretRefOpSchema = z.strictObject({
   targetKind: SecretRefTargetKindSchema,
   targetId: z.string().min(1),
   secretName: z.string().min(1),
+  workflowId: z.string().min(1).max(64).optional(),
 });
 
 export const UnbindSecretRefOpSchema = z.strictObject({
@@ -221,6 +222,7 @@ export const UnbindSecretRefOpSchema = z.strictObject({
   targetKind: SecretRefTargetKindSchema,
   targetId: z.string().min(1),
   secretName: z.string().min(1),
+  workflowId: z.string().min(1).max(64).optional(),
   ref: z.string().optional(),
 });
 
@@ -449,6 +451,8 @@ export interface BindSecretRefOp {
   targetKind: SecretRefTargetKind;
   targetId: string;
   secretName: string;
+  /** The workflow of the step; needed when two workflows have a step of this id. */
+  workflowId?: string;
 }
 
 export interface UnbindSecretRefOp {
@@ -457,6 +461,8 @@ export interface UnbindSecretRefOp {
   targetKind: SecretRefTargetKind;
   targetId: string;
   secretName: string;
+  /** The workflow of the step; needed when two workflows have a step of this id. */
+  workflowId?: string;
   ref?: string;
 }
 

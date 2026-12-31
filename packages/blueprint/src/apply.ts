@@ -13,6 +13,7 @@ import {
 import type { BrickManifest, Registry } from "@tangebricks/sdk";
 import { OpSchema } from "./ops.ts";
 import type { Op } from "./ops.ts";
+import { isSameKeySlot, ofWorkflow } from "./key-slot.ts";
 import {
   BRICK_ID_PATTERN,
   EDGE_ID_PATTERN,
@@ -1589,7 +1590,7 @@ export function applyOp(state: BlueprintState, rawOp: unknown, baseCatalog: Cata
         };
       }
 
-      const existing = state.secretRefs.find((s) => s.targetKind === op.targetKind && s.targetId === op.targetId && s.secretName === op.secretName);
+      const existing = state.secretRefs.find((s) => isSameKeySlot(s, op));
 
       if (op.ref === null) {
         if (!existing) {
@@ -1622,6 +1623,7 @@ export function applyOp(state: BlueprintState, rawOp: unknown, baseCatalog: Cata
               targetKind: existing.targetKind,
               targetId: existing.targetId,
               secretName: existing.secretName,
+              ...ofWorkflow(existing),
             },
           ],
         };
@@ -1643,12 +1645,13 @@ export function applyOp(state: BlueprintState, rawOp: unknown, baseCatalog: Cata
       }
 
       const nextSecretRefs = [
-        ...state.secretRefs.filter((s) => !(s.targetKind === op.targetKind && s.targetId === op.targetId && s.secretName === op.secretName)),
+        ...state.secretRefs.filter((s) => !isSameKeySlot(s, op)),
         {
           ref: op.ref,
           targetKind: op.targetKind,
           targetId: op.targetId,
           secretName: op.secretName,
+          ...ofWorkflow(op),
         },
       ];
 
@@ -1666,6 +1669,7 @@ export function applyOp(state: BlueprintState, rawOp: unknown, baseCatalog: Cata
               targetKind: existing.targetKind,
               targetId: existing.targetId,
               secretName: existing.secretName,
+              ...ofWorkflow(existing),
             },
           ]
         : [
@@ -1675,6 +1679,7 @@ export function applyOp(state: BlueprintState, rawOp: unknown, baseCatalog: Cata
               targetKind: op.targetKind,
               targetId: op.targetId,
               secretName: op.secretName,
+              ...ofWorkflow(op),
               ref: op.ref,
             },
           ];
@@ -1684,7 +1689,7 @@ export function applyOp(state: BlueprintState, rawOp: unknown, baseCatalog: Cata
 
     case "unbind_secret_ref": {
       const path = `secretRefs.${op.targetKind}.${op.targetId}.${op.secretName}`;
-      const existing = state.secretRefs.find((s) => s.targetKind === op.targetKind && s.targetId === op.targetId && s.secretName === op.secretName);
+      const existing = state.secretRefs.find((s) => isSameKeySlot(s, op));
       if (!existing) {
         return {
           ok: false,
@@ -1715,6 +1720,7 @@ export function applyOp(state: BlueprintState, rawOp: unknown, baseCatalog: Cata
             targetKind: existing.targetKind,
             targetId: existing.targetId,
             secretName: existing.secretName,
+            ...ofWorkflow(existing),
           },
         ],
       };

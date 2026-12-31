@@ -1,4 +1,11 @@
-import { computeSemanticDiff, createEmptyBlueprint, evaluateProposalSelection, normalizeBlueprintState, semanticHash } from "@tangebricks/blueprint";
+import {
+  computeSemanticDiff,
+  createEmptyBlueprint,
+  evaluateProposalSelection,
+  normalizeBlueprintState,
+  ofWorkflow,
+  semanticHash,
+} from "@tangebricks/blueprint";
 import { create } from "zustand";
 import {
   commitProjectOps,
@@ -487,6 +494,7 @@ function reconcileSecretsWithBlueprint(vaultSecrets: StudioSecretMetadata[], blu
       targetKind: sr.targetKind === "connection" ? "node" : sr.targetKind,
       targetId: sr.targetId,
       secretName: sr.secretName,
+      ...ofWorkflow(sr),
     });
     usedByMap.set(sr.ref, list);
   }

@@ -302,6 +302,8 @@ export const SecretRefSchema = z
     targetKind: SecretRefTargetKindSchema,
     targetId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
     secretName: z.string().regex(IDENTIFIER_PATTERN),
+    /** The workflow of the step the key belongs to. Without it the key is of the one step that has the id. */
+    workflowId: z.string().min(1).max(64).optional(),
   })
   .superRefine((val, ctx) => {
     const check = isValidSecretRefHandle(val.ref);
@@ -437,10 +439,11 @@ export function normalizeBlueprintState(state: BlueprintState): BlueprintState {
       targetKind: s.targetKind,
       targetId: s.targetId,
       secretName: s.secretName,
+      ...(s.workflowId !== undefined ? { workflowId: s.workflowId } : {}),
     }))
     .sort((a, b) => {
-      const ka = `${a.targetKind}:${a.targetId}:${a.secretName}:${a.ref}`;
-      const kb = `${b.targetKind}:${b.targetId}:${b.secretName}:${b.ref}`;
+      const ka = `${a.targetKind}:${a.targetId}:${a.secretName}:${a.ref}:${a.workflowId ?? ""}`;
+      const kb = `${b.targetKind}:${b.targetId}:${b.secretName}:${b.ref}:${b.workflowId ?? ""}`;
       return ka < kb ? -1 : ka > kb ? 1 : 0;
     });
 

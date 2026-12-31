@@ -1,4 +1,5 @@
 import { canonicalizeValue, normalizeBlueprintState } from "./schema.ts";
+import { isSameKeySlot } from "./key-slot.ts";
 import { sha256HexSync } from "./hash.ts";
 import type { BlueprintState, BrickEntry, Entity, EntityField, SecretRef, Workflow, WorkflowEdge, WorkflowNode } from "./schema.ts";
 
@@ -400,9 +401,7 @@ function diffSecretRefs(fromRefs: ReadonlyArray<SecretRef>, toRefs: ReadonlyArra
   // 1. Remove exact matches
   for (let i = remainingTo.length - 1; i >= 0; i -= 1) {
     const after = remainingTo[i]!;
-    const exactIdx = remainingFrom.findIndex(
-      (b) => b.ref === after.ref && b.targetKind === after.targetKind && b.targetId === after.targetId && b.secretName === after.secretName,
-    );
+    const exactIdx = remainingFrom.findIndex((b) => b.ref === after.ref && isSameKeySlot(b, after));
     if (exactIdx !== -1) {
       remainingFrom.splice(exactIdx, 1);
       remainingTo.splice(i, 1);
@@ -414,7 +413,7 @@ function diffSecretRefs(fromRefs: ReadonlyArray<SecretRef>, toRefs: ReadonlyArra
   // 2. Match updated secret refs by target slot (targetKind:targetId:secretName) or by ref handle
   for (let i = 0; i < remainingTo.length;) {
     const after = remainingTo[i]!;
-    let matchIdx = remainingFrom.findIndex((b) => b.targetKind === after.targetKind && b.targetId === after.targetId && b.secretName === after.secretName);
+    let matchIdx = remainingFrom.findIndex((b) => isSameKeySlot(b, after));
     if (matchIdx === -1) {
       matchIdx = remainingFrom.findIndex((b) => b.ref === after.ref);
     }

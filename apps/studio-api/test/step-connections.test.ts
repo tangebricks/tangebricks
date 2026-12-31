@@ -175,7 +175,7 @@ describe("the connection an app step uses in Studio", () => {
     expect(new Set(sent)).toEqual(new Set([expect.stringContaining("last-account-0001")]));
   });
 
-  it("a key bound to an id that two workflows have is not used for either, and readiness asks for the choice", async () => {
+  it("a key stays with its step when another workflow gets a step of the same id, and readiness asks for that one's", async () => {
     const w = await world();
     await deploySandbox(w);
     await saveAccount(w, "sec_bound", "bound-account-0001");
@@ -187,10 +187,9 @@ describe("the connection an app step uses in Studio", () => {
     ];
     const edges = [{ id: "e2", source: "n_two", target: "n_send" }];
     await ops(w, [{ type: "add_workflow", workflow: { id: "wf_two", name: "Two", trigger: "core.webhook", nodes, edges } }]);
-    expect((await needsOf(w)).map((n) => n.message)).toEqual([
-      expect.stringMatching(/"wf_msg" node "n_send" has the same id/),
-      expect.stringMatching(/"wf_two" node "n_send" has the same id/),
-    ]);
+    expect((await needsOf(w)).map((n) => n.message)).toEqual([expect.stringMatching(/"wf_two" node "n_send" has the same id/)]);
+    expect(await threeWays(w)).toEqual([null, null, null]);
+    expect(sent.splice(0)).toEqual([1, 2, 3].map(() => expect.stringContaining("bound-account-0001")));
     // The step added later does not send with the key chosen for the first one.
     await call(`/api/projects/${w.project}/workflows/wf_two/nodes/n_send/test-step`, w, { workspaceId: "ws_run", input: {} });
     expect(sent.splice(0)).toEqual([expect.stringContaining("other-account-0001")]);
@@ -210,5 +209,24 @@ describe("the connection an app step uses in Studio", () => {
     await db.prepare("UPDATE px_connections SET app = 'discord', env_name = 'production' WHERE project_id = ?").bind(w.project).run();
     expect((await needsOf(w)).map((n) => n.message)).toEqual([expect.stringMatching(/"sec_named".*production only/)]);
     expect(sent).toEqual([]);
+  });
+
+  it("an import keeps the key its step has here, and brings none for another step", async () => {
+    const w = await world();
+    await saveAccount(w, "sec_bound", "bound-account-0001");
+    await saveAccount(w, "sec_other", "other-account-0001");
+    await bind(w, "sec_bound");
+    const refs = async () => ((await call(`/api/projects/${w.project}`, w)).body.state.secretRefs as Array<{ ref: string }>).map((s) => s.ref);
+    const bundle = (await call(`/api/projects/${w.project}/export`, w)).body;
+    const load = async (file: unknown) => {
+      const res = await call(`/api/projects/${w.project}/import`, w, { mode: "replace", bundle: file });
+      expect(res.status, res.text).toBe(200);
+    };
+    await load(bundle);
+    expect(await refs()).toEqual(["sec_bound"]);
+    const { exportedRevision: _, ...edited } = JSON.parse(JSON.stringify(bundle)) as Record<string, any>;
+    edited.secretRefs = [{ ...edited.secretRefs[0], ref: "sec_other" }];
+    await load(edited);
+    expect(await refs()).toEqual([]);
   });
 });

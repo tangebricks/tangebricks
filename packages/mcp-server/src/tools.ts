@@ -29,6 +29,7 @@ import {
   toActionableIssue,
   toAssemblerBlueprint,
   withProposalDescription,
+  ofWorkflow,
 } from "@tangebricks/blueprint";
 import type { ActionableIssue, BlueprintState, BlueprintValidationError, IssueEnrichmentContext, Op, OpType, SemanticDiff } from "@tangebricks/blueprint";
 import { entitySchema, parseEntities, relationKeyHint, validateGraph } from "@tangebricks/sdk";
@@ -1748,6 +1749,7 @@ const listConnections: Tool = {
           targetKind: sr.targetKind,
           targetId: sr.targetId,
           secretName: sr.secretName,
+          ...ofWorkflow(sr),
         }));
       return {
         ref,

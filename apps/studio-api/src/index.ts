@@ -893,7 +893,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   // every JSON response from the API and MCP routes has the key removed, wherever it sits.
   app.use("*", async (c, next) => {
     await next();
-    const path = new URL(c.req.url).pathname;
+    const path = c.req.path;
     if (!(path.startsWith("/api/") || path === "/mcp")) return;
     const type = c.res.headers.get("content-type") ?? "";
     if (!type.includes("application/json") || (c.res.ok && EXPORT_PATH.test(c.req.path))) return; // that one is written while it is read

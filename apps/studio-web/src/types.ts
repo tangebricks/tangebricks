@@ -2268,7 +2268,7 @@ export function computeStudioValidationIssues(
           brickId: sr.targetId,
         });
       } else {
-        const wf = state.workflows.find((w) => w.nodes.some((n) => n.id === sr.targetId));
+        const wf = state.workflows.find((w) => (sr.workflowId ?? w.id) === w.id && w.nodes.some((n) => n.id === sr.targetId));
         pushIssue({
           id: `secret:status:node:${sr.targetId}:${sr.secretName}`,
           code: `SECRET_${meta.status.toUpperCase()}`,
@@ -2379,7 +2379,7 @@ export function computeStudioValidationIssues(
       const requiresNodeSecret =
         rawData.requireSecret === true || rawData.authType === "secret" || rawData.authType === "bearer" || explicitSecretRef.length > 0;
       const boundNodeRefs = (state.secretRefs ?? []).filter(
-        (sr) => (sr.targetKind === "connection" || (sr.targetKind as string) === "node") && sr.targetId === node.id,
+        (sr) => (sr.targetKind === "connection" || (sr.targetKind as string) === "node") && sr.targetId === node.id && (sr.workflowId ?? wf.id) === wf.id,
       );
       if (requiresNodeSecret && boundNodeRefs.length === 0 && !explicitSecretRef) {
         pushIssue({
