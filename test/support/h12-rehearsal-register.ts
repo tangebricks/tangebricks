@@ -11,7 +11,7 @@ const TEST_FILE = "packages/deploy/client/test/H12.rehearsal.test.tsx";
 const RECORDED = 'join(root, "hypotheses.json")';
 const CURRENT = 'join(root, "proof", "hypotheses.json")';
 
-export function redirectRegister(code: string): string {
+function redirectRegister(code: string): string {
   if (code.split(RECORDED).length !== 2) throw new Error(`${TEST_FILE} no longer reads ${RECORDED} once: delete test/support/h12-rehearsal-register.ts`);
   return code.replace(RECORDED, CURRENT);
 }
