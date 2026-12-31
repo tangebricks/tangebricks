@@ -552,6 +552,11 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     sentence: "A deploy or rollback is running in an organization that would be deleted with your account. Nothing was deleted.",
     fix: "Wait for it to finish, then try again. One that was cut off stops counting after five minutes.",
   },
+  ACCOUNT_OTHER: { sentence: "This browser is signed in to another account now. Nothing was deleted.", fix: "Reload the page to see which one." },
+  ACCOUNT_ORGANIZATIONS_CHANGED: {
+    sentence: "More organizations would be deleted with your account than you were told. Nothing was deleted.",
+    fix: "Look at the list again, then try again.",
+  },
   ACCOUNT_CHANGED: { sentence: "Your account changed at the same moment. Nothing was deleted.", fix: "Try again." },
   INVALID_ACCOUNT_DELETION: { sentence: "That request to delete an account isn't valid. Nothing was deleted.", fix: "Reload the page and try again." },
   OWNER_DELETED: { sentence: "This was deleted while Studio worked on it, so your change was not saved.", fix: "Reload to see what is still there." },
@@ -581,7 +586,10 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   INVALID_RETENTION_SETTINGS: { sentence: "Those retention settings aren't valid.", fix: "Use a number of days between the limits shown." },
 
   // Runs, tests, logs and metrics
-  RUN_NOT_FOUND: { sentence: "That run no longer exists.", fix: "Pick another run." },
+  RUN_NOT_FOUND: {
+    sentence: "That run no longer exists.",
+    fix: "Studio keeps runs for the number of days in the project's data retention settings. Pick another run.",
+  },
   MISSING_FROM_NODE_ID: { sentence: "No step was chosen to re-run from.", fix: "Pick a step, then re-run." },
   WORKFLOW_RUN_DISPATCH_FAILED: { sentence: "The test run didn't start.", fix: "Check that the environment is deployed, then try again." },
   WORKFLOW_RERUN_DISPATCH_FAILED: { sentence: "The re-run didn't start.", fix: "Check that the environment is deployed, then try again." },

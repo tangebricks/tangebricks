@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { confirmEmail, sendConfirmCode } from "../api.ts";
+import { OpenAccount } from "./open-account.tsx";
 import { AUTH_COPY, SIGN_UP_COPY } from "../copy/auth.ts";
 import { useSignOut } from "../pages/_shared/use-sign-out.ts";
 import { useStudioStore } from "../store.ts";
@@ -79,6 +80,7 @@ export function ConfirmEmail() {
         <Button type="button" variant="secondary" onClick={signOut}>
           {SIGN_UP_COPY.signOut}
         </Button>
+        <OpenAccount />
       </form>
       <Toaster />
     </main>

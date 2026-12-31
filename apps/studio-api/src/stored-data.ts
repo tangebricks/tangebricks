@@ -1,4 +1,6 @@
 import type { D1Like } from "@tangebricks/sdk";
+import { DATA_SWEEPS_DDL } from "./old-run-data.ts";
+import { addMissingColumns } from "./studio-schema-check.ts";
 
 // Story 16.8: every place where Studio keeps something about a person, an organization or a project, and what becomes of it
 // when that is deleted. test/stored-data.test.ts compares this list with the real database and with wrangler.jsonc, so a new
@@ -143,6 +145,7 @@ export const STORED_TABLES: Readonly<Record<string, StoredTable>> = {
   studio_connection_requests: ofProject("Connections an agent asked for", ONLY_THEIR_ID, true),
   px_connections: ofProject("The keys of connections, encrypted", NAMES_NOBODY),
   project_retention_settings: ofProject("How long runs are kept", ONLY_THEIR_ID, true),
+  studio_data_sweeps: ofProject("When old runs and logs of a project were last deleted", NAMES_NOBODY),
   studio_approval_requests: ofProject("Approvals that were asked for and given", WITHOUT_ADDRESS, true),
   data_browser_audit_log: ofProject("Changes made in the data browser, with the row before and after", ONLY_THEIR_ID, true),
   px_runs: ofProject("Runs", NAMES_NOBODY),
@@ -288,10 +291,14 @@ export async function ensureDeletionGuards(db: D1Like): Promise<void> {
       "DROP TRIGGER IF EXISTS trg_studio_audit_logs_only_address_goes",
       ...LOG_INDEXES,
       AUDIT_LOG_NO_UPDATE_DDL,
-      "SELECT name FROM sqlite_master WHERE type IN ('table', 'trigger')",
+      DATA_SWEEPS_DDL,
+      "SELECT name FROM sqlite_master WHERE type IN ('table', 'trigger') UNION ALL SELECT 'px_runs.env_name' FROM sqlite_master WHERE name = 'px_runs' AND sql LIKE '%env_name%'",
     ].map((sql) => db.prepare(sql)),
   );
   const there = new Set(((answers.at(-1)?.results ?? []) as Array<{ name: string }>).map((row) => row.name));
+  // Story 16.9: preview or production, for how long a run is kept. Studio's own column; asked for here to save a round trip.
+  if (there.has("px_runs") && !there.has("px_runs.env_name") && !(await addMissingColumns(db, [{ table: "px_runs", column: "env_name", type: "TEXT" }])))
+    throw new Error("px_runs.env_name could not be added"); // the next request tries again
   const missing = Object.entries(STORED_TABLES).flatMap(([table, stored]) => {
     const name = `trg_not_deleted_${table}`;
     const refused = [

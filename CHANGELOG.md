@@ -24,6 +24,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `{ "scope": "workspace", "app": ..., "ref": ... }` now fails when `ref` is not the id, account or label of the workspace's
     connection.
 
+- **The daily clean-up deletes old runs and logs.** The settings under Settings, Data retention were saved but not used. If your
+  Studio has the [daily clean-up](docs/running-a-studio.md#daily-clean-up) on, its first run after this upgrade deletes the
+  runs that ended more than 14 days ago with their steps, and the logs, request counts and queue counts older than 7 days, in
+  every project that has no other setting. **Before you upgrade**, raise the days in the projects that need more (up to 90 and
+  30), or take the cron trigger away. Without the clean-up nothing is deleted, and the settings page says so.
+  - The switch for step input and output in production, and the extra keys to hide, now count for everything Studio stores:
+    runs in Studio, tests of a step, pinned outputs, reports of deployed apps and logs. What was stored before stays until its
+    days are over. A deployed app's own database is not changed; [the docs](docs/running-a-studio.md#how-long-run-data-is-kept)
+    say how to set the same there.
+  - A report of a run may name its environment (`envName`). A report that does not is treated as production.
+
 ### Removed
 
 - **The admin-console brick is retired; use [platform-admin](docs/bricks/platform-admin.md)** (#153). It was quarantined,
@@ -40,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: pages to download your data and to delete an account or an organization.** The account menu has **Your account**, also
+  for somebody without a project or with an unconfirmed address. Each organization has its own page there with its members, its
+  file, and its deletion. The pages say what goes, what stays and what keeps running before anything is sent. When an answer
+  gets lost, they look at what happened before they say anything. Other open tabs forget what was deleted.
 - **Studio: people can download what it keeps.** `GET /api/me/export` gives a person one JSON file about them, with everything
   in organizations they are alone in. `GET /api/orgs/<id>/export` gives an owner one of the organization. Only within ten
   minutes after signing in (`EXPORT_SIGN_IN_AGAIN`), and never for an agent token. Values of secrets and other people's
@@ -48,7 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after signing in where there is none. Organizations they are alone in go too; the others go on, and one that would be left
   without an owner stops the deletion (`ACCOUNT_ONLY_OWNER`, 409). Name, address and sign-in methods are deleted at once, also
   from invitations and audit logs. The daily clean-up now finishes every deletion that could not be finished at once, not only
-  that of projects. Studio's pages have no button for it yet. See
+  that of projects. See
   [When a person deletes their account](docs/sign-up-controls.md#when-a-person-deletes-their-account).
 - **Studio: deleting an organization deletes everything in it.** It left Cloudflare tokens, connected apps, open invitations
   and the first-steps records behind. They go now, and email addresses go out of its audit log, which stays. While a deploy or

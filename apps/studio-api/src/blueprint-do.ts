@@ -91,6 +91,7 @@ import type {
 import { PX_RATE_LIMITS_DDL, applyMigration, hashLegacySessionTokensOnce } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import { PX_TELEMETRY_MIGRATION_SQL, ensureTelemetryTables } from "@tangebricks/telemetry";
+import { deleteOldCopies, type RunCutoffs } from "./old-run-data.ts";
 import type { RunRecord, StepEvent, TelemetryWebhookPayload, TelemetryWsFrame } from "@tangebricks/telemetry";
 
 export interface StudioApiEnv extends SignUpSettings {
@@ -1478,6 +1479,19 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     }
     try {
       this.ctx.storage.sql.exec("ALTER TABLE project_meta ADD COLUMN org_id TEXT");
+    } catch {
+      // Column already exists
+    }
+    // Story 16.9: the clean-up looks for the steps of each old run.
+    try {
+      this.ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS idx_telemetry_events_run ON telemetry_events(run_id)");
+    } catch (error) {
+      // The project works without it; only the clean-up is slower.
+      console.error("telemetry_events index not made:", error instanceof Error ? error.message : error);
+    }
+    try {
+      // Story 16.9: preview or production, for how long the run is kept. Null: not known.
+      this.ctx.storage.sql.exec("ALTER TABLE telemetry_runs ADD COLUMN env_name TEXT");
     } catch {
       // Column already exists
     }
@@ -3735,6 +3749,11 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       return Response.json(result, { status: 200 });
     }
 
+    if (request.method === "DELETE" && url.pathname === "/telemetry/old") {
+      this.ensureTables();
+      return Response.json({ more: deleteOldCopies(this.ctx.storage, (await request.json()) as RunCutoffs) });
+    }
+
     if (request.method === "GET" && url.pathname === "/telemetry") {
       const runIdParam = url.searchParams.get("runId") ?? undefined;
       return Response.json(this.listTelemetry(project, runIdParam), { status: 200 });
@@ -3996,6 +4015,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         run.startedAt,
         run.endedAt ?? null,
       );
+      if (payload.envName) this.ctx.storage.sql.exec("UPDATE telemetry_runs SET env_name = ? WHERE run_id = ?", payload.envName, run.runId);
     }
 
     const events = payload.events ?? [];

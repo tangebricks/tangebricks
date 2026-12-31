@@ -1,4 +1,5 @@
-import { EnvelopeSimpleIcon, SignOutIcon, UserCircleIcon, UsersIcon } from "@phosphor-icons/react";
+import { EnvelopeSimpleIcon, IdentificationCardIcon, SignOutIcon, UserCircleIcon, UsersIcon } from "@phosphor-icons/react";
+import { ACCOUNT_COPY } from "../copy/account.ts";
 import { INVITE_COPY } from "../copy/settings.ts";
 import type { StudioOrgRole } from "../types.ts";
 import { Button } from "../ui/button.tsx";
@@ -28,6 +29,8 @@ export interface AccountMenuProps {
   onSignOut: () => void;
   /** Opens Settings on its Members section. */
   onOpenMembers: () => void;
+  /** Opens the person's own account page (story 16.8). */
+  onOpenAccount?: () => void;
   /** The signed-in person's open invites (story 11.16). */
   invites?: AccountInvite[];
   onOpenInvite?: (inviteId: string) => void;
@@ -48,7 +51,18 @@ export function accountHeaderLines(email: string, activeOrg: AccountOrg | undefi
   return lines;
 }
 
-export function AccountMenu({ userName, email, orgs, activeOrgId, onSwitchOrg, onSignOut, onOpenMembers, invites = [], onOpenInvite }: AccountMenuProps) {
+export function AccountMenu({
+  userName,
+  email,
+  orgs,
+  activeOrgId,
+  onSwitchOrg,
+  onSignOut,
+  onOpenMembers,
+  onOpenAccount,
+  invites = [],
+  onOpenInvite,
+}: AccountMenuProps) {
   const activeOrg = orgs.find((org) => org.id === activeOrgId);
   const inviteGroup =
     invites.length > 0
@@ -92,6 +106,7 @@ export function AccountMenu({ userName, email, orgs, activeOrgId, onSwitchOrg, o
           options: orgs.map((org) => ({ value: org.id, label: org.name, description: org.role, testId: `account-org-${org.id}` })),
         },
         { label: "Members", icon: UsersIcon, onSelect: onOpenMembers, testId: "account-members" },
+        ...(onOpenAccount ? [{ label: ACCOUNT_COPY.menuItem, icon: IdentificationCardIcon, onSelect: onOpenAccount, testId: "account-own" }] : []),
         { separator: true, key: "before-sign-out" },
         { label: "Sign out", icon: SignOutIcon, onSelect: onSignOut, testId: "account-sign-out" },
       ]}

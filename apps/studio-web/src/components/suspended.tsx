@@ -4,6 +4,7 @@ import { INVITE_COPY } from "../copy/settings.ts";
 import { useSignOut } from "../pages/_shared/use-sign-out.ts";
 import { useInviteAnswer } from "../shell/invite-answer.tsx";
 import { useStudioStore } from "../store.ts";
+import { OpenAccount } from "./open-account.tsx";
 import { Button } from "../ui/button.tsx";
 import { Toaster, toast } from "../ui/toast.tsx";
 
@@ -23,7 +24,12 @@ export function Suspended() {
         <p className="type-body text-text-secondary">{user.suspended ? SUSPENDED_COPY.lead : SUSPENDED_COPY.orgsLead}</p>
         <p className="type-body text-text-secondary">{SUSPENDED_COPY.apps}</p>
         {contact ? <p className="type-body wrap-anywhere text-text-secondary">{SUSPENDED_COPY.contact(contact)}</p> : null}
-        {user.suspended ? null : <Invites />}
+        {user.suspended ? null : (
+          <>
+            <Invites />
+            <OpenAccount />
+          </>
+        )}
         <Button type="button" variant="primary" onClick={signOut}>
           {SUSPENDED_COPY.signOut}
         </Button>

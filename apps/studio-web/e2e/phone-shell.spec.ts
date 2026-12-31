@@ -258,7 +258,10 @@ test.describe("phone shell", () => {
       for (const search of searches) {
         const url = `${fillRoute(pattern, params)}${search}`;
         await tab.goto(url);
-        await expect(tab.locator('[data-testid="phone-frame"], [data-testid="not-found-page"]').first()).toBeVisible({ timeout: 15_000 });
+        // Story 16.8: a person's account and an organization's page are one page for every width, without the frame.
+        await expect(
+          tab.locator('[data-testid="phone-frame"], [data-testid="not-found-page"], [data-testid="account-page"], [data-testid="organization-page"]').first(),
+        ).toBeVisible({ timeout: 15_000 });
         await settlePhone(tab);
         await expectNoEditingSurface(tab, `${pattern} (${url})`);
         // Every page without a phone page names itself ("Open on desktop" never says "This page").

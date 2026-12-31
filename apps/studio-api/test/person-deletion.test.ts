@@ -205,6 +205,53 @@ describe("deleting an account", () => {
     expect((await again.send("GET", "/api/me/invites")).body.invites).toEqual([]);
   });
 
+  test("the page learns what to ask for, and only about the person themselves", async () => {
+    const asker = await person("facts");
+    const org = await organization(asker);
+    expect(codeOf(await send(null, "GET", "/api/me/account"))).toEqual([401, "UNAUTHORIZED"]);
+    expect(codeOf(await send(await agentToken(asker, org, asker), "GET", "/api/me/account"))).toEqual([403, "FORBIDDEN_TOKEN_CALLER"]);
+    expect((await asker.send("GET", "/api/me/account")).body).toMatchObject({
+      hasPassword: true,
+      justSignedIn: true,
+      contact: null,
+      onlyMemberOf: expect.arrayContaining([{ id: org.id, name: "Team" }]),
+    });
+    await db.prepare(`UPDATE "account" SET "password" = NULL WHERE "userId" = ?`).bind(asker.id).run();
+    await db
+      .prepare(`UPDATE "session" SET "createdAt" = ? WHERE "userId" = ?`)
+      .bind(new Date(Date.now() - 11 * 60_000).toISOString(), asker.id)
+      .run();
+    const contact = "help@example.test";
+    expect((await asker.send("GET", "/api/me/account", undefined, { ...studioEnv, PX_STUDIO_CONTACT: contact } as StudioApiEnv)).body).toMatchObject({
+      hasPassword: false,
+      justSignedIn: false,
+      contact,
+    });
+  });
+
+  test("a page that shows another account than the signed-in one deletes nothing", async () => {
+    const [shown, signedIn] = [await person("shown"), await person("signed-in")];
+    const ask = (account: string) => signedIn.send("POST", "/api/me/delete", { password: PASSWORD, account });
+    expect(codeOf(await ask(shown.id))).toEqual([409, "ACCOUNT_OTHER"]);
+    expect([await isThere(shown), await isThere(signedIn)]).toEqual([true, true]);
+    expect((await ask(signedIn.id)).status).toBe(200);
+    expect([await isThere(shown), await isThere(signedIn)]).toEqual([true, false]);
+  });
+
+  test("an organization the page did not name is not deleted with the account", async () => {
+    const leaver = await person("told");
+    const [named, unnamed] = [await organization(leaver, "Named"), await organization(leaver, "Unnamed")];
+    const { onlyMemberOf } = (await leaver.send("GET", "/api/me/account")).body as { onlyMemberOf: { id: string }[] };
+    const all = onlyMemberOf.map((org) => org.id);
+    expect(all).toEqual(expect.arrayContaining([named.id, unnamed.id]));
+    const ask = (organizations: string[]) => leaver.send("POST", "/api/me/delete", { password: PASSWORD, organizations });
+    const refused = await ask(all.filter((id) => id !== unnamed.id));
+    expect(codeOf(refused)).toEqual([409, "ACCOUNT_ORGANIZATIONS_CHANGED"]);
+    expect(refused.body.error.organizations.map((org: { id: string }) => org.id)).toEqual([unnamed.id]);
+    expect(await isThere(leaver)).toBe(true);
+    expect((await ask(all)).status).toBe(200);
+  });
+
   test("only the person themselves, with the proof", async () => {
     const leaver = await person("proof");
     const org = await organization(leaver);

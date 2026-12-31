@@ -1,5 +1,5 @@
 import type { PlainSummary } from "@tangebricks/blueprint";
-import { AUDIT_ACTION_WORDS } from "../../copy/audit.ts";
+import { AUDIT_ACCOUNT_DELETED, AUDIT_ACTION_WORDS } from "../../copy/audit.ts";
 import { changeCount, describeChange } from "../../copy/changes.ts";
 import type { ChangeNames } from "../../copy/change-names.ts";
 import type { StudioAuditLogEntry } from "../../api.ts";
@@ -194,7 +194,8 @@ export function revertConsequence(target: number, latest: number, summary: Plain
 // The audit log.
 
 /** What an audit entry's action means, in plain words; an action we have no words for is read out from its name. */
-export function auditActionWords(action: string): string {
+export function auditActionWords(action: string, reason?: unknown): string {
+  if (reason === "account_deleted" && AUDIT_ACCOUNT_DELETED[action]) return AUDIT_ACCOUNT_DELETED[action];
   const known = AUDIT_ACTION_WORDS.find(([prefix]) => action.startsWith(prefix));
   if (known) return known[1];
   const words = action.replace(/[._]+/g, " ").trim();

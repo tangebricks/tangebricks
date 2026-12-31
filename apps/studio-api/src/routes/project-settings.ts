@@ -6,6 +6,8 @@ import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import { authorizeProjectAccess, queryStudioAuditLogs, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
+import { lastDataSweep } from "../old-run-data.ts";
+import { retentionSettingsOf, type RetentionEnv } from "../retention-settings.ts";
 
 // --- Project Audit Logs & Configurable Data/Log Retention + Redaction Settings (Story 8.2) ---
 
@@ -68,74 +70,16 @@ const ProjectRetentionSettingsBodySchema = z.object({
   additionalRedactKeys: z.array(z.string().min(1).max(128)).max(100).optional(),
 });
 
-interface RetentionSettingRow {
-  project_id: string;
-  org_id: string;
-  env_name: string;
-  run_retention_days: number;
-  telemetry_retention_days: number;
-  capture_step_io_in_prod: number;
-  additional_redact_keys_json: string;
-  updated_by: string;
-  updated_at: string;
-}
-
-const loadProjectRetentionSettingsPayload = async (db: D1Like, project: string, orgId: string, requestedEnv?: "default" | "preview" | "production") => {
-  const rowsRes = await db
-    .prepare(
-      `SELECT project_id, org_id, env_name, run_retention_days, telemetry_retention_days,
-              capture_step_io_in_prod, additional_redact_keys_json, updated_by, updated_at
-       FROM project_retention_settings
-       WHERE project_id = ?`,
-    )
-    .bind(project)
-    .all<RetentionSettingRow>();
-
-  const byEnv = new Map<string, RetentionSettingRow>();
-  for (const r of rowsRes.results ?? []) {
-    byEnv.set(r.env_name, r);
-  }
-
-  const parseRow = (row: RetentionSettingRow | undefined, fallbackEnv: string) => {
-    let keys: string[] = [];
-    if (row?.additional_redact_keys_json) {
-      try {
-        const parsed = JSON.parse(row.additional_redact_keys_json);
-        if (Array.isArray(parsed)) {
-          keys = parsed.map((k) => String(k).trim()).filter(Boolean);
-        }
-      } catch {
-        keys = [];
-      }
-    }
-    return {
-      project,
-      orgId: row?.org_id ?? orgId,
-      envName: row?.env_name ?? fallbackEnv,
-      runRetentionDays: Number(row?.run_retention_days ?? 14),
-      telemetryRetentionDays: Number(row?.telemetry_retention_days ?? 7),
-      captureStepIoInProd: row ? Boolean(row.capture_step_io_in_prod) : true,
-      additionalRedactKeys: keys,
-      updatedBy: row?.updated_by ?? "system",
-      updatedAt: row?.updated_at ?? null,
-    };
-  };
-
-  const defaultCfg = parseRow(byEnv.get("default"), "default");
-  const previewCfg = byEnv.has("preview") ? parseRow(byEnv.get("preview"), "preview") : { ...defaultCfg, envName: "preview" };
-  const productionCfg = byEnv.has("production") ? parseRow(byEnv.get("production"), "production") : { ...defaultCfg, envName: "production" };
-
-  const active = requestedEnv === "preview" ? previewCfg : requestedEnv === "production" ? productionCfg : defaultCfg;
-
+const loadProjectRetentionSettingsPayload = async (db: D1Like, project: string, orgId: string, requestedEnv?: RetentionEnv) => {
+  const settings = await retentionSettingsOf(db, project);
+  const shown = (envName: RetentionEnv) => ({ project, ...settings[envName], orgId: settings[envName].orgId ?? orgId });
+  // When the daily clean-up last deleted all that was old here; null when it never did (story 16.9).
+  const active = { ...shown(requestedEnv ?? "default"), oldDataDeletedAt: await lastDataSweep(db, project) };
   return {
     ok: true as const,
     ...active,
     settings: active,
-    environments: {
-      default: defaultCfg,
-      preview: previewCfg,
-      production: productionCfg,
-    },
+    environments: { default: shown("default"), preview: shown("preview"), production: shown("production") },
   };
 };
 

@@ -9,6 +9,7 @@
 // day, and running it twice, or at the same time, does nothing more.
 import type { D1Like } from "@tangebricks/sdk";
 import { ensureStudioD1Schema, type StudioApiEnv } from "./blueprint-do.ts";
+import { deleteOldRunData } from "./old-run-data.ts";
 import { finishOpenDeletions } from "./organization-deletion.ts";
 import { endUnfinishedSignIns } from "./security/cloudflare-sign-in.ts";
 import { sweepExpiredPendingDeployTokens } from "./security/token-vault.ts";
@@ -155,6 +156,13 @@ export async function dailyCleanUp(env: StudioApiEnv, nowMs = Date.now()): Promi
     });
   }
 
+  await step("oldRunData", async () => {
+    const { deleted, failed, left } = await deleteOldRunData(env, nowMs);
+    for (const [name, count] of Object.entries(deleted)) if (count > 0) report.deleted[name] = count;
+    if (failed) report.failed.push("oldRunData");
+    if (left > 0) report.unfinished.push("oldRunData");
+    return 0;
+  });
   await step("deletedProjects", async () => {
     const platform = { sandboxPlatformFor: (project: string) => studioSandboxPlatformFor(env, project) };
     // All that is left of deletions: the contents of projects, sign-ins at Cloudflare, live connections of deleted people.

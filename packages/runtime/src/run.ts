@@ -524,9 +524,12 @@ export async function runGraph(
     durable: isDurable,
   });
 
+  // The webhook says the environment only when the host does: a report that wrongly says "preview" would be stored with its data.
+  const saidEnvName = telemetryCfg?.envName ?? [options.env?.PX_ENV, options.env?.PX_ENVIRONMENT].find((name) => name === "preview" || name === "production");
+  const effectiveEnvName = saidEnvName ?? "preview";
   const deliverWebhook = async (payload: TelemetryWebhookPayload): Promise<void> => {
     if (!webhookUrl || typeof webhookFetcher !== "function") return;
-    const bodyText = JSON.stringify(payload);
+    const bodyText = JSON.stringify({ ...payload, ...(saidEnvName ? { envName: saidEnvName } : {}) });
     const headers: Record<string, string> = {
       "content-type": "application/json",
     };
@@ -562,7 +565,6 @@ export async function runGraph(
       secretValues: trackedSecrets,
       secretFieldNames,
     };
-    const effectiveEnvName = telemetryCfg?.envName ?? (typeof options.env?.PX_ENV === "string" ? options.env.PX_ENV : "preview");
     const captureStepIoInProd =
       telemetryCfg?.captureStepIoInProd !== undefined
         ? telemetryCfg.captureStepIoInProd

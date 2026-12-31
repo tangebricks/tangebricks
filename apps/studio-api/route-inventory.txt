@@ -128,6 +128,13 @@ POST /api/admin/restore/check
     csrf refused
     calls asOperator
     calls recorded
+GET /api/me/account
+    runs m1 m2 m3 m4 m5
+    guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
+    refuses 401 if !resolved.ok
+    refuses 403 if resolved.caller.kind !== "session"
+    test resolved.caller.kind !== "session" -> exits if resolved.caller.kind !== "session" with 403
+    calls organizationsOf
 POST /api/me/delete
     runs m1 m2 m3 m4 m5
     csrf refused

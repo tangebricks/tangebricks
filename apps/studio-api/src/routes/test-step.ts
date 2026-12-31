@@ -16,6 +16,7 @@ import { runPlace, secretServes, secretsLeftOutOfRun } from "../secret-scope.ts"
 import { secretInFieldName, storedConnectionsFor } from "../run-connections.ts";
 import { stepsForRun } from "../step-connections.ts";
 import { recordStudioOnboardingEvent } from "../security/token-vault.ts";
+import { hideKeys, runDataRules, storeRunData } from "../run-data-rules.ts";
 import { ensureTelemetryTables, isTelemetryPreviewTruncated, listRunRecords, listStepEventsForRun, redactTelemetryPayload } from "@tangebricks/telemetry";
 import { handleStepRehearsalRequest, isDryRunOutput, normalizeNodePortOutput, stepsReadBy } from "@tangebricks/runtime";
 import type { StepRehearsalResult } from "@tangebricks/runtime";
@@ -282,6 +283,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
     } catch (error) {
       return c.json(executorsNotConfiguredBody(error), 503);
     }
+    const rules = await runDataRules(db, project, targetEnv);
     await held.check(); // everything read above was this project's
     const previewRes = await handleStepRehearsalRequest(previewReq, {
       ...projectRuntime(projectState.state, { registry: runtimeRegistry, executors: runtimeExecutors }),
@@ -295,6 +297,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
       pxEnv: targetEnv,
       telemetrySecret,
       secretValues,
+      secretFieldNames: rules.keys,
       // Story 9.2: Test Step is always a test, so a brick action with no executor is checked and described
       // (`mode: "dry"`, `sent: false`) instead of failing NOT_CONFIGURED. Nothing is sent.
       dryBrickActions: true,
@@ -322,6 +325,8 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
     const projectScope = { projectId: project };
     const stepEvents = await listStepEventsForRun(await held.telemetryDb(), resultBody.runId, projectScope);
     const runRecord = (await listRunRecords(await held.telemetryDb(), projectScope, { workflowId, limit: 5 })).find((r) => r.runId === resultBody.runId);
+    // Again through the settings: they also hide a key inside a text, which the test itself does not.
+    const report = await storeRunData(await held.telemetryDb(), project, rules, { runs: runRecord ? [runRecord] : [], events: stepEvents });
     await stub.fetch(`http://blueprint-do/telemetry?project=${encodeURIComponent(project)}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -329,8 +334,9 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
         project,
         orgId: authz.orgId,
         uniqueId: held.uniqueId,
-        ...(runRecord ? { run: runRecord } : {}),
-        events: stepEvents,
+        envName: targetEnv,
+        ...(report.run ? { run: report.run } : {}),
+        events: report.events,
       }),
     });
     await held.check();
@@ -514,7 +520,8 @@ export function createPinRoutes() {
         422,
       );
     }
-    const redactedOutput = redactTelemetryPayload(rawOutput, {
+    const pinRules = await runDataRules(db, project, undefined); // the keys of every environment
+    const redactedOutput = redactTelemetryPayload(hideKeys(rawOutput, pinRules.keys), {
       secretValues,
     });
     // Redaction hides values, not field names, so a pin with a secret as a field's name is not stored.

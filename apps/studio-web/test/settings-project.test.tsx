@@ -11,7 +11,7 @@ import { SETTINGS_COPY } from "../src/copy/settings.ts";
 import { DEFAULT_VIEW, correctHistorySearch, hrefForState, historySearchSchema, settingsSearchSchema, viewFromSearch } from "../src/navigation.ts";
 import { SettingsPage } from "../src/pages/settings/index.tsx";
 import { PROJECT_NAME_MAX, normalizeProjectName, projectNameProblem } from "../src/pages/settings/project.tsx";
-import { RetentionSection, clampDays, parseRedactKeys } from "../src/pages/settings/retention.tsx";
+import { RetentionSection, clampDays, deletionSentence, parseRedactKeys } from "../src/pages/settings/retention.tsx";
 import { ProjectSwitcher } from "../src/shell/project-switcher.tsx";
 import { useStudioStore } from "../src/store.ts";
 import { projectLabel } from "../src/types.ts";
@@ -43,6 +43,18 @@ function signInAs(role: StudioOrgRole, displayName: string | null = null) {
   });
 }
 
+describe("whether old data is deleted here (story 16.9)", () => {
+  const now = Date.parse("2026-12-31T12:00:00.000Z");
+  it("says so only when the clean-up did it, and says when it stopped", () => {
+    expect(deletionSentence(null, now)).toContain("have not been deleted yet");
+    expect(deletionSentence("2026-12-31T03:17:00.000Z", now)).toBe(
+      "Older runs and logs were last deleted on 31 Dec 2026. Studio does this in its daily clean-up.",
+    );
+    expect(deletionSentence("2026-12-20T03:17:00.000Z", now)).toContain("on 20 Dec 2026, and not since");
+    expect(deletionSentence(undefined, now)).toBeNull();
+  });
+});
+
 describe("the retention settings, moved in unchanged", () => {
   beforeEach(() => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
@@ -56,6 +68,7 @@ describe("the retention settings, moved in unchanged", () => {
           additionalRedactKeys: ["ssn"],
           updatedAt: "",
           updatedBy: null,
+          oldDataDeletedAt: null,
         },
       }),
     );
@@ -74,6 +87,7 @@ describe("the retention settings, moved in unchanged", () => {
     render(<RetentionSection project="acme" />, { wrapper: withClient(newClient()) });
     await waitFor(() => expect((screen.getByTestId("retention-run-days-input") as HTMLInputElement).value).toBe("21"));
     expect((screen.getByTestId("retention-telemetry-days-input") as HTMLInputElement).value).toBe("5");
+    expect(screen.getByTestId("retention-deletion-state").textContent).toContain("have not been deleted yet");
     expect((screen.getByTestId("retention-redact-keys-input") as HTMLInputElement).value).toBe("ssn");
   });
 
@@ -243,11 +257,11 @@ describe("the Settings sections and the old History retention link (story 11.17)
     expect(redirectOf("/p/acme/history", { tab: "audit" })).toBeNull();
   });
 
-  it("the page's tabs are Project, Members, Data retention and Danger zone, and choosing one sets the section", async () => {
+  it("the page's tabs are Project, Members, Data retention, Danger zone and Organization, and choosing one sets the section", async () => {
     signInAs("owner");
     vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise<Response>(() => {}));
     render(<SettingsPage />, { wrapper: withClient(newClient()) });
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Project", "Members", "Data retention", "Danger zone"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Project", "Members", "Data retention", "Danger zone", "Organization"]);
     fireEvent.click(screen.getByRole("tab", { name: "Data retention" }));
     await waitFor(() => expect(useStudioStore.getState().view.settingsSection).toBe("retention"));
     expect(await screen.findByTestId("retention-settings-panel")).toBeTruthy();

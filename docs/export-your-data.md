@@ -2,7 +2,7 @@
 
 You can download what Studio keeps about you, and an owner can download what it keeps of an organization. Each is one JSON file. The file explains itself: it says what each part is, what is not in it and why, and whether it is complete.
 
-Studio's pages have no button for it yet. Sign in to Studio, then open the address in the same browser:
+For your own file, open the account menu, choose **Your account**, then **Download your data**. For an organization's file, choose the organization there, then **Download the organization**. You can also open the address in the same browser:
 
 | Address | What you get | Who |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ If you are the only member of an organization, everything the organization's fil
 - **Values of secrets, passwords, tokens and keys, and hints of them.** Only names. Studio does not show the values to anybody.
 - **Email addresses of other people.** Studio shows them to owners and admins on the members page. A file gets passed on, so there they are replaced by `(email address)`. This holds for the activity log, labels and account names too. Text in a blueprint stays as you wrote it, so look through it before you pass the file on.
 - **Network addresses of other people**, also in unreadable form.
-- **Runs, logs and test data.** They hold data of the people who use your app, and Studio deletes them after some days. You see them in Studio.
+- **Runs, logs and test data.** They hold data of the people who use your app. You see them in Studio. Test data goes by itself. Runs and logs go after the days set for the project, if whoever runs the Studio turned the [daily clean-up](running-a-studio.md#how-long-run-data-is-kept) on.
 - **What the people who run this Studio write down about a beta.** Ask them for it.
 - **Built files.** Studio makes them again from the blueprint.
 - **Your apps, their databases and their files.** They are in your own Cloudflare account, not in Studio. Export a database there, for example with `npx wrangler d1 export <name> --remote --output data.sql`.

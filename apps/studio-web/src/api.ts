@@ -186,7 +186,7 @@ export const acceptTerms = (version: string) => postOrThrow("/api/me/terms", { v
  * Starts the sign-in with GitHub and answers GitHub's address for it. GitHub sends the browser back to `redirect`, a path
  * of Studio (whose address is `origin`), or to the sign-in page with `?error=` when the sign-in was cancelled or refused.
  */
-export async function startGitHubSignIn(origin: string, redirect: string | undefined): Promise<string> {
+export async function startGitHubSignIn(origin: string, redirect: string | undefined, why?: string): Promise<string> {
   const res = await studioFetch("/api/auth/sign-in/social", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -194,7 +194,7 @@ export async function startGitHubSignIn(origin: string, redirect: string | undef
     body: JSON.stringify({
       provider: "github",
       callbackURL: `${origin}${redirect ?? "/"}`,
-      errorCallbackURL: `${origin}/sign-in${redirect ? `?${new URLSearchParams({ redirect })}` : ""}`,
+      errorCallbackURL: `${origin}/sign-in${redirect ? `?${new URLSearchParams({ redirect, ...(why ? { why } : {}) })}` : ""}`,
     }),
   });
   const body = (await res.json().catch(() => null)) as { url?: string; message?: string; error?: { message?: string } } | null;
@@ -3096,6 +3096,8 @@ export interface ProjectRetentionSettingsPayload {
   additionalRedactKeys: string[];
   updatedAt: string;
   updatedBy: string | null;
+  /** When the daily clean-up last deleted all old data of the project; null: never. Absent when Studio did not say. */
+  oldDataDeletedAt?: string | null;
 }
 
 export async function fetchProjectRetentionSettings(project: string): Promise<ProjectRetentionSettingsPayload> {

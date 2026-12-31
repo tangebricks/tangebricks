@@ -27,6 +27,11 @@ export function sessionExpired(): boolean {
   return expired;
 }
 
+/** The session ended because the account is deleted: the sign-in page must not offer to go back (deleted.ts). */
+export function forgetSessionExpiry(): void {
+  expired = false;
+}
+
 /**
  * A route answered 401. Checks the session (one check at a time; concurrent 401s share it) and ends it here when the
  * server confirms it is gone. Resolves once the check is done.

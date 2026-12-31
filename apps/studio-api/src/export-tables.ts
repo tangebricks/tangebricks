@@ -48,7 +48,8 @@ const ITS_PROJECT = "Each project has its own lists";
 const INTERNAL = "An internal id that nothing in the file refers to";
 const SECRET = "A secret, or what is needed to read or guess one";
 const FINGERPRINT = "A fingerprint Studio compares versions with; it says nothing by itself";
-const RUNS = "Data that went through your app, often about the people who use it. Studio deletes it after some days. See it under Runs, Logs and Health.";
+const RUNS =
+  "Data that went through your app, often about the people who use it. A Studio with the daily clean-up on deletes it after the days set for the project. See it under Runs, Logs and Health.";
 const BUILT = "Studio makes it again from the blueprint";
 const SHORT_LIVED = "Exists for some minutes while somebody signs in, and holds secrets of that sign-in";
 
@@ -485,6 +486,7 @@ export const EXPORT_TABLES: Readonly<Record<string, TableExport>> = {
       org_id: ITS_ORGANIZATION,
     },
   },
+  studio_data_sweeps: { leftOut: "Only when old runs and logs were last deleted. The page Data retention shows it" },
   px_runs: { leftOut: RUNS },
   px_step_events: { leftOut: RUNS },
   px_logs: { leftOut: RUNS },
