@@ -4,6 +4,7 @@ import { useCallback, useMemo } from "react";
 import { createStudioQueryClient } from "../api.ts";
 import { useStudioBootstrap } from "../App.tsx";
 import { ConfirmEmail } from "../components/confirm-email.tsx";
+import { AcceptTerms } from "../components/terms.tsx";
 import { Suspended, useSuspendedOrgsNotice } from "../components/suspended.tsx";
 import { CloudflareConnectHost } from "../shell/cloudflare-connect.tsx";
 import { NotFoundPage } from "../pages/not-found/index.tsx";
@@ -40,13 +41,14 @@ function StudioRoot() {
       [router],
     ),
   );
-  // Their own account is open to them with an unconfirmed address and a suspended organization too.
+  // Their own account is open to them with an unconfirmed address, a suspended organization and terms not accepted too.
   const ownAccount = useLocation({ select: (l) => l.pathname === "/account" });
   const leaving = useLeaving((s) => s.leaving !== null);
   const always = ownAccount || leaving;
   const confirmFirst = useStudioStore((s) => s.user?.confirmEmail === true);
   const suspendedPerson = useStudioStore((s) => Boolean(s.user?.suspended));
   const suspended = useStudioStore((s) => nothingLeft(s.user, s.orgs));
+  const acceptFirst = useStudioStore((s) => s.user?.acceptTerms !== undefined);
   useSuspendedOrgsNotice();
   return (
     <QueryClientProvider client={queryClient}>
@@ -54,6 +56,8 @@ function StudioRoot() {
         <ConfirmEmail />
       ) : suspended && (suspendedPerson || !always) ? (
         <Suspended />
+      ) : acceptFirst && !always ? (
+        <AcceptTerms />
       ) : (
         <>
           <Outlet />

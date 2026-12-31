@@ -82,6 +82,13 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     fix: "Sign in again when you have an invitation.",
   },
   EMAIL_NOT_VERIFIED: { sentence: "Your email address is not confirmed yet.", fix: "Reload the page and confirm it with the code we send you." },
+  TERMS_NOT_ACCEPTED: { sentence: "You haven't accepted the terms of this Studio yet.", fix: "Reload the page to read and accept them." },
+  TERMS_CHANGED: { sentence: "The terms have changed meanwhile.", fix: "Reload the page and read the new ones." },
+  TERMS_NOT_SET_UP: {
+    sentence: "This Studio takes no new accounts now: its terms or its privacy policy are not set up right.",
+    fix: "Ask the people who run it to correct that.",
+  },
+  INVALID_TERMS_REQUEST: BAD_REQUEST,
   SIGN_UP_EMAIL_NOT_SET: { sentence: "This Studio can't send email yet, so it can't confirm addresses.", fix: "Ask the people who run it to set that up." },
   INVALID_SIGN_UP_REQUEST: BAD_REQUEST,
   // Sign-in and sessions

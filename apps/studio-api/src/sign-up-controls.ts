@@ -12,8 +12,10 @@ import type { UsageLimitSettings } from "./usage-limits.ts";
 import { accountSuspended, addressDigest, addressRefused } from "./suspensions.ts";
 import type { SuspensionSettings } from "./suspensions.ts";
 import { orgSuspendedSql, personSuspendedSql } from "./suspension-sql.ts";
+import { TERMS_HEADER, TERMS_REFUSALS, recordAcceptance, termsOfSignUp, termsSettings } from "./terms.ts";
+import type { TermsSettings } from "./terms.ts";
 
-export interface SignUpSettings extends UsageLimitSettings, SuspensionSettings {
+export interface SignUpSettings extends UsageLimitSettings, SuspensionSettings, TermsSettings {
   /** "open" (or unset): anyone may sign up. "invite-only": only an invited address may, others join the waiting list. */
   PX_SIGN_UP_MODE?: string;
   /** "required": an address is confirmed before an account is made, and before an older account changes anything. */
@@ -204,6 +206,7 @@ export async function confirmEmailNote(env: Env, userId: string): Promise<{ conf
 export const signUpNeeds = (env: SignUpSettings) => ({
   ...(verifiedEmailRequired(env) ? { signUp: inviteOnly(env) ? "invite-only" : "code" } : {}),
   ...(botCheckOn(env) ? { botCheck: { siteKey: env.TURNSTILE_SITE_KEY ?? "", action: BOT_CHECK_ACTION } } : {}),
+  ...termsOfSignUp(env),
 });
 
 /** The Better Auth plugin that holds the rule. One per request, as Studio's Better Auth instance is. */
@@ -211,6 +214,9 @@ export function signUpGate(env: Env, origin: string) {
   const db = env.STUDIO_DB;
   /** The address whose code came with THIS request. */
   let proven: string | null = null;
+  const { state: termsState, terms } = termsSettings(env);
+  /** The version of the terms that was accepted with THIS request. */
+  let accepted: string | null = null;
 
   const mayCreate = async (user: { email: string; emailVerified?: boolean }) => {
     const email = normalizeEmail(user.email);
@@ -218,6 +224,7 @@ export function signUpGate(env: Env, origin: string) {
       // What Better Auth answers for such an address when it has an account, so the two cannot be told apart.
       throw new APIError(403, { code: "account_not_linked" });
     }
+    if (termsState === "wrong") throw refuse(TERMS_REFUSALS.wrong);
     // The switch, and an account of a suspended person that was deleted and is made again, in one read.
     const known = env.BETTER_AUTH_SECRET ? await addressDigest(env, email) : null;
     const no = await db
@@ -265,6 +272,11 @@ export function signUpGate(env: Env, origin: string) {
                     .bind(user.id, await addressDigest(env, user.email, "used"))
                     .run();
                 if (verifiedEmailRequired(env)) await db.prepare("DELETE FROM studio_sign_up_list WHERE email = ?").bind(normalizeEmail(user.email)).run();
+                // The account is there already. Without the row its person is asked at the next visit.
+                if (accepted)
+                  await recordAcceptance(db, user.id, accepted).catch((error: unknown) =>
+                    console.error("accepted terms not recorded:", error instanceof Error ? error.name : "unknown error"),
+                  );
               },
             },
           },
@@ -279,6 +291,10 @@ export function signUpGate(env: Env, origin: string) {
           matcher: (ctx: { path?: string }) => ctx.path === "/sign-up/email",
           handler: createAuthMiddleware(async (ctx) => {
             const headers = ctx.headers ?? new Headers();
+            // First of all: the same for every address, and it uses up no code. The page sends the version it showed.
+            if (termsState === "wrong") throw refuse(TERMS_REFUSALS.wrong);
+            if (terms && headers.get(TERMS_HEADER) !== terms.version) throw refuse(TERMS_REFUSALS.notAccepted);
+            accepted = terms?.version ?? null;
             if (verifiedEmailRequired(env)) {
               // Before Better Auth looks for the address: its answer says whether there is an account.
               const { email: address, password } = (ctx.body ?? {}) as { email?: unknown; password?: unknown };

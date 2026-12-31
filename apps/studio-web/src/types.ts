@@ -262,12 +262,22 @@ export interface RevisionSummary {
   inverseOps?: Array<Record<string, unknown>>;
 }
 
+/** The terms of the people who run this Studio, where they set them. */
+export interface StudioTerms {
+  url: string;
+  version: string;
+  leastAge?: number;
+  privacyUrl?: string;
+}
+
 export interface StudioUser {
   id: string;
   email: string;
   name: string;
   /** This Studio needs a confirmed address, and this one is not confirmed yet. */
   confirmEmail?: boolean;
+  /** They have not accepted these terms yet, so the server refuses their changes. */
+  acceptTerms?: StudioTerms;
   /** An operator suspended this person; `contact` says how to ask about it, if the Studio has that set. */
   suspended?: { contact: string | null };
   /** Their organizations that are suspended; `orgs` holds the others. */
