@@ -518,13 +518,14 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 14.7: multi-workspace 2.1.0 (a version bump) changes these two again.
       // Story 14.8: multi-workspace 2.2.0 (its migration 0003, which moves the later ones up by one) changes this and the entry.
       // Story 14.46: multi-workspace 3.0.0 (a version bump only, no migration) changes both again.
+      // Story 15.8: minor versions for the sub-path exports (version bumps only) change both again.
       // Story 14.47: credit-wallet 3.0.0 (its migration 0006 and its permissions) changes both; the export leaves the invites'
       // token out, which changes privacy.generated.ts here and in the app below.
-      "project.json": "8d47faf1acd52929bdcc6c810a542f790100b89dcfde8dd8b357f959ba8c0331",
+      "project.json": "e422a1373051340eb25122c0c9d95689e9ceae41585e8bc958f992ff680f400c",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 1.10: only the entry changed (the workspace-data purge, the suspension check and its app.use lines).
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "ac9f30efc19840915555c7cbe506a2214bff7184ec9f9ed4699409c926b54d78",
+      "src/index.ts": "add17d3556bd456059dfac6e147af6570198e0a3e4a8c39b043823de6d70edd7",
       // Story 6.9: credit-wallet's credit_paid_marks table changes the privacy manifest and the entry's purge.
       "src/privacy.generated.ts": "18d304dd57753d2a3fa24252ca8236475821f67f69790fec285ad46c41b830f8",
       "wrangler.jsonc": "51a896113879877ee510ccf716f7ae3f433798098a10c686b0c5b646ec250043",
@@ -561,17 +562,18 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 4.29: credit-wallet 2.1.2 and audit-trail 1.3.2 (D1 read retries) change them again, as above.
       // Story 14.8: multi-workspace 2.2.0 (its migration 0003, which moves the later ones up by one) changes this and the entry.
       // Story 14.46: multi-workspace 3.0.0 (a version bump only, no migration) changes both again.
+      // Story 15.8: minor versions for the sub-path exports (version bumps only) change both again.
       // Story 14.47: credit-wallet 3.0.0 (its migration 0006 and its permissions) changes both; the export leaves the invites'
       // token out, which changes privacy.generated.ts here and in the app below.
       // Story 14.50: dynamic-entities 1.2.0 (a version bump only) changes project.json and the entry's BUILD_SHA.
-      "project.json": "7287e6833fd76e76c45fe94eade591532ba8297ba042903ab9f4f3af0c429096",
+      "project.json": "5a5e02135545be6fefdec7ebed444ef33728ad1939b207f093109864cf8edb58",
       "src/entities.json": "5b153446783e693c0ada62b9c2626071e38f3e3e9bb047dd5a3a39c24179ba0a",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 1.10: only the entry changed (purge, including the declared entity's table, and the suspension check).
       // Story 4.17: the entity guards are mounted per entity of entities.json at start (a loop, not one line each).
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
       // Story 14.15: /readyz reads the columns of the entities' tables, so the entry of an app with entities changed.
-      "src/index.ts": "8afbef99f39946e82d4d0a9e9d177c30e57a1b2e8efd1c1783bc65a9378e544c",
+      "src/index.ts": "d0282eeb9cd08ac79beb0a7a5fcdaf76ef352dd110bc518cc78706c36f701773",
       "src/privacy.generated.ts": "a8e15d3528c73b11aa2ad3a721a1a5abe9a23b55c6d6cefcd56b639c4e7ebc7b",
       "wrangler.jsonc": "dce4f2410380b3d6191f87b3800b03e590155dbb167d2bd9a8364dce47c410c3",
     });
@@ -608,11 +610,12 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 4.29: audit-trail 1.3.2 (D1 read retries, a version bump) changes the same two again.
       // Story 14.8: multi-workspace 2.2.0 (its migration 0003, which moves the later ones up by one) changes this and the entry.
       // Story 14.46: multi-workspace 3.0.0 (a version bump only, no migration) changes both again.
-      "project.json": "0a6f48684d9d484afd2a0e8889c0eb4c6b239d1169f9ea9d890de045b78d60fe",
+      // Story 15.8: minor versions for the sub-path exports (version bumps only) change both again.
+      "project.json": "c5512b44ba37b8d66c8278fa3bc5dc6522c29b51b3c4ae72c56572f2503839a2",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 6.5: the scheduled handler's env types DB as D1Like (it was unknown), with its type-only import.
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "cb5398879257639d74e3030f6feef377dfea9b7f0cec5ba97b2e54fd231ae070",
+      "src/index.ts": "0b359f90ad311a351b949fa952ab73e286e384c26029baa0a989df376b9b69eb",
       "src/privacy.generated.ts": "d6a5c5ca60cf0d99689e9b432206ac2e776aaee32d2028593a515f151000a866",
       "wrangler.jsonc": "edfde60865bf4b0ebeb37ec86f0139ab5a7387e404e68579d299348abf065fa5",
     });
