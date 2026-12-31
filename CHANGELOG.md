@@ -158,7 +158,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Studio reads at most 1 MiB of a request before it knows who sends it.** The rest, up to 32 MiB, is read for a known sign-in or
   agent token; otherwise the answer is 401. Imports work as before.
 - **Studio no longer lists an issue that is none** for a project with a brick that leaves a column out of its privacy export
-  (llm-gateway, and now multi-workspace). The browser's catalog has no migrations to look the column up in.
+  (mcp-oauth, and now multi-workspace). The browser's catalog has no migrations to look the column up in.
 - **Studio: a saved key is used only for the address it was saved for.** This is about APIs you imported into a project. When
   such an API gets another address (another base URL, or one more allowed host), its steps stop with
   `CONNECTION_ADDRESS_CHANGED` before anything is sent. The message names both addresses; save the key again in Connections if

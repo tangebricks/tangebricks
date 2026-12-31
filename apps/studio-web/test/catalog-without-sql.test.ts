@@ -3,8 +3,8 @@ import { DEFAULT_CATALOG, computeStudioValidationIssues, createEmptyBlueprintSta
 
 // Story 14.15: the catalog in the browser has no migrations, so a rule about their columns can't be checked there.
 describe("a brick that leaves a column out of its privacy export", () => {
-  it.each(["multi-workspace", "llm-gateway"])("%s is no issue for it", (id) => {
-    const needed = ["core-auth", "multi-workspace"];
+  it.each(["multi-workspace", "mcp-oauth"])("%s is no issue for it", (id) => {
+    const needed = ["core-auth", "multi-workspace", "public-api-keys", "audit-trail"];
     const state = {
       ...createEmptyBlueprintState("no-sql"),
       bricks: [...new Set([...needed, id])].map((brick) => ({ id: brick, config: brick === "core-auth" ? { authProfile: "paid" } : {} })),
