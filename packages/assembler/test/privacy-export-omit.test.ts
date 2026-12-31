@@ -26,6 +26,8 @@ const OMITTED = [
   })),
   { table: "ai_generation_logs", column: "cost_micro", reason: expect.stringContaining("not about you or your workspace") },
 ];
+// Story 14.47: an export of the whole workspace lists its invites, without their token. One person's export has none.
+const INVITES = { table: "mw_invites", column: "token", reason: expect.stringContaining("only for the person it was sent to") };
 
 let ws = "";
 beforeEach(async () => {
@@ -45,7 +47,7 @@ beforeEach(async () => {
       .run();
 });
 
-function expectLogs(data: Record<string, unknown>, ids: string[]): void {
+function expectLogs(data: Record<string, unknown>, ids: string[], omitted: unknown[] = OMITTED): void {
   const rows = data.ai_generation_logs as Row[];
   expect(rows.map((r) => r.id).sort()).toEqual(ids);
   // Everything else about the call is still there.
@@ -53,7 +55,7 @@ function expectLogs(data: Record<string, unknown>, ids: string[]): void {
     expect(row).toMatchObject({ workspace_id: ws, model: "m", prompt_tokens: 12, cost_credits: 3 });
     expect(row).not.toHaveProperty("cost_micro");
   }
-  expect(data.$omitted_columns).toEqual(OMITTED);
+  expect(data.$omitted_columns).toEqual(omitted);
   expect(JSON.stringify(data)).not.toContain(String(COST));
 }
 
@@ -69,7 +71,7 @@ describe("columns left out of a privacy export (story 14.17)", () => {
   });
 
   test("a whole workspace's export has every AI call without it, and the stored rows keep it", async () => {
-    expectLogs(await privacy!.exportTenant(db, { workspaceId: ws }), ["log-a", "log-b"]);
+    expectLogs(await privacy!.exportTenant(db, { workspaceId: ws }), ["log-a", "log-b"], [...OMITTED, INVITES]);
     const stored = await db.prepare("SELECT cost_micro FROM ai_generation_logs").all<{ cost_micro: number }>();
     expect(stored.results.map((r) => r.cost_micro)).toEqual([COST, COST]);
   });

@@ -364,6 +364,7 @@ describe("story 2.2: the packed packages install outside the monorepo", () => {
       "@tangebricks/credit-wallet/migrations/0003_order_currency.sql",
       "@tangebricks/credit-wallet/migrations/0004_milli_credits.sql",
       "@tangebricks/credit-wallet/migrations/0005_paid_credits.sql",
+      "@tangebricks/credit-wallet/migrations/0006_ledger_by_user.sql",
       "@tangebricks/audit-trail/migrations/0001_audit_trail.sql",
       "@tangebricks/audit-trail/migrations/0002_capability_rows.sql",
       "@tangebricks/edge-traffic-armor/migrations/0001_edge_traffic_armor.sql",
