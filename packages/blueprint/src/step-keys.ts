@@ -128,7 +128,8 @@ function endedStepKeys(
     if (settled.has(key) || owners?.size !== 1 || !now || now.size < 2) continue;
     const [[workflowId, type]] = [...owners] as [[string, string]];
     // Put back with a step while the other step's key names its workflow: it was bound while two had the id, and used by none.
-    if (isBack(s.targetId) && before.secretRefs.some((k) => isSameKeySlot(k, { ...bare(s), workflowId }))) continue;
+    if (isBack(s.targetId) && lastBind(s) < addedAt(s.targetId, owners) && before.secretRefs.some((k) => isSameKeySlot(k, { ...bare(s), workflowId })))
+      continue;
     settled.add(key);
     const [old, current] = [before.secretRefs, after.secretRefs].map((refs) => refs.find((k) => isSameKeySlot(k, s)));
     const added = [...now.keys()].filter((id) => id !== workflowId);

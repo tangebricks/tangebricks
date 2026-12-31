@@ -148,6 +148,11 @@ describe("a key bound without its workflow", () => {
     const removal = commit(unused, [removeStep("wf_b", "send")]);
     const all = withEndedStepKeys(removal.state, removal.inverseOps, catalog, { idPrefix: "back", putsBack: () => true });
     expect(semanticHash(applyExact(removal.state, all))).toBe(semanticHash(unused));
+
+    // The same step added anew with a key is no undo: the key is for it.
+    const anew = [addStep("wf_b", "send"), bind("send", "sec_b")].map((op, i) => ({ opId: `anew-${i}`, ...op })) as unknown as Op[];
+    const state = applyExact(named, withEndedStepKeys(named, anew, catalog, { idPrefix: "anew-end", putsBack: () => true }));
+    expect([keyIn(state, "wf_a"), keyIn(state, "wf_b")]).toEqual(["sec_a", "sec_b"]);
   });
 
   test("is for the step that was there when it was bound", () => {
