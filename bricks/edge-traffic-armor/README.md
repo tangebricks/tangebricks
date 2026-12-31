@@ -82,6 +82,8 @@ See [Using bricks outside the monorepo](../../docs/using-bricks-outside-the-mono
   depend on both tarballs (`file:` paths) and override `@tangebricks/sdk` to the sdk tarball. Runtime dependencies:
   `@tangebricks/sdk`, `hono` and `zod`.
 - **TypeScript sources.** `exports` point at `src/index.ts`; bundle with wrangler or esbuild.
+- **Only the middleware.** `@tangebricks/edge-traffic-armor/middleware` has `trafficArmorMiddleware` without the routes. See
+  [Using part of a brick](../../docs/using-bricks-outside-the-monorepo.md#using-part-of-a-brick) for what you then check yourself.
 - **Mount.** The middleware alone needs no workspace guard; with `key: "user"` put it after your identity middleware.
   The `/armor/*` routes need multi-workspace's `workspaceMiddleware` (and `requireNotSuspended`) in front of them, as
   in audit-trail's README.

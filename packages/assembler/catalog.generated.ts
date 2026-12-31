@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "05320326d055e12a3bd4669824c1709c3e56d475cd60335a0e03a0aad75bdcc6",
+  "catalogVersion": "1ea5452d8bf4c351b3b0b67eb0879e1aabbe31d4b00e621a3e198c2890b46e18",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -95,7 +95,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "audit-trail",
-        "version": "1.3.2",
+        "version": "1.4.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2784,7 +2784,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "credit-wallet",
-        "version": "3.0.0",
+        "version": "3.1.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3810,7 +3810,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "edge-traffic-armor",
-        "version": "3.1.2",
+        "version": "3.2.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5585,7 +5585,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "multi-workspace",
-        "version": "3.0.0",
+        "version": "3.1.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [

@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.1.0 — the ledger without the routes (story 15.8)
+
+### Added
+
+- `@tangebricks/credit-wallet/service` exports `createWallet`, `walletCharger` and their types, without the HTTP routes and without Hono.
+  They are the same functions as in the main import. Nothing else changes: no migration, and the main import is as it was.
+
 ## 3.0.0 — who can read the whole credit history is a permission (story 14.47)
 
 ### Breaking

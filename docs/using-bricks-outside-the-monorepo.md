@@ -87,7 +87,7 @@ checks each tarball (every export subpath and bin is built output under `dist/` 
 files, fixtures, source maps, `.env` files or token-shaped strings; `publishConfig.access` public, repository, the
 Apache-2.0 licence, README, LICENSE and NOTICE), publishes a copy with `"private": false` (the only change) to a local
 Verdaccio in a temp folder (`@tangebricks/*` served only from what is published there, everything else proxied to
-npmjs) in dependency order, and in folders outside the repository installs three apps with plain `npm install`:
+npmjs) in dependency order, and in folders outside the repository installs four apps with plain `npm install`:
 
 - a small Worker on sdk, telemetry and credit-wallet, type-checked with `tsc --strict` (the installed `.d.ts` files
   included), built with `wrangler deploy --dry-run` and run locally on a D1 migrated with the migrations the installed
@@ -96,7 +96,9 @@ npmjs) in dependency order, and in folders outside the repository installs three
 - an app importing every export subpath of every listed package, type-checked with `tsc --strict`, where
   `npx tangebricks --help` from the installed cli exits 0;
 - the app the assembler makes from every production-tier brick, type-checked with `tsc --strict` and built with
-  `wrangler deploy --dry-run`.
+  `wrangler deploy --dry-run`;
+- an app with the two examples of [Using part of a brick](#using-part-of-a-brick), which imports bricks by sub-path only:
+  type-checked with `tsc --strict` and built once per example. No route file is in either build, and no Hono in the ledger's.
 
 Every `@tangebricks` file wrangler bundles must be under `node_modules/@tangebricks/<name>/dist/`. The cli installs and
 runs, but `tangebricks eject` still needs a checkout of this repository (it assembles the blueprint there; by default the
@@ -178,6 +180,128 @@ Hono context before any brick route runs, or mounts oidc-verify's `createOidcMid
 algorithms })` to do it from a bearer token. `workspaceMiddleware` then resolves the workspace from the
 `x-workspace-id` header and refuses callers who are not members. Emailed invites trust `user.email`, so set it only from
 a verified source.
+
+## Using part of a brick
+
+Four bricks have a part you can import without the rest. The import is the package name and the part:
+
+| Import | What it exports | Without |
+|---|---|---|
+| `@tangebricks/credit-wallet/service` | `createWallet`, `walletCharger` and their types: the ledger | the routes, setting and listing prices, balance import and workflow nodes |
+| `@tangebricks/multi-workspace/middleware` | `workspaceMiddleware`, `requireNotSuspended`, `requireWorkspaceId`, `getRequestContext`, `isAdminOrOwner` and their types | the workspace, invite and member routes |
+| `@tangebricks/audit-trail/service` | `AuditTrailService` and its types: record, list and export events | the routes, the middleware and the recorder other bricks use |
+| `@tangebricks/edge-traffic-armor/middleware` | `trafficArmorMiddleware` and its types | the routes for IP rules and incidents |
+
+- They are the same functions as in the main import, which stays as it is. You can use both in one app.
+- The names are stable: taking one away, or a name out of one, is a breaking change and needs a new major version of the brick.
+- A part imports no route module and no Hono at run time. `workspaceMiddleware` and `trafficArmorMiddleware` are Hono middleware, so your
+  app brings Hono itself.
+- TypeScript finds them with `"moduleResolution": "bundler"`, `"node16"` or `"nodenext"`.
+- `@tangebricks/integration-connections/client` is a browser client, not a part in this sense. Other bricks have the main import
+  only. If you need a part of one, open an issue and say what for.
+
+### Example: the wallet's ledger only
+
+An app that charges for work in a queue consumer needs no wallet routes:
+
+```ts
+// src/wallet-ledger.ts
+import { createWallet, walletCharger } from "@tangebricks/credit-wallet/service";
+import type { D1Like } from "@tangebricks/sdk";
+
+// Amounts are whole thousandths of a credit: 1000 is one credit.
+
+/** Call it when your app makes a workspace: the wallet starts with 10 credits. A second call changes nothing. */
+export async function openWallet(db: D1Like, workspaceId: string): Promise<void> {
+  await createWallet(db, undefined).openWallet(workspaceId, 10_000);
+}
+
+/**
+ * Called by your queue consumer when a render is finished. The message names only the job. Whose credits to take comes
+ * from your own row, written when a member you had checked started the job.
+ */
+export async function chargeRender(db: D1Like, jobId: string): Promise<"charged" | "no_job" | "no_credits"> {
+  const job = await db.prepare("SELECT workspace_id, user_id FROM render_jobs WHERE id = ?").bind(jobId).first<{ workspace_id: string; user_id: string }>();
+  if (!job) return "no_job";
+  // The key makes a retried message take the credits once.
+  const result = await walletCharger.debit(db, job.workspace_id, 1_500, `render:${jobId}`, "Render", job.user_id);
+  if (result.ok) return "charged";
+  if (result.code === "INSUFFICIENT_CREDITS") return "no_credits";
+  throw new Error(`render ${jobId} was not charged: ${result.code}`);
+}
+```
+
+### Example: the workspace middleware only
+
+An app with its own pages for workspaces and members still wants the check in front of its own routes:
+
+```ts
+// src/workspace-guard.ts
+import { Hono } from "hono";
+import type { MiddlewareHandler } from "hono";
+import { requireNotSuspended, requireWorkspaceId, workspaceMiddleware } from "@tangebricks/multi-workspace/middleware";
+import type { WorkspaceEnv } from "@tangebricks/multi-workspace/middleware";
+
+/** `identity` is yours: it verifies the session or token and sets `user` to `{ uid }`. */
+export function createApp(identity: MiddlewareHandler<WorkspaceEnv>): Hono<WorkspaceEnv> {
+  const app = new Hono<WorkspaceEnv>();
+  // The order matters: who is calling, then whether they are a member, then whether the workspace may work.
+  app.use("/v1/notes", identity, workspaceMiddleware, requireNotSuspended);
+
+  app.get("/v1/notes", async (c) => {
+    const workspace = requireWorkspaceId(c);
+    if ("failure" in workspace) return workspace.failure;
+    const { results } = await c.env.DB.prepare("SELECT id, text FROM notes WHERE workspace_id = ? ORDER BY id")
+      .bind(workspace.workspaceId)
+      .all<{ id: string; text: string }>();
+    return c.json({ notes: results });
+  });
+  return app;
+}
+```
+
+You write the rows the check reads: `mw_workspaces` (`id`, `name`, `owner_id`, `suspended`) and `mw_members` (`workspace_id`, `user_id`,
+`role`: `owner`, `admin` or `member`). Whoever can write `mw_members` decides who gets in: see "Members" below.
+
+### What you now do yourself
+
+The routes you leave out also hold checks. With a part, they are yours:
+
+- **The workspace.** The ledger and the audit service believe the workspace id you pass. Take it from `requireWorkspaceId(c)`
+  behind `workspaceMiddleware`, or from a row of your own as above. Never take it from a query, a body or a queue message that a
+  caller can write.
+- **Who may do it.** `createWallet`, `walletCharger` and `AuditTrailService` check no role and no suspension. By default the routes let
+  every member spend and read the audit log, and only owners and admins transfer credits or read the whole credit history. For your
+  own routes, `requirePermission` from `@tangebricks/sdk` also counts custom roles; `isAdminOrOwner` looks at the workspace role only.
+- **API keys.** `workspaceMiddleware` lets an API key in with the key's role. The routes refuse every key for transfers and for
+  managing workspaces, members and invites. Do the same with `refuseApiKeyCaller(c)` from `@tangebricks/sdk`.
+- **Idempotency keys.** Do not pass a key from a caller to the ledger as it is. Put a prefix of your own in front, as `render:` above.
+  Keys that start with `order:` or `plan-credits:` belong to payments: the routes refuse them, the ledger does not. A caller who takes
+  one can stop a paid order from being credited, or make a workspace count as one that has paid.
+- **Retries by another person.** A key answers whoever sends it again with the same amount: they get `ok` with `duplicate: true`, and
+  nothing is taken. When the key comes from a caller, use `deduct` or `transfer` of `createWallet` with `onlyOwnRetry: true`, as the routes
+  do. `walletCharger` has no such option: give it only keys your app makes, or put the verified user's id in the key.
+- **Prices.** `walletCharger.chargeAction` needs a price: pass `defaultCosts`, or set prices with `setActionCost` from the main import.
+- **Orders.** `getOrder` and `confirmOrder` find an order by its id alone, whatever its workspace. Call `getOrder` first, compare its
+  `userId` with your verified caller, and answer 404 when it differs. Only then call `confirmOrder`.
+- **Audit events.** `record` stores what you give it. Take `workspaceId`, `actorId`, `actorType` and `actorEmail` from the verified caller
+  and never spread a request body into it, or a member can write events in another person's name. Choose the `action` in your code:
+  the route refuses the reserved names (`platform.*`, `audit.*`, `mcp.*`), the service does not.
+- **Members.** If you write routes that change members, the caller's role alone is not enough. Keep the brick's rules: an
+  invite is for the caller's own role or a lower one, a caller changes or removes only people below their own role and gives them only
+  roles below it, and the last owner stays. They are under
+  [Routes](../bricks/multi-workspace/README.md#routes) in the brick's README. Or mount `createWorkspaceRoutes` from the main import.
+- **IP rules.** `trafficArmorMiddleware` reads the rules of the `workspace` variable, so mount it after `workspaceMiddleware`.
+  Before it, or without it, only the rate limit works.
+
+### What a part cannot do yet
+
+- **Tables.** Each brick's migrations still create all of its tables. The ledger alone also gets the tables for orders and
+  prices, and the middleware alone the one for invites. Apply all of the brick's migrations, now and after an update: the parts
+  are tested only with all of them.
+- **Size.** A part is smaller than its brick by what it leaves out (24 to 55 KB minified, 9 to 18 KB with gzip). The rest is
+  mostly zod, about 450 KB minified, which comes with `@tangebricks/sdk` and stays in the bundle.
+- **Install.** npm still installs the whole package, with Hono and zod.
 
 ## The proof
 

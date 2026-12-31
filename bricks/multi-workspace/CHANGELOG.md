@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.1.0 — the middleware without the routes (story 15.8)
+
+### Added
+
+- `@tangebricks/multi-workspace/middleware` exports `workspaceMiddleware`, `requireNotSuspended`, `requireWorkspaceId`,
+  `getRequestContext`, `isAdminOrOwner` and their types, without the workspace routes. They are the same functions as in the main
+  import. Nothing else changes: no migration, and the main import is as it was.
+
 ## 3.0.0 — an invite's token is for people at or above its role (story 14.46)
 
 ### Breaking

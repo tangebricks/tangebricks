@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.2.0 — the middleware without the routes (story 15.8)
+
+### Added
+
+- `@tangebricks/edge-traffic-armor/middleware` exports `trafficArmorMiddleware` and its types, without the routes for IP rules and
+  incidents. It is the same function as in the main import. Nothing else changes: no migration, and the main import is as it was.
+
 ## 3.1.2 — hono 4.13.28
 
 ### Security

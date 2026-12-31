@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "multi-workspace",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "trust": "first-party",
   "provides": [
     "workspace-context",

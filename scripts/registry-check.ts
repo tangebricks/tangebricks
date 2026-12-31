@@ -21,7 +21,9 @@
  * - an app importing every export subpath of every published package: strict `tsc`, and `npx tangebricks --help` from the
  *   installed command line exits 0;
  * - the app the assembler makes from every production-tier brick: strict `tsc` and `wrangler deploy --dry-run`, every
- *   brick bundled from its dist/.
+ *   brick bundled from its dist/;
+ * - an app that uses one part of a brick (story 15.8, scripts/lib/registry-parts.ts): strict `tsc`, and one
+ *   `wrangler deploy --dry-run` per part, with no route module in it.
  *
  * With --live (owner's test account, credentials from the environment only) the tracer app is then deployed to a
  * workers.dev preview, checked (401 without the secret, 200 and a zero balance with it) and torn down: see
@@ -79,6 +81,7 @@ import {
   verdaccioConfig,
 } from "./lib/registry-tracer.ts";
 import type { PackedManifest, TracerPackage } from "./lib/registry-tracer.ts";
+import { PARTS_BUILDS, PARTS_PACKAGES, partsAppFiles, partsBuildProblems, wholeBrickImports } from "./lib/registry-parts.ts";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const RESULT_FILE = "registry-tracer-result.json";
@@ -351,6 +354,36 @@ function npxOutput(args: string[], folder: string, work: string): { status: numb
   return { status: result.status, out: `${result.stdout ?? ""}${result.stderr ?? ""}${result.error ? result.error.message : ""}` };
 }
 
+/** Story 15.8: installs the app that uses one part of a brick. Run `checkPartsApp` once the registry has stopped. */
+export function installPartsApp(folder: string, registry: LocalRegistry, packages: readonly PackedPackage[], pins: Record<string, string>, work: string): void {
+  const files = partsAppFiles({
+    repoRoot,
+    versions: Object.fromEntries(packages.map((p) => [p.name, p.version])),
+    pins: { hono: pins.hono!, typescript: pins.typescript! },
+    wrangler: WRANGLER_VERSION,
+    workersTypes: WORKERS_TYPES_VERSION,
+  });
+  fail(wholeBrickImports(files), "the parts app's source");
+  installApp(folder, files, registry, work);
+}
+
+/** Type-checks the parts app and builds each part on its own. */
+export function checkPartsApp(folder: string, published: readonly string[], work: string): void {
+  fail(installProblems(folder, repoRoot, published, PARTS_PACKAGES), "the parts app's install");
+  run("npx", ["--no-install", "tsc", "--noEmit", "-p", "tsconfig.json"], folder, work);
+  // The guide says node16 and nodenext find the sub-paths too.
+  run("npx", ["--no-install", "tsc", "--noEmit", "-p", "tsconfig.json", "--module", "nodenext", "--moduleResolution", "nodenext"], folder, work);
+  const sizes = PARTS_BUILDS.map((part) => {
+    const metafile = `${part.outdir}/meta.json`;
+    run("npx", ["--no-install", "wrangler", "deploy", part.entry, "--dry-run", "--outdir", part.outdir, "--metafile", metafile], folder, work);
+    const meta = JSON.parse(readFileSync(join(folder, metafile), "utf8")) as { inputs?: Record<string, unknown> };
+    fail([...metafileProblems(meta, folder, repoRoot, [part.brick]), ...partsBuildProblems(meta, part)], "the parts app's build");
+    const code = readFileSync(join(folder, part.outdir, part.entry.replace(/^src\/(.+)\.ts$/, "$1.js")));
+    return `${part.brick} ${(code.length / 1024).toFixed(1)} KiB (gzip ${(gzipSync(code).length / 1024).toFixed(1)} KiB)`;
+  });
+  console.log(`parts app: imports bricks by sub-path only, passes tsc --strict and builds with no route module: ${sizes.join(", ")}`);
+}
+
 /** The dry run: everything but the live deploy. Leaves the built tracer app in `<work>/app`. */
 async function dryRun(work: string): Promise<{ folder: string; packages: PackedPackage[] }> {
   const list = publishList(repoRoot);
@@ -360,6 +393,7 @@ async function dryRun(work: string): Promise<{ folder: string; packages: PackedP
   const folder = join(work, "app");
   const allExports = join(work, "all-exports");
   const production = join(work, "production");
+  const parts = join(work, "parts");
   const tiers = readBrickTiers(repoRoot);
   const productionNames = productionBricks(tiers).map((id) => `@tangebricks/${id}`);
   try {
@@ -404,11 +438,14 @@ async function dryRun(work: string): Promise<{ folder: string; packages: PackedP
     });
     fail(app.problems, "the production-bricks app");
     installApp(production, app.files, registry, work);
+
+    // 4. One part of a brick, by its sub-path.
+    installPartsApp(parts, registry, packages, pins, work);
   } finally {
     await registry.stop();
   }
   // The registry's token is no use once it has stopped; each app keeps only the registry address.
-  for (const dir of [folder, allExports, production]) writeFileSync(join(dir, ".npmrc"), `registry=${registry.url}\n`);
+  for (const dir of [folder, allExports, production, parts]) writeFileSync(join(dir, ".npmrc"), `registry=${registry.url}\n`);
 
   // 1. The tracer app.
   fail(installProblems(folder, repoRoot, published, TRACER_PACKAGE_NAMES), "the tracer app's install");
@@ -478,9 +515,12 @@ async function dryRun(work: string): Promise<{ folder: string; packages: PackedP
     `production-bricks app: ${productionNames.length} bricks pass tsc --strict and wrangler deploy --dry-run; every bundled @tangebricks file is dist/; dist/index.js ${(productionCode.length / 1024).toFixed(1)} KiB (gzip ${(gzipSync(productionCode).length / 1024).toFixed(1)} KiB)`,
   );
 
+  // 4. The parts app.
+  checkPartsApp(parts, published, work);
+
   const code = readFileSync(bundle);
   console.log(
-    `registry check PASS: ${packages.length} packages published to a local registry and checked; three apps installed with npm outside the repository pass tsc --strict, and the tracer and production-bricks apps build with wrangler deploy --dry-run; tracer dist/index.js ${(code.length / 1024).toFixed(1)} KiB (gzip ${(gzipSync(code).length / 1024).toFixed(1)} KiB)`,
+    `registry check PASS: ${packages.length} packages published to a local registry and checked; four apps installed with npm outside the repository pass tsc --strict, and the tracer, production-bricks and parts apps build with wrangler deploy --dry-run; tracer dist/index.js ${(code.length / 1024).toFixed(1)} KiB (gzip ${(gzipSync(code).length / 1024).toFixed(1)} KiB)`,
   );
   return { folder, packages };
 }
