@@ -14,7 +14,18 @@ const repoRoot = join(OUT_DIR, "..");
 export function makeApp(name: string, authProfile: "free" | "paid"): string {
   const folder = join(OUT_DIR, name);
   const blueprint = JSON.parse(readFileSync(join(repoRoot, "presets", "b2b-workspace-app.blueprint.json"), "utf8")) as { bricks: unknown[] };
-  blueprint.bricks = blueprint.bricks.map((id) => (id === "core-auth" ? { id, config: { authProfile } } : id));
+  // outbound-webhooks and subscription-plans want the same address, so an app has one of them.
+  blueprint.bricks = blueprint.bricks.filter((id) => id !== "outbound-webhooks").map((id) => (id === "core-auth" ? { id, config: { authProfile } } : id));
+  blueprint.bricks.push({
+    id: "subscription-plans",
+    config: {
+      planCatalog: "free:0:month,pro:1900:month,basic:900:month,forever:9900:one_time",
+      paymentCurrency: "EUR",
+      paymentProvider: "stripe",
+      paymentEnvironment: "sandbox",
+      recurringSubscriptions: true,
+    },
+  });
   const made = planEject({ blueprint, catalog, repoRoot, date: "2026-12-31", mode: "registry" });
   if (!made.ok) throw new Error(made.errors.join("\n"));
   rmSync(folder, { recursive: true, force: true });

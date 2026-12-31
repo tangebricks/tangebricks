@@ -61,7 +61,7 @@ export async function ask<T>(call: Promise<ApiAnswer<T>>): Promise<ApiAnswer<T>>
 
 /** The session is over: signed out here or elsewhere, or expired. */
 export const isSignedOut = (status: number, error: ApiError): boolean =>
-  status === 401 && ["UNAUTHENTICATED", "INVALID_SESSION", "HTTP_401"].includes(error.code);
+  status === 401 && ["UNAUTHENTICATED", "UNAUTHORIZED", "INVALID_SESSION", "HTTP_401"].includes(error.code);
 
 /**
  * What went wrong, for a person. `own` has the screen's words for codes it expects. The app's own message is written for
