@@ -22,7 +22,7 @@
     "PX_CONN_KEY"
   ],
   "npmDependencies": {
-    "hono": "4.13.26",
+    "hono": "4.13.28",
     "zod": "4.6.7"
   },
   "settings": {
@@ -108,7 +108,17 @@
         "subject": "user",
         "userColumn": "user_id",
         "erase": "delete",
-        "export": true
+        "export": true,
+        "exportOmit": [
+          {
+            "column": "state",
+            "reason": "A value of a sign-in at a provider that is under way"
+          },
+          {
+            "column": "code_verifier",
+            "reason": "A secret of a sign-in at a provider that is under way"
+          }
+        ]
       }
     }
   }

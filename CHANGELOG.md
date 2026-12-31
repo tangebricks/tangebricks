@@ -78,6 +78,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A wider rule of a field reaches a table that is already deployed.** A new enum value or currency, a longer text, wider bounds
+  and a field that is not required any more used to stop at the app: the deploy succeeded and the database refused the row. The
+  deploy now copies the column's values into one with the wider rule; the plan shows it, and nothing is deleted. A stricter rule
+  counts for new values only, and the plan says that the rows that are there are not changed. See `docs/entities.md`.
+- **Moving a sandbox to Production is refused while the app uses the stub identity**, with the code and words of a promotion
+  (`PRODUCTION_IDENTITY_STUB_FORBIDDEN`), before anything is written. A move to Preview works as before.
+- **The workflow steps Create Entity Record and Send In-App Notification do what they say** (dynamic-entities 1.2.0,
+  in-app-notifications 3.2.0). In a deployed app they failed with `NOT_CONFIGURED`; the executors of the packages answered
+  "created" and "delivered" and stored nothing. Now they store the record or the notification as the brick's route does: with
+  the same checks, in the workspace of the run, and once per step of a run, also when the step is repeated.
+  - **Before you deploy**, look at the workflows that have these steps: their runs start to write rows and to notify people. No
+    person's permission is asked, because a run has no signed-in user.
+  - An app that runs workflows itself wires Create Entity Record with `createEntityRecordExecutor({ entities })`; the plain
+    `executeEntityCreateRecord` fails with `NOT_CONFIGURED`.
+  - The experimental step Run Sandboxed Script handed its input back as the output of a script. It now fails with
+    `NOT_CONFIGURED`. So does Batch without a database, where it counted jobs that were stored nowhere.
+- **After a move from the sandbox people can sign in.** The move now makes the secrets that Studio makes on a first deploy, such as
+  the session secret, for Preview and Production. Before, sign-in failed until Preview was deployed again and promoted. A
+  secret that somebody has to save stops the move before anything is written to your Cloudflare account, as it stops a deploy,
+  and an agent's approval lists what is made.
+- **`/readyz` answers 200 again after a field of a table changed**, once the table has the app's columns. It answered 503 for good,
+  because the table's first migration reads differently now. An app from `tangebricks eject` can also take over such a database.
+  Apps made before get this with their next deploy, or with an `upgrade` that brings a newer package.
 - **An app of 0.6 can be upgraded with the command alone.** `npx @tangebricks/cli@latest upgrade` stopped at core-auth 3.0.0,
   because it can use new secrets, for Microsoft and Apple. They are optional, so the command now only names them. In an app from
   `tangebricks eject` it also says to apply the migrations before you deploy. What changes for your users, and what
@@ -179,10 +202,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   step of an API first uses the connection, the app notes the API's address. If the app later calls that API at another address, the
   step fails with `CONNECTION_ADDRESS_CHANGED` and nothing is sent, until the workspace connects again. Existing connections keep working:
   the first use after the update notes the address the app has then. This matters for apps that give the brick a provider of their own.
-- **A privacy export leaves out what a brick keeps encrypted or as a hash:** the keys of connections (integration-connections,
-  webhook-gateway) and channels (omnichannel-outbound), and the hashes of API keys (public-api-keys), codes, SCIM tokens
-  (identity-federation) and client secrets (oauth-server 1.0.1). The rows are still in it, and it names each column with the reason. An app gets this with `upgrade`, which
-  rewrites `src/privacy.generated.ts`.
+- **A privacy export leaves out keys, tokens and codes, and what a brick keeps encrypted or as a hash:** the keys of connections
+  (integration-connections, webhook-gateway) and channels (omnichannel-outbound), the keys that sign webhooks (outbound-webhooks,
+  webhook-gateway), the secrets of sign-in connections (identity-federation), the hashes of API keys (public-api-keys), and the
+  tokens, codes and client secrets of oauth-server 1.0.1. The rows are still in it, and it names each column with the reason. An
+  app gets this with `upgrade`, which rewrites `src/privacy.generated.ts`.
 - **Studio reads at most 1 MiB of a request before it knows who sends it.** The rest, up to 32 MiB, is read for a known sign-in or
   agent token; otherwise the answer is 401. Imports work as before.
 - **Studio no longer lists an issue that is none** for a project with a brick that leaves a column out of its privacy export
@@ -672,10 +696,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **hono 4.13.26 and parse5 8.1.1.** Every brick, app and package that pins hono moves from 4.13.20 to 4.13.26
-  (GHSA-fchq-xxfc-3c5m, a path confusion in Hono's AWS Lambda adapters, which nothing here uses). Published bricks get a
-  patch version. New apps start on 4.13.26; in an existing app, the upgrade command raises the app's own `hono`
-  with its bricks. parse5, a development dependency through
+- **hono 4.13.28 and parse5 8.1.1.** Every brick, app and package that pins hono moves from 4.13.20 to 4.13.28, with Hono's
+  security fixes up to that version: its AWS Lambda adapters (GHSA-fchq-xxfc-3c5m), `app.mount()`, `validator()`, patterns in
+  route parameters and JSX streaming, none of which the bricks use. If your own routes use them, upgrade soon. A `HEAD`
+  request to a route that streams its answer now ends the stream at once. Published bricks get a patch version. New apps
+  start on 4.13.28; in an existing app, the upgrade command raises the app's own `hono` with its bricks. parse5, a
+  development dependency through
   jsdom, is held at 8.1.1 or later (GHSA-wp8c-jm64-5g84, a crash on malformed input).
 
 ## [0.6.0] - 2026-12-15

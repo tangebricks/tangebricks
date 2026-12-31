@@ -17,7 +17,7 @@
     "subscriptions"
   ],
   "npmDependencies": {
-    "hono": "4.13.26",
+    "hono": "4.13.28",
     "zod": "4.6.7"
   },
   "settings": {},
@@ -74,7 +74,13 @@
       "owh_endpoints": {
         "subject": "workspace",
         "erase": "delete",
-        "export": true
+        "export": true,
+        "exportOmit": [
+          {
+            "column": "secret",
+            "reason": "The key that signs the webhooks. Whoever has it can send webhooks in your name"
+          }
+        ]
       },
       "owh_deliveries": {
         "subject": "workspace",

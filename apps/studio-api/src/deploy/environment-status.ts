@@ -1,4 +1,5 @@
 // Issue #218: an environment as Studio shows it (blueprint hashes, deployment history, drift), moved from index.ts.
+import { usableBuild } from "./outdated-build.ts";
 import type { D1Like } from "@tangebricks/sdk";
 import { DEFAULT_CATALOG_VERSION, assemble, computeArtifactHashes } from "@tangebricks/assembler";
 import { catalogForState, computeBlueprintBuildHash, computeBlueprintCodeHash, computeBlueprintGraphHash, toAssemblerBlueprint } from "@tangebricks/blueprint";
@@ -33,19 +34,23 @@ export async function computeCurrentBlueprintArtifactHashes(
     };
   }
 
-  const cachedRow = await db
-    .prepare(
-      `SELECT build_hash, code_hash, graph_hash
+  const cachedRow = usableBuild(
+    await db
+      .prepare(
+        `SELECT build_hash, code_hash, graph_hash, bundle_code
        FROM builds
        WHERE project_id = ? AND revision = ? AND semantic_hash = ?
+       ORDER BY created_at DESC, rowid DESC
        LIMIT 1`,
-    )
-    .bind(project, current.revision, current.semanticHash)
-    .first<{
-      build_hash: string;
-      code_hash: string;
-      graph_hash: string;
-    }>();
+      )
+      .bind(project, current.revision, current.semanticHash)
+      .first<{
+        build_hash: string;
+        code_hash: string;
+        graph_hash: string;
+        bundle_code: string;
+      }>(),
+  );
 
   if (cachedRow) {
     return {

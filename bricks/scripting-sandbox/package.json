@@ -1,13 +1,13 @@
 {
   "name": "@tangebricks/scripting-sandbox",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "hono": "4.13.26",
+    "hono": "4.13.28",
     "zod": "4.6.7"
   },
   "peerDependencies": {
@@ -15,6 +15,6 @@
   },
   "devDependencies": {
     "@tangebricks/sdk": "workspace:*",
-    "vitest": "5.1.1"
+    "vitest": "5.1.2"
   }
 }

@@ -110,7 +110,7 @@ describe("the two-brick blueprint", () => {
     });
     expect(JSON.parse(result.files["package.json"]!)).toMatchObject({
       name: "invoice-flow",
-      dependencies: { "@tangebricks/credit-wallet": "workspace:*", "@tangebricks/multi-workspace": "workspace:*", hono: "4.13.26", zod: "4.6.7" },
+      dependencies: { "@tangebricks/credit-wallet": "workspace:*", "@tangebricks/multi-workspace": "workspace:*", hono: "4.13.28", zod: "4.6.7" },
     });
     expect(JSON.parse(result.files["project.json"]!).migrations).toHaveLength(10);
   });
@@ -503,7 +503,8 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       "openapi.json": "26bed83b67ab9ca5ed2b1280be9065a427e6100e4ff06fe6b7e819af01eb8231",
       // Story 6.15: the packages were renamed from @poc/* to @tangebricks/*, so the files that name them (package.json, the entry,
       // the privacy manifest and wrangler.jsonc, by their imports, dependencies and "Assembled by" headers) changed.
-      "package.json": "8ea6dfadea468e07f497e0a14cf83e1eb915b95b1a06b6f2a1043f93b7f09400",
+      // Story 15.5: hono 4.13.28 changes package.json alone, here and in the apps below.
+      "package.json": "08efe7a69c4c6adf1c4662262623855eca929c3d083e12995326eb858f448ac3",
       // Stories 2.9 and 2.11: credit-wallet 1.1.0, then 1.2.0 (version bumps) change project.json (which records brick
       // versions) and the entry (its BUILD_SHA).
       // Story 3.4: multi-workspace 2.0.0 (a version bump only; no permission resolver in this app) changes project.json
@@ -549,7 +550,7 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 15.11: openapi.json describes answers, errors, placeholders and the workspace header; every other file is as before.
       "openapi.json": "0ca6a2087cefb4b4888dfdb22f9990e13b8c1c17e8017e32f0bf049c4a474934",
       // Story 6.15: the package rename changed package.json, the entry, the privacy manifest and wrangler.jsonc, as above.
-      "package.json": "845157bdb349ab51fbb01ecc7428aaf5d1741500697ef0839c62b1b33c57f41e",
+      "package.json": "39ec401fec1c1b15d9dc41011db2c6b1e48b0f2dd8fd804efb1db2c9fa440458",
       // Story 2.11: credit-wallet 1.2.0 changes project.json and the entry (BUILD_SHA), as above.
       // Story 3.4: multi-workspace 2.0.0 and dynamic-entities 1.1.0 (version bumps only; no permission resolver in this
       // app) change project.json and the entry's BUILD_SHA.
@@ -562,13 +563,15 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 14.46: multi-workspace 3.0.0 (a version bump only, no migration) changes both again.
       // Story 14.47: credit-wallet 3.0.0 (its migration 0006 and its permissions) changes both; the export leaves the invites'
       // token out, which changes privacy.generated.ts here and in the app below.
-      "project.json": "345a5e8cd856e1052b26bb894112cabbd14da91d2ed55e97086f2cbc21284916",
+      // Story 14.50: dynamic-entities 1.2.0 (a version bump only) changes project.json and the entry's BUILD_SHA.
+      "project.json": "7287e6833fd76e76c45fe94eade591532ba8297ba042903ab9f4f3af0c429096",
       "src/entities.json": "5b153446783e693c0ada62b9c2626071e38f3e3e9bb047dd5a3a39c24179ba0a",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 1.10: only the entry changed (purge, including the declared entity's table, and the suspension check).
       // Story 4.17: the entity guards are mounted per entity of entities.json at start (a loop, not one line each).
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "64abd81bd9a1a1ad07d2d04aaa652610044557b3df03721c2b5ff3a7fc0d67e5",
+      // Story 14.15: /readyz reads the columns of the entities' tables, so the entry of an app with entities changed.
+      "src/index.ts": "8afbef99f39946e82d4d0a9e9d177c30e57a1b2e8efd1c1783bc65a9378e544c",
       "src/privacy.generated.ts": "a8e15d3528c73b11aa2ad3a721a1a5abe9a23b55c6d6cefcd56b639c4e7ebc7b",
       "wrangler.jsonc": "dce4f2410380b3d6191f87b3800b03e590155dbb167d2bd9a8364dce47c410c3",
     });
@@ -596,7 +599,7 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       "openapi.json": "fab7d2ae0ef033d11f1d58544d54f6ea16168c84a7868dee7c4a09a4d40a88bc",
       // Story 6.15: the @poc/* to @tangebricks/* package rename changed package.json, the entry, the privacy manifest and
       // wrangler.jsonc (their imports, dependencies and "Assembled by" headers).
-      "package.json": "6b111efa51bd88fbe97d89325d5988005446160b3ee5354624f2e772336ca4c4",
+      "package.json": "3d8224a4a5d2183f6c1e631b59b6a38d854dc2a04e8a142c2bca0041c12139ed",
       // Story 3.4: multi-workspace 2.0.0 and audit-trail 1.1.0 (version bumps only) change project.json and BUILD_SHA.
       // Story 3.8: audit-trail 1.2.0 (a version bump only: mcp.* joins the reserved actions; no public-api-keys here, so no
       // /mcp) changes project.json and the entry's BUILD_SHA again. Every other file is as before.

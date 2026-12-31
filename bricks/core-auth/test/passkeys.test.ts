@@ -168,7 +168,7 @@ describe("the relying party (story 6.18)", () => {
   test("the manifest: the migration, the global table, the dependency and a rate limit on each ceremony route", () => {
     expect(manifest.migrations).toContain("migrations/0002_passkeys.sql");
     expect(manifest.globalTables.map((t) => t.table)).toContain("passkey");
-    expect(manifest.npmDependencies["@better-auth/passkey"]).toBe("1.7.27");
+    expect(manifest.npmDependencies["@better-auth/passkey"]).toBe("1.7.32");
     for (const path of [
       "/auth/passkey/generate-authenticate-options",
       "/auth/passkey/verify-authentication",

@@ -17,6 +17,7 @@ import {
   secretDeclarations,
   upgradeAckKey,
   versionChangeKind,
+  withEntityReadiness,
 } from "@tangebricks/assembler";
 import type { BrickManifestFile, Catalog, ChangelogExcerptEntry, ProjectLock } from "@tangebricks/assembler";
 import { lintMigration } from "@tangebricks/assembler/migration-lint";
@@ -90,6 +91,8 @@ export interface UpgradePlan {
   hono: HonoPlan;
   /** The wiring merged into the app's own code, by file. */
   wiring: Record<string, WiringChange[]>;
+  /** The readiness check of src/index.ts gets the lines that read the entities' columns (story 14.15). */
+  readiness: boolean;
   /** Packages in the app that already do not fit each other, whatever moves. */
   misfits: string[];
   /** The app's own tables the wiring needs, as migrations it adds. */
@@ -173,11 +176,27 @@ function plainDeploy(script: string): { env: string | undefined } | undefined {
 }
 
 /** The manifest keys whose change needs something the command does not write (wrangler.jsonc, .dev.vars, who may do what). */
-const HELD_KEYS = ["bindings", "requires", "routePrefixes", "isolation", "nodes", "adapters"] as const;
+const HELD_KEYS = ["bindings", "requires", "routePrefixes", "isolation", "adapters"] as const;
 /** The keys whose change shows only in the generated sources, which app-wiring.ts brings to the new release. */
 const WIRED_KEYS = ["provides", "globalTables", "worker", "privacy", "workspaceData", "rateLimits"] as const;
 /** What a changed route leaves for the user: the command does not write the list of MCP tools. */
 const ROUTES_CHANGED = "its routes (and so the app's OpenAPI operations and MCP tools) changed; mcp-tools.json is not regenerated";
+
+const STEPS_CHANGED = "it changes how its workflow steps run; read its notes before you deploy workflows that use them";
+
+/**
+ * A brick's workflow steps without what only the engine reads from the package: whether a step is `idempotent` (so it may be
+ * retried), and a step's own use of the database or of a binding the brick already asks the app for. Anything else that
+ * changes in a step can need something from the app, and holds the brick back.
+ */
+function stepsTheAppMatches(manifest: Partial<BrickManifestFile>): unknown {
+  const asked: unknown = manifest.bindings;
+  const has = new Set(["DB", ...(Array.isArray(asked) ? (asked as string[]) : Object.keys(asked ?? {}))]);
+  return ((manifest.nodes ?? []) as unknown as Array<Record<string, unknown>>).map(({ idempotent: _, bindings, ...step }) => ({
+    ...step,
+    needs: ((bindings ?? []) as string[]).filter((name) => !has.has(name)),
+  }));
+}
 
 /**
  * A secret the new release can do without (`optional`) needs nothing from the app: it is only named. One it needs, one that
@@ -212,6 +231,10 @@ function manifestChanges(
   const followUps: string[] = [];
   const why = (key: string) => `its manifest changes ${key}, which the app's generated wiring has to match`;
   for (const key of HELD_KEYS) if (normal(before[key]) !== normal(after[key])) held.push(why(key));
+  if (normal(before.nodes) !== normal(after.nodes)) {
+    if (normal(stepsTheAppMatches(before)) !== normal(stepsTheAppMatches(after))) held.push(why("nodes"));
+    else followUps.push(STEPS_CHANGED);
+  }
   const secrets = secretChanges(before, after);
   if (secrets.held) held.push(why("secrets"));
   if (secrets.offered.length > 0) followUps.push(offeredSecrets(secrets.offered));
@@ -370,7 +393,9 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
   const { folder, registry } = input;
   const packageText = readFileSync(join(folder, UPGRADE_FILES.packageJson), "utf8");
   const lockText = readFileSync(join(folder, UPGRADE_FILES.lock), "utf8");
-  const entryText = readFileSync(join(folder, UPGRADE_FILES.entry), "utf8");
+  const entryAsIs = readFileSync(join(folder, UPGRADE_FILES.entry), "utf8");
+  // Story 14.15: no manifest carries the readiness check, so its new lines are put in first; the wiring is merged after.
+  const entryText = withEntityReadiness(entryAsIs);
   const pkg = JSON.parse(packageText) as HonoPackageJson;
   const lock = JSON.parse(lockText) as ProjectLock;
   const wrangler = existsSync(join(folder, "wrangler.jsonc")) ? readFileSync(join(folder, "wrangler.jsonc"), "utf8") : "";
@@ -600,7 +625,8 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
       plainDeploy: plainDeploy(pkg.scripts?.deploy ?? ""),
       envBlocks: Boolean(config.env && typeof config.env === "object" && "staging" in config.env && "production" in config.env),
       binding: config.d1_databases?.[0]?.binding,
-      files: upgradeFiles({ packageText, lockText, lock, entryText, migrations, moves, hono, wiring: chosen.wiring, wired: chosen.wired }),
+      readiness: applied.length > 0 && entryText !== entryAsIs,
+      files: upgradeFiles({ packageText, lockText, lock, entryText, entryAsIs, migrations, moves, hono, wiring: chosen.wiring, wired: chosen.wired }),
     },
   };
 }
@@ -684,9 +710,10 @@ function wiringPlanner(input: {
     installed ??= readInstalled();
     if (typeof installed.missing === "string")
       return { ok: false, assembled: false, problems: [`the wiring cannot be worked out: ${installed.missing} could not be read`] };
-    const files: Record<string, string> = { [UPGRADE_FILES.entry]: input.entryText };
+    const files: Record<string, string> = {};
     for (const path of [...WIRED_FILES, "openapi.json", "mcp-tools.json"])
       if (existsSync(join(folder, path))) files[path] = readFileSync(join(folder, path), "utf8");
+    files[UPGRADE_FILES.entry] = input.entryText;
     const old = installed as Record<string, BrickRelease>;
     const moving = Object.fromEntries(
       bricks.map((m) => {
@@ -786,7 +813,9 @@ function upgradeFiles(input: {
   packageText: string;
   lockText: string;
   lock: ProjectLock;
+  /** src/index.ts with the newest readiness check, and as the app has it. */
   entryText: string;
+  entryAsIs: string;
   migrations: ReadonlyArray<{ file: string }>;
   moves: readonly PackageMove[];
   hono: HonoPlan;
@@ -795,7 +824,10 @@ function upgradeFiles(input: {
 }): Record<string, string> {
   const applied = input.moves.filter((m) => m.status === "apply");
   if (applied.length === 0 && !input.hono.pin && !input.hono.override) return {};
-  const files: Record<string, string> = { ...input.wiring.files };
+  const files: Record<string, string> = {
+    ...(applied.length > 0 && input.entryText !== input.entryAsIs ? { [UPGRADE_FILES.entry]: input.entryText } : {}),
+    ...input.wiring.files,
+  };
   // package.json: only the pins and hono's override (its text otherwise as it is).
   let packageText = input.packageText;
   for (const m of applied) {

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "dynamic-entities",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "trust": "first-party",
   "provides": [
     "dynamic-entities"
@@ -13,7 +13,7 @@
   "migrations": [],
   "routePrefixes": [],
   "npmDependencies": {
-    "hono": "4.13.26",
+    "hono": "4.13.28",
     "zod": "4.6.7"
   },
   "settings": {},
@@ -72,9 +72,13 @@
         }
       ],
       "config": {},
+      "bindings": [
+        "DB"
+      ],
       "executor": "executeEntityCreateRecord",
       "durable": true,
-      "sideEffects": "write"
+      "sideEffects": "write",
+      "idempotent": true
     }
   ],
   "permissions": [

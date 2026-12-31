@@ -25,10 +25,12 @@ const OMITTED = [
     reason: expect.stringContaining("sign-in value"),
   })),
   { table: "ai_generation_logs", column: "cost_micro", reason: expect.stringContaining("not about you or your workspace") },
+  // Story 14.15: a sign-in at a provider that this person has begun.
+  ...["state", "code_verifier"].map((column) => ({ table: "int_oauth_states", column, reason: expect.stringContaining("under way") })),
 ];
 // Story 14.47: an export of the whole workspace lists its invites, without their token. One person's export has none.
 const INVITES = { table: "mw_invites", column: "token", reason: expect.stringContaining("only for the person it was sent to") };
-/** Story 14.15: what a workspace's rows keep encrypted or as a hash. */
+/** Story 14.15: the keys and secrets in a workspace's rows, also encrypted or as a hash. */
 const KEPT = [
   ["key_api_keys", "key_hash"],
   ["msg_channels", "credentials_ciphertext"],
@@ -36,8 +38,13 @@ const KEPT = [
   ["int_connections", "sealed_credentials"],
   ["px_connections", "ciphertext_b64"],
   ["px_connections", "iv_b64"],
+  ["owh_endpoints", "secret"],
+  ["wh_endpoints", "signing_secret"],
+  ["wh_endpoints", "previous_secret"],
+  ["wh_subscriptions", "signing_secret"],
 ].map(([table, column]) => ({ table, column, reason: expect.any(String) }));
 const SEALED = "sealed-value-of-the-connection";
+const SIGNING = "signing-key-of-the-endpoint";
 
 let ws = "";
 beforeEach(async () => {
@@ -82,11 +89,17 @@ describe("columns left out of a privacy export (story 14.17)", () => {
 
   test("a whole workspace's export has every AI call without it, and the stored rows keep it", async () => {
     await db.prepare("INSERT INTO int_connections (id, workspace_id, provider, sealed_credentials) VALUES ('c1', ?, 'github', ?)").bind(ws, SEALED).run();
+    await db
+      .prepare("INSERT INTO owh_endpoints (id, workspace_id, target_url, events_json, secret) VALUES ('e1', ?, 'https://hooks.example.test', '[]', ?)")
+      .bind(ws, SIGNING)
+      .run();
     const data = await privacy!.exportTenant(db, { workspaceId: ws });
     expectLogs(data, ["log-a", "log-b"], expect.arrayContaining([...OMITTED, ...KEPT, INVITES]));
     expect(data.$omitted_columns).toHaveLength(OMITTED.length + KEPT.length + 1);
     expect(data.int_connections).toMatchObject([{ id: "c1", provider: "github" }]);
     expect(JSON.stringify(data)).not.toContain(SEALED);
+    expect(data.owh_endpoints).toMatchObject([{ id: "e1", target_url: "https://hooks.example.test" }]);
+    expect(JSON.stringify(data)).not.toContain(SIGNING);
     const stored = await db.prepare("SELECT cost_micro FROM ai_generation_logs").all<{ cost_micro: number }>();
     expect(stored.results.map((r) => r.cost_micro)).toEqual([COST, COST]);
   });

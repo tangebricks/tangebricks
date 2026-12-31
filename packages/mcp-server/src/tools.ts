@@ -2929,6 +2929,7 @@ const deployPlan: Tool = {
             typeof body.d1 === "object" && body.d1 !== null && Array.isArray((body.d1 as { destructiveWarnings?: unknown[] }).destructiveWarnings)
               ? (body.d1 as { destructiveWarnings: unknown[] }).destructiveWarnings
               : [],
+          ...(Array.isArray((body.d1 as { notes?: unknown[] } | null | undefined)?.notes) ? { databaseNotes: (body.d1 as { notes: unknown[] }).notes } : {}),
           ...upgradesOf(body.upgrades),
         });
       }

@@ -48,6 +48,8 @@ export interface DeployPlan {
     pendingMigrations: string[];
     pendingMigrationSql: Record<string, string>;
     destructiveWarnings: DestructiveMigrationWarning[];
+    /** Story 14.51: what the person should know about the fields and the rows that are there; nothing to confirm. */
+    notes?: string[];
   };
   queues: Array<{
     queueName: string;

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "in-app-notifications",
-  "version": "3.1.2",
+  "version": "3.2.0",
   "trust": "first-party",
   "provides": [
     "notification-center"
@@ -19,7 +19,7 @@
     "notifications"
   ],
   "npmDependencies": {
-    "hono": "4.13.26",
+    "hono": "4.13.28",
     "zod": "4.6.7"
   },
   "settings": {},
@@ -52,9 +52,13 @@
         }
       ],
       "config": {},
+      "bindings": [
+        "DB"
+      ],
       "executor": "executeSendInAppNotification",
       "durable": true,
-      "sideEffects": "write"
+      "sideEffects": "write",
+      "idempotent": true
     }
   ],
   "workspaceData": {

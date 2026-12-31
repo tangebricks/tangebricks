@@ -1,11 +1,25 @@
 # Changelog
 
-## 3.1.2 — hono 4.13.26
+## 3.2.0 — the send step stores the notification (story 14.50); hono 4.13.28
+
+### Fixed
+
+- **`in-app-notifications.send` stores the notification.** The step answered `delivered: true` and stored nothing; in a
+  deployed app it failed with `NOT_CONFIGURED`. It now stores the notification on its input as `POST /notifications` does,
+  for a member of the run's workspace, once per step of a run. `userId`, `title` and `body` are required. Somebody who is
+  not a member is refused (`NOT_A_MEMBER`).
+  - **Before you deploy**, look at the workflows that have this step: their runs start to notify people.
+  - A run has no signed-in user, so `notifications.send` is not asked. See the README.
+
+### Added
+
+- `createSendInAppNotificationExecutor()`, which makes the step for an app that runs workflows itself.
 
 ### Security
 
-- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this
-  brick does not use; no code change. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises
+- hono 4.13.28 (from 4.13.20), with Hono's security fixes up to that version (AWS Lambda adapters, `app.mount()`,
+  `validator()`, patterns in route parameters, JSX streaming). This brick uses none of these; no code change. A `HEAD`
+  request to a route that streams its answer now ends the stream at once. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises
   the app's own `hono` in `package.json` with it.
 
 ## 3.1.1 — current copyright holders in NOTICE

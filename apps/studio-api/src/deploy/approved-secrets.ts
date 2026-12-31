@@ -38,8 +38,6 @@ export async function generateApprovedDeploySecrets(
   | { ok: true; ctx: Extract<Awaited<ReturnType<typeof buildEnvironmentPlanContext>>, { ok: true }> }
   | { ok: false; status: 409 | 422 | 500; error: { code: string; message: string; remediation?: string } }
 > {
-  const { appOptions } = deployContext;
-  const db = p.env.STUDIO_DB;
   if (p.envName !== "preview") {
     return {
       ok: false,
@@ -51,66 +49,10 @@ export async function generateApprovedDeploySecrets(
       },
     };
   }
-  await appOptions.deploy?.beforeGeneratedSecretBind?.({ project: p.project, envName: p.envName });
-  const stored = await storeGeneratedSecrets({
-    db,
-    vaultKey: vaultKeyOf(p.env),
-    orgId: p.orgId,
-    project: p.project,
-    actorId: p.caller.author.id,
-    secrets: p.secrets,
-  });
-  // A ref the approved blueprint already binds to the same brick and name (a re-imported blueprint carries the ref of the
-  // secret generated in its old project, with no vault row here) needs no bind: the blueprint must not move for it.
   const approvedRefs = p.approved.state.secretRefs ?? [];
-  const toBind = stored.filter(
-    (s) => !approvedRefs.some((r) => r.targetKind === "brick" && r.targetId === s.brick && r.secretName === s.name && r.ref === s.ref),
-  );
-  const doStatus =
-    toBind.length === 0
-      ? 200
-      : (
-          await getBlueprintStub(p.env, p.project).fetch("http://blueprint-do/ops", {
-            method: "POST",
-            headers: { "content-type": "application/json", "x-studio-caller-role": p.role },
-            body: JSON.stringify({
-              project: p.project,
-              orgId: p.orgId,
-              callerRole: p.role,
-              author: p.caller.author,
-              summary: `Studio: bind generated secret${toBind.length > 1 ? "s" : ""} ${toBind.map((s) => s.name).join(", ")} (approved preview deploy)`,
-              ops: toBind.map((s, i) => ({
-                opId: `bind-generated-${s.ref}-${Date.now()}-${i}`,
-                type: "bind_secret_ref",
-                targetKind: "brick",
-                targetId: s.brick,
-                secretName: s.name,
-                ref: s.ref,
-              })),
-            }),
-          })
-        ).status;
-  await recordStudioAuditLog(db, {
-    request: p.request,
-    orgId: p.orgId,
-    projectId: p.project,
-    actorType: p.caller.author.type,
-    actorId: p.caller.author.id,
-    action: "secret.generate",
-    status: doStatus === 200 ? "succeeded" : "failed",
-    targetRef: `${p.project}:${p.envName}`,
-    details: { envName: p.envName, secrets: stored.map((s) => ({ name: s.name, ref: s.ref, brick: s.brick, created: s.created })) },
-  });
-  if (doStatus !== 200) {
-    return {
-      ok: false,
-      status: 500,
-      error: {
-        code: "GENERATED_SECRET_BIND_FAILED",
-        message: `The generated secret${stored.length > 1 ? "s" : ""} ${stored.map((s) => s.name).join(", ")} could not be bound (HTTP ${doStatus}); nothing was deployed. Retry the deploy.`,
-      },
-    };
-  }
+  const made = await storeAndBindSecrets(p, approvedRefs, deployContext);
+  if (!made.ok) return made;
+  const { toBind } = made;
   const ctx = await buildEnvironmentPlanContext(
     {
       env: p.env,
@@ -158,4 +100,86 @@ export async function generateApprovedDeploySecrets(
   }
   const checked = await asShown({ shown: { buildHash: ctx.buildHash, migrations: p.approved.migrations } }, ctx);
   return checked.ok ? { ok: true, ctx: checked } : checked;
+}
+
+type SecretRefs = NonNullable<ProjectStatePayload["state"]["secretRefs"]>;
+
+/**
+ * Seals each secret in the vault (an existing row is reused), binds it to its brick in the blueprint and writes the audit row.
+ * `refs`: what the blueprint binds now. `leave`: a secret the blueprint is not changed for. Nothing here has a value.
+ */
+export async function storeAndBindSecrets(
+  p: {
+    env: StudioApiEnv;
+    project: string;
+    orgId: string;
+    envName: DeployEnvName;
+    request: Request;
+    role: string;
+    caller: StudioCaller;
+    secrets: ReadonlyArray<{ name: string; requiredByBrick: string }>;
+  },
+  refs: SecretRefs,
+  { appOptions }: DeployContext,
+  leave: (secret: { name: string; brick: string }) => boolean = () => false,
+) {
+  const db = p.env.STUDIO_DB;
+  await appOptions.deploy?.beforeGeneratedSecretBind?.({ project: p.project, envName: p.envName });
+  const stored = await storeGeneratedSecrets({
+    db,
+    vaultKey: vaultKeyOf(p.env),
+    orgId: p.orgId,
+    project: p.project,
+    actorId: p.caller.author.id,
+    secrets: p.secrets,
+  });
+  // A ref the blueprint already binds to the same brick and name (a re-imported blueprint carries the ref of the secret
+  // generated in its old project, with no vault row here) needs no bind: the blueprint must not move for it.
+  const toBind = stored.filter(
+    (s) => !leave(s) && !refs.some((r) => r.targetKind === "brick" && r.targetId === s.brick && r.secretName === s.name && r.ref === s.ref),
+  );
+  const doStatus =
+    toBind.length === 0
+      ? 200
+      : (
+          await getBlueprintStub(p.env, p.project).fetch("http://blueprint-do/ops", {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-studio-caller-role": p.role },
+            body: JSON.stringify({
+              project: p.project,
+              orgId: p.orgId,
+              callerRole: p.role,
+              author: p.caller.author,
+              summary: `Studio: bind generated secret${toBind.length > 1 ? "s" : ""} ${toBind.map((s) => s.name).join(", ")} (approved preview deploy)`,
+              ops: toBind.map((s, i) => ({
+                opId: `bind-generated-${s.ref}-${Date.now()}-${i}`,
+                type: "bind_secret_ref",
+                targetKind: "brick",
+                targetId: s.brick,
+                secretName: s.name,
+                ref: s.ref,
+              })),
+            }),
+          })
+        ).status;
+  await recordStudioAuditLog(db, {
+    request: p.request,
+    orgId: p.orgId,
+    projectId: p.project,
+    actorType: p.caller.author.type,
+    actorId: p.caller.author.id,
+    action: "secret.generate",
+    status: doStatus === 200 ? "succeeded" : "failed",
+    targetRef: `${p.project}:${p.envName}`,
+    details: { envName: p.envName, secrets: stored.map((s) => ({ name: s.name, ref: s.ref, brick: s.brick, created: s.created })) },
+  });
+  if (doStatus === 200) return { ok: true as const, stored, toBind };
+  return {
+    ok: false as const,
+    status: 500 as const,
+    error: {
+      code: "GENERATED_SECRET_BIND_FAILED",
+      message: `The generated secret${stored.length > 1 ? "s" : ""} ${stored.map((s) => s.name).join(", ")} could not be bound (HTTP ${doStatus}); nothing was deployed. Retry the deploy.`,
+    },
+  };
 }

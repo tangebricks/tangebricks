@@ -20,7 +20,7 @@
     "sso"
   ],
   "npmDependencies": {
-    "hono": "4.13.26",
+    "hono": "4.13.28",
     "zod": "4.6.7"
   },
   "settings": {},
@@ -65,6 +65,10 @@
         "erase": "delete",
         "export": true,
         "exportOmit": [
+          {
+            "column": "client_secret",
+            "reason": "The secret the app signs in to your identity provider with"
+          },
           {
             "column": "scim_token",
             "reason": "The value the app checks the token of your directory with. The token itself is not kept"

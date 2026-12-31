@@ -143,13 +143,15 @@ inputsHash, so moving them under `apps/` is a separate change. No package `src` 
   reference app in workerd. Test code, not in the brick's exports; the live drill script uses the same file.
 - `packages/deploy`: see the next section.
 
-## `packages/deploy` and credit-wallet
+## `packages/deploy` and the bricks whose steps it runs
 
-`packages/deploy/package.json` lists `@tangebricks/credit-wallet` in `dependencies`. The imports are:
+`packages/deploy/package.json` lists `@tangebricks/credit-wallet`, `@tangebricks/dynamic-entities` and
+`@tangebricks/in-app-notifications` in `dependencies`. The imports are:
 
 | File | Imports | What it is | Decision |
 |---|---|---|---|
 | `src/worker/catalog-bricks.ts` | `@tangebricks/credit-wallet` (package entry) | The deployed Worker's executors: `DEPLOY_PACKAGE_EXPORTS` wires the wallet's package exports so the catalog's `debit` action does the real D1 deduction (story 1.1). | **Allowed.** A declared package dependency through the entry point, which the rules allow. This is why the dependency exists. |
+| `src/worker/catalog-bricks.ts` | `@tangebricks/dynamic-entities`, `@tangebricks/in-app-notifications` (package entries) | The real `create_record` and `send` steps (story 14.50). | **Allowed**, for the same reason. |
 | `client/demo-entry.tsx`, `client/support/widget-driver.tsx` | `bricks/credit-wallet/client/CreditWidget.tsx`, `wallet-client.ts` | The H12 demo page and the widget driver. | **Narrow exception.** The client UI is not in the brick's `exports` (the tarball does not ship it), and both files are H12 glue files whose sha256 the recorded live run pinned (`GLUE_SCAN_FILES`). |
 | `client/live/H12.live.test.tsx`, `client/test/H12.rehearsal.test.tsx` | `bricks/credit-wallet/client/wallet-client.ts` | H12 live test and offline rehearsal. | **Narrow exception**, same reason. |
 | `client/support/rehearsal-world.ts` | `@tangebricks/credit-wallet` (was `bricks/credit-wallet/src/index.ts`); `bricks/credit-wallet/client/test/support/sqlite-d1.ts`; `bricks/multi-workspace/test/support/stub-identity.ts`; wallet and workspace migrations as `?raw` | The H12 offline rehearsal world. | The `src` import now goes through the package entry. The two test helpers are a **narrow exception** (test code, not exported). Migration reads are file reads. |

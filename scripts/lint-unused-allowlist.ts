@@ -85,13 +85,7 @@ export const UNUSED_ALLOWLIST: readonly UnusedAllowance[] = [
   {
     file: "package.json",
     kind: "devDependencies",
-    names: [
-      "@tangebricks/dynamic-entities",
-      "@tangebricks/gateway-adapters",
-      "@tangebricks/integration-connections",
-      "@tangebricks/studio-api",
-      "@tangebricks/studio-web",
-    ],
+    names: ["@tangebricks/gateway-adapters", "@tangebricks/integration-connections", "@tangebricks/studio-api", "@tangebricks/studio-web"],
     reason: REASON.rootWorkspaceLinks,
   },
   { file: "packages/blueprint/src/issues.ts", kind: "exports", names: ["missingSecretsRemediation"], reason: REASON.proofInput },

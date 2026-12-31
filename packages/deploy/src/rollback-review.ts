@@ -9,6 +9,7 @@
 // back to the bookmark taken before the migrations of the deployment being undone, and every write made since that
 // bookmark is lost. The loss window is stated in plain words before anything runs.
 import { splitStatements } from "@tangebricks/sdk";
+import { onlyWidens } from "./field-rules.ts";
 import { AppliedMigrationSet, migrationKey } from "./migration-key.ts";
 import { cleanSqlIdentifier } from "./migration-lint.ts";
 
@@ -142,7 +143,9 @@ export function reviewRollbackSchema(current: RollbackSchemaSide, target: Rollba
     }
     const createdHere = new Set<string>();
     let reason: string | null = null;
-    for (const stmt of splitStatements(sql)) {
+    const statements = splitStatements(sql);
+    // Story 14.51: a field's wider rule takes everything the older code writes.
+    for (const stmt of onlyWidens(name, statements) ? [] : statements) {
       reason = addsOwnField(name, stmt, fieldsAdded) ? null : additiveStatement(stmt, known, createdHere);
       if (reason) break;
     }

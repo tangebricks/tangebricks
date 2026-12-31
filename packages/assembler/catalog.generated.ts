@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "8ee1e8e5a6c108911d54df9be3e6077520ed945b8d3beb4d3fe762c63bfea7ba",
+  "catalogVersion": "6a3770cc279b2f35fb9e31c731450f2eec946c337b53a3c6d8cba212b681ef62",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -25,7 +25,7 @@ export const catalog: Catalog = {
           "mcp"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -112,7 +112,7 @@ export const catalog: Catalog = {
           "audit"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -219,7 +219,7 @@ export const catalog: Catalog = {
           "assets"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {
@@ -331,7 +331,7 @@ export const catalog: Catalog = {
           "checkout"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {
@@ -1117,9 +1117,9 @@ export const catalog: Catalog = {
           "auth"
         ],
         "npmDependencies": {
-          "@better-auth/passkey": "1.7.27",
-          "better-auth": "1.7.27",
-          "hono": "4.13.26",
+          "@better-auth/passkey": "1.7.32",
+          "better-auth": "1.7.32",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {
@@ -2806,7 +2806,7 @@ export const catalog: Catalog = {
           "payments"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {
@@ -3239,7 +3239,7 @@ export const catalog: Catalog = {
           "schedules"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {
@@ -3338,7 +3338,7 @@ export const catalog: Catalog = {
           "domains"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -3407,7 +3407,7 @@ export const catalog: Catalog = {
           "privacy"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -3505,7 +3505,7 @@ export const catalog: Catalog = {
           "docs"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -3597,7 +3597,7 @@ export const catalog: Catalog = {
           "documents"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -3665,7 +3665,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "dynamic-entities",
-        "version": "1.1.2",
+        "version": "1.2.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3677,7 +3677,7 @@ export const catalog: Catalog = {
         "migrations": [],
         "routePrefixes": [],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -3721,9 +3721,13 @@ export const catalog: Catalog = {
               }
             ],
             "config": {},
+            "bindings": [
+              "DB"
+            ],
             "executor": "executeEntityCreateRecord",
             "durable": true,
-            "sideEffects": "write"
+            "sideEffects": "write",
+            "idempotent": true
           }
         ],
         "ui": {
@@ -3823,7 +3827,7 @@ export const catalog: Catalog = {
           "armor"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -3996,7 +4000,7 @@ export const catalog: Catalog = {
           "flags"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {
@@ -4089,7 +4093,7 @@ export const catalog: Catalog = {
           "sso"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -4109,6 +4113,10 @@ export const catalog: Catalog = {
               "erase": "delete",
               "export": true,
               "exportOmit": [
+                {
+                  "column": "client_secret",
+                  "reason": "The secret the app signs in to your identity provider with"
+                },
                 {
                   "column": "scim_token",
                   "reason": "The value the app checks the token of your directory with. The token itself is not kept"
@@ -4166,7 +4174,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "in-app-notifications",
-        "version": "3.1.2",
+        "version": "3.2.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4184,7 +4192,7 @@ export const catalog: Catalog = {
           "notifications"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -4210,9 +4218,13 @@ export const catalog: Catalog = {
               }
             ],
             "config": {},
+            "bindings": [
+              "DB"
+            ],
             "executor": "executeSendInAppNotification",
             "durable": true,
-            "sideEffects": "write"
+            "sideEffects": "write",
+            "idempotent": true
           }
         ],
         "ui": {
@@ -4422,7 +4434,7 @@ export const catalog: Catalog = {
           "connect"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {
@@ -4475,7 +4487,17 @@ export const catalog: Catalog = {
               "subject": "user",
               "userColumn": "user_id",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "state",
+                  "reason": "A value of a sign-in at a provider that is under way"
+                },
+                {
+                  "column": "code_verifier",
+                  "reason": "A secret of a sign-in at a provider that is under way"
+                }
+              ]
             }
           }
         },
@@ -4542,7 +4564,7 @@ export const catalog: Catalog = {
           "chat"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -4632,7 +4654,7 @@ export const catalog: Catalog = {
           "ai"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {
@@ -4915,7 +4937,7 @@ export const catalog: Catalog = {
           "marketplace"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -5077,7 +5099,7 @@ export const catalog: Catalog = {
           "mcp-oauth"
         ],
         "npmDependencies": {
-          "hono": "4.13.26"
+          "hono": "4.13.28"
         },
         "settings": {
           "signInPath": {
@@ -5355,7 +5377,7 @@ export const catalog: Catalog = {
           "usage"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -5580,7 +5602,7 @@ export const catalog: Catalog = {
           "workspaces"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -6586,7 +6608,7 @@ export const catalog: Catalog = {
           "oauth"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -6629,12 +6651,28 @@ export const catalog: Catalog = {
             "oauth_auth_codes": {
               "subject": "workspace",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "code",
+                  "reason": "A code that gives access until it is used or ends"
+                }
+              ]
             },
             "oauth_tokens": {
               "subject": "workspace",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "access_token",
+                  "reason": "A token that gives access until it ends"
+                },
+                {
+                  "column": "refresh_token",
+                  "reason": "A token that gives access until it ends"
+                }
+              ]
             }
           }
         },
@@ -6676,7 +6714,7 @@ export const catalog: Catalog = {
         "migrations": [],
         "routePrefixes": [],
         "npmDependencies": {
-          "hono": "4.13.26"
+          "hono": "4.13.28"
         },
         "settings": {
           "issuer": {
@@ -6805,7 +6843,7 @@ export const catalog: Catalog = {
           "message-outbox"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {
@@ -7057,7 +7095,7 @@ export const catalog: Catalog = {
           "subscriptions"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -7081,7 +7119,13 @@ export const catalog: Catalog = {
             "owh_endpoints": {
               "subject": "workspace",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "secret",
+                  "reason": "The key that signs the webhooks. Whoever has it can send webhooks in your name"
+                }
+              ]
             },
             "owh_deliveries": {
               "subject": "workspace",
@@ -7152,7 +7196,7 @@ export const catalog: Catalog = {
           "platform"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {
@@ -7506,7 +7550,7 @@ export const catalog: Catalog = {
           "analytics"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -7589,7 +7633,7 @@ export const catalog: Catalog = {
           "api-keys"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -8112,7 +8156,7 @@ export const catalog: Catalog = {
           "jobs"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -8205,7 +8249,7 @@ export const catalog: Catalog = {
           "policies"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {
@@ -8734,7 +8778,7 @@ export const catalog: Catalog = {
           "presence"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -8823,7 +8867,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "scripting-sandbox",
-        "version": "0.1.0",
+        "version": "0.1.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -8839,7 +8883,7 @@ export const catalog: Catalog = {
           "scripts"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -8948,7 +8992,7 @@ export const catalog: Catalog = {
           "search"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -9026,7 +9070,7 @@ export const catalog: Catalog = {
           "subscriptions"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {
@@ -10769,7 +10813,7 @@ export const catalog: Catalog = {
           "tabular"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -10848,7 +10892,7 @@ export const catalog: Catalog = {
           "threads"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -10927,7 +10971,7 @@ export const catalog: Catalog = {
           "onboarding"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -11007,7 +11051,7 @@ export const catalog: Catalog = {
           "users"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -11066,7 +11110,7 @@ export const catalog: Catalog = {
           "vectors"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -11145,7 +11189,7 @@ export const catalog: Catalog = {
           "webhooks"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {
@@ -11213,7 +11257,17 @@ export const catalog: Catalog = {
             "wh_endpoints": {
               "subject": "workspace",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "signing_secret",
+                  "reason": "The key that signs the webhooks. Whoever has it can send webhooks in your name"
+                },
+                {
+                  "column": "previous_secret",
+                  "reason": "The signing key from before the last change, which can still be in use"
+                }
+              ]
             },
             "wh_deliveries": {
               "subject": "workspace",
@@ -11223,7 +11277,13 @@ export const catalog: Catalog = {
             "wh_subscriptions": {
               "subject": "workspace",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "signing_secret",
+                  "reason": "The key the app checks incoming webhooks with"
+                }
+              ]
             },
             "px_webhook_deliveries": {
               "subject": "workspace",
@@ -11324,7 +11384,7 @@ export const catalog: Catalog = {
           "runs"
         ],
         "npmDependencies": {
-          "hono": "4.13.26",
+          "hono": "4.13.28",
           "zod": "4.6.7"
         },
         "settings": {},

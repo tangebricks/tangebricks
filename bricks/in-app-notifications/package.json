@@ -1,6 +1,6 @@
 {
   "name": "@tangebricks/in-app-notifications",
-  "version": "3.1.2",
+  "version": "3.2.0",
   "private": true,
   "license": "Apache-2.0",
   "repository": {
@@ -37,7 +37,7 @@
     "prepack": "pnpm run build"
   },
   "dependencies": {
-    "hono": "4.13.26",
+    "hono": "4.13.28",
     "zod": "4.6.7"
   },
   "peerDependencies": {
@@ -46,6 +46,6 @@
   "devDependencies": {
     "@tangebricks/harness": "workspace:*",
     "@tangebricks/sdk": "workspace:*",
-    "vitest": "5.1.1"
+    "vitest": "5.1.2"
   }
 }
