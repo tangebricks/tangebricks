@@ -48,7 +48,8 @@ describe("the project the setup step wrote", () => {
       "migrations/0006_credit-wallet__0003_order_currency.sql", // story 2.3: credit-wallet's order currency
       "migrations/0007_credit-wallet__0004_milli_credits.sql", // story 2.5: credit-wallet's milli-credits
       "migrations/0008_credit-wallet__0005_paid_credits.sql", // story 6.9: credit-wallet's paid marker
-      "migrations/0009_shell__px_rate_limits.sql", // story 0.21: credit-wallet declares rate limits
+      "migrations/0009_credit-wallet__0006_ledger_by_user.sql", // story 14.47: a person's own entries
+      "migrations/0010_shell__px_rate_limits.sql", // story 0.21: credit-wallet declares rate limits
       "openapi.json",
       "package.json",
       "project.json",

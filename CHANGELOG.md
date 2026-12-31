@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- **credit-wallet 3.0.0: who can read the whole credit history is now a permission.** Owners and admins have it; a member gets
+  their own entries from `GET /wallet/history`. Every member still sees the balance and the prices, spends credits and starts
+  a top-up.
+  - **To keep the whole history for members**, give their custom role in rbac-policy the permission
+    `credit-wallet/ledger.read`. An API key follows its own role: a `member` key reads the entries that key made.
+  - Migration 0006 adds an index; no data changes.
+- **marketplace-splits 3.0.0: who can read vendors' terms, balances and payouts is now a permission.** Owners and admins have
+  it; members no longer read them. The brick's README shows how an app gives a seller their own numbers.
+- **A privacy export no longer holds the token of an invite.** It still lists the invites, and says which column it left out.
+  An app gets this when it upgrades multi-workspace to 3.0.0: `upgrade` rewrites `src/privacy.generated.ts`. If you changed that
+  file yourself, merge the difference `upgrade` shows.
 - **checkout-gateway 2.0.0: who can read invoices is now a permission.** Owners and admins have it; members no longer read the
   workspace's invoices, or payment sessions that somebody else started. A person still reads the sessions they started, and
   every member can still start a payment.

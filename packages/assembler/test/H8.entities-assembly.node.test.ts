@@ -39,9 +39,10 @@ describe("a blueprint that declares entities", () => {
       "migrations/0006_credit-wallet__0003_order_currency.sql",
       "migrations/0007_credit-wallet__0004_milli_credits.sql",
       "migrations/0008_credit-wallet__0005_paid_credits.sql", // story 6.9: credit-wallet's paid marker
-      "migrations/0009_entity__invoices.sql",
+      "migrations/0009_credit-wallet__0006_ledger_by_user.sql", // story 14.47: a person's own entries
+      "migrations/0010_entity__invoices.sql",
       // Story 0.21: credit-wallet's rate limits bring the shared limiter's table, after every brick and entity table.
-      "migrations/0010_shell__px_rate_limits.sql",
+      "migrations/0011_shell__px_rate_limits.sql",
       "openapi.json",
       "package.json",
       "project.json",
@@ -65,7 +66,7 @@ describe("a blueprint that declares entities", () => {
   test("the table's migration is exactly what the shared contract generates, and comes after every brick's", () => {
     const parsed = parseEntities(INVOICE_FLOW_BLUEPRINT.entities);
     if (!parsed.ok) throw new Error("declaration should parse");
-    expect(result.files["migrations/0009_entity__invoices.sql"]).toBe(entityDdl(parsed.entities[0]!));
+    expect(result.files["migrations/0010_entity__invoices.sql"]).toBe(entityDdl(parsed.entities[0]!));
   });
 
   test("the entry reads the declaration as data and mounts the guard in front of the entity's routes", () => {
@@ -102,14 +103,14 @@ describe("a blueprint that declares entities", () => {
     expect(
       Object.keys(both.files)
         .filter((f) => f.startsWith("migrations/"))
-        .slice(8), // story 14.8: multi-workspace's 0003 comes before them
-    ).toEqual(["migrations/0009_entity__invoices.sql", "migrations/0010_entity__widgets.sql", "migrations/0011_shell__px_rate_limits.sql"]);
+        .slice(9), // story 14.8: multi-workspace's 0003, and story 14.47: credit-wallet's 0006, come before them
+    ).toEqual(["migrations/0010_entity__invoices.sql", "migrations/0011_entity__widgets.sql", "migrations/0012_shell__px_rate_limits.sql"]);
     // Story 4.17: the entry mounts the guards over entities.json, which lists both in name order.
     expect((JSON.parse(both.files["src/entities.json"]!) as Array<{ name: string }>).map((e) => e.name)).toEqual(["invoices", "widgets"]);
     expect(both.files["src/index.ts"]).toContain(
       'for (const entity of entities) app.use("/api/{entity}".replaceAll("{entity}", entity.name), workspaceMiddleware);',
     );
-    expect(both.files["migrations/0010_entity__widgets.sql"]).toContain('"done" INTEGER CHECK ("done" IN (0, 1))');
+    expect(both.files["migrations/0011_entity__widgets.sql"]).toContain('"done" INTEGER CHECK ("done" IN (0, 1))');
   });
 });
 

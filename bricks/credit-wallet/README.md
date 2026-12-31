@@ -64,6 +64,22 @@ See [Using bricks outside the monorepo](../../docs/using-bricks-outside-the-mono
 - **Identity.** The brick authenticates no one. Your identity middleware sets `user` (`{ uid }`), and the workspace
   guard sets `workspace` and `ctx`; a route reached without them answers 401 or 400.
 
+## Who can do what (story 14.47)
+
+| Permission | Route | By default |
+| --- | --- | --- |
+| none | `GET /wallet` (the balance), `GET /wallet/costs` (the prices) | every member |
+| `ledger.read` | `GET /wallet/history`, all entries | owner, admin |
+| `credits.spend` | `POST /wallet/deduct`, `POST /wallet/charge` | every member |
+| `topups.create` | `POST /payments/create-order` | every member |
+| `credits.transfer` | `POST /wallet/transfer` (never an API key) | owner, admin |
+| `costs.manage` | `PUT` and `DELETE /wallet/costs/:action` | owner, admin |
+
+Without `ledger.read` a person gets the entries whose `userId` is theirs, and the answer says `scope: "own"` instead of
+`"workspace"`. An API key, or a connected AI client, gets the entries it made itself. With rbac-policy, give another role a
+permission with the resource `credit-wallet/<name>` and its action, for example `credit-wallet/ledger` with `read`. A grant
+adds; it cannot take spending away from members.
+
 ## Payments (story 2.3)
 
 - **Currency.** `currency` (route option; the assembler fills it from the `paymentCurrency` setting) is the ISO 4217
