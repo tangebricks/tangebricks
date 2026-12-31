@@ -46,7 +46,8 @@ import { DEPLOYMENT_OF_PROJECT_ORG, refuseConnectingProject } from "./project-or
 import { findRestorePoint } from "./restore-points.ts";
 import { openVaultValue } from "./root-keys.ts";
 import { environmentChangedMeanwhile, recordDeploymentStep, recordOnEnvironment, sandboxNotSaved, saveRevert } from "./unrecorded-deployment.ts";
-import { createEnvironmentRepairRoutes, readEnvironmentsAndRepair } from "./routes/environment-repair.ts";
+import { readEnvironmentsAndRepair } from "./misrecorded-environments.ts";
+import { createEnvironmentRepairRoutes } from "./routes/environment-repair.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes, withoutAccountNames } from "./routes/cloudflare-token-connect.ts";
 import { createCloudflareSignInRoutes } from "./routes/cloudflare-sign-in.ts";
