@@ -52,6 +52,12 @@ function setIdentity(c: Context<AuthAppEnv>, user: AuthUser, session: AuthSessio
   c.set(SECOND_FACTOR_VAR as never, secondFactor as never);
 }
 
+/**
+ * Story 15.12: a page can say which user it shows. A browser has one session for all its tabs, so another tab can have
+ * signed in somebody else since; the request is then refused before any route runs, instead of acting for that person.
+ */
+const EXPECTED_USER_HEADER = "x-expected-user";
+
 /** core-auth's own endpoints, as the assembled app mounts them (`/api/auth/...`). */
 const AUTH_ENDPOINT = /^\/api\/auth\//;
 
@@ -64,6 +70,9 @@ const AUTH_ENDPOINT = /^\/api\/auth\//;
 export const sessionMiddleware: MiddlewareHandler<AuthAppEnv> = async (c, next) => {
   const { user, session, presentedCredentials } = await resolveAuthSession(c.env, c.req.raw);
   if (user && session) {
+    const expected = c.req.header(EXPECTED_USER_HEADER);
+    if (expected !== undefined && expected !== user.id)
+      return c.json({ error: { code: "OTHER_USER", message: "another user is signed in than the one this request is for" } }, 409);
     setIdentity(c, user, session);
     await next();
     return;

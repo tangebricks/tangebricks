@@ -6,6 +6,8 @@ with it, and TypeScript checks the path, the input and what you read from the an
 - `client/api.ts`: the client. It needs only `fetch` and has no dependency. It is yours to edit.
 - `client/api.types.ts`: the types, written from the app's `openapi.json`. Do not edit it.
 
+Ready-made sign-in and account pages that use this client: [account screens](account-screens.md).
+
 ## Example
 
 The app has a table `notes`, made with `npm run add-entity notes title:text! done:boolean`:

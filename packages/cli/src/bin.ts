@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { catalog } from "@tangebricks/assembler/catalog";
 import { toAssemblerBlueprint } from "@tangebricks/blueprint";
 import type { BlueprintState } from "@tangebricks/blueprint";
+import { addAccount } from "./add-account.ts";
 import { addClient } from "./add-client.ts";
 import { upgradeApp } from "./app-upgrade.ts";
 import { planEject } from "./eject.ts";
@@ -30,7 +31,7 @@ const repoRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 const releaseDir = fileURLToPath(new URL("./release/", import.meta.url));
 
 const USAGE =
-  "usage: tangebricks eject <blueprint-file-or-preset> --out <dir> [--vendor] [--registry <url>] [--force] [--no-lockfile] [--date YYYY-MM-DD] [--allow-stub-identity]\n       tangebricks upgrade [--apply] [--accept-major <brick>]... (in an app's folder)\n       tangebricks client (in an app's folder: adds the typed API client)";
+  "usage: tangebricks eject <blueprint-file-or-preset> --out <dir> [--vendor] [--registry <url>] [--force] [--no-lockfile] [--date YYYY-MM-DD] [--allow-stub-identity]\n       tangebricks upgrade [--apply] [--accept-major <brick>]... (in an app's folder)\n       tangebricks client (in an app's folder: adds the typed API client)\n       tangebricks account (in an app's folder: adds sign-in and account pages)";
 
 export interface EjectArgs {
   input: string;
@@ -192,6 +193,7 @@ export function main(argv: string[], env: NodeJS.ProcessEnv = process.env): numb
   const [command, ...rest] = argv;
   if (command === "eject") return runEject(rest, env);
   if (command === "client") return addClient(rest, process.cwd());
+  if (command === "account") return addAccount(rest, process.cwd());
   if (command === "upgrade") return upgradeApp(rest, process.cwd(), env);
   if (command === "--help" || command === "-h" || command === "help") {
     console.log(USAGE);
