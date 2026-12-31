@@ -1,5 +1,5 @@
 import { ArrowsClockwiseIcon, PlugsConnectedIcon, PlusIcon, PulseIcon, RobotIcon, TrashIcon } from "@phosphor-icons/react";
-import { CONNECTIONS_COPY } from "../../copy/connections.ts";
+import { CONNECTIONS_COPY, STATUS_WORDS } from "../../copy/connections.ts";
 import type { DescribedError } from "../../copy/errors.ts";
 import type { AppConnections } from "../../data/connections.ts";
 import type { Permission } from "../../data/permissions.ts";
@@ -12,6 +12,7 @@ import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { Tag } from "../../ui/tag.tsx";
 import { relativeAge } from "../../copy/time.ts";
 import { requesterName, secretFace } from "./secret-face.ts";
+import type { Face } from "./secret-face.ts";
 
 // Story 11.10 (EXPERIENCE.md Connections; epic R9): the project's real app connections, the ones an OAuth sign-in made,
 // as the connections API lists them, and the connections an agent asked for. A row is connected only when the API says
@@ -143,7 +144,7 @@ function ConnectionRow({
   onDelete,
 }: AppConnectionsSectionProps & { connection: StudioSecretMetadata }) {
   const copy = CONNECTIONS_COPY.apps;
-  const face = secretFace(connection.status);
+  const face: Face = connection.saveAgain ? { status: "warn", word: STATUS_WORDS.saveAgain } : secretFace(connection.status);
   const app = connection.app || connection.appOrBrick || connection.ref;
   const checked = relativeAge(connection.lastCheckedAt, now);
   const failure = rowErrors[connection.ref];
@@ -163,6 +164,11 @@ function ConnectionRow({
             {connection.scopes && connection.scopes.length > 0 ? <span className="type-mono">{connection.scopes.join(" ")}</span> : null}
             {checked ? <span className="tabular-nums">{CONNECTIONS_COPY.checked(checked)}</span> : null}
           </p>
+          {connection.saveAgain ? (
+            <p data-testid={`app-connection-save-again-${connection.ref}`} className="type-caption text-text-secondary">
+              {CONNECTIONS_COPY.saveAgain(connection.saveAgain)}
+            </p>
+          ) : null}
         </div>
         {gate.allowed ? (
           <div className="flex shrink-0 items-center gap-2">

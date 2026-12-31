@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { validateGraph } from "@tangebricks/sdk";
-import type { ConnectionLookupSelector, D1Like, ExecutionContext, Executors, Registry } from "@tangebricks/sdk";
+import type { ConnectionLookupSelector, ConnectionUse, D1Like, ExecutionContext, Executors, Registry } from "@tangebricks/sdk";
 import {
   StepEventSchema,
   collectSecretKeyedValues,
@@ -109,6 +109,8 @@ export interface RehearseStepOptions {
   connectionDb?: D1Like;
   /** Story 14.27: the host's connection table serves several environments (see ResolveCaseAConnectionOptions). Set by the host only. */
   separateProduction?: boolean;
+  /** Every saved key has the address it is for (Studio): one without is not used (story 14.48). */
+  savedAddresses?: boolean;
   /** Studio: the OAuth clients a sign-in is renewed with (ResolveCaseAConnectionOptions). */
   oauthClients?: OAuthClientLookup;
 }
@@ -356,7 +358,7 @@ export async function rehearseStep(rawRequest: StepRehearsalInput, options: Rehe
             ? (options.env.__OAUTH_FETCHER as (input: string | URL | Request, init?: RequestInit) => Promise<Response>)
             : undefined;
 
-    const connection = <T = Record<string, unknown>>(nameOrSelector: string | ConnectionLookupSelector): T | Promise<T> => {
+    const connection = <T = Record<string, unknown>>(nameOrSelector: string | ConnectionLookupSelector, use?: ConnectionUse): T | Promise<T> => {
       const connectionDb =
         options.connectionDb ??
         (typeof options.env?.DB === "object" && options.env.DB !== null && "prepare" in options.env.DB ? (options.env.DB as D1Like) : undefined) ??
@@ -369,12 +371,14 @@ export async function rehearseStep(rawRequest: StepRehearsalInput, options: Rehe
       if (connectionDb) {
         const inferredApp = request.nodeType.startsWith("int:") ? request.nodeType.slice("int:".length).split(".")[0] : undefined;
         return resolveCaseAConnection(nameOrSelector, {
+          ...(use ? { use } : {}),
           db: connectionDb,
           connKey,
           telemetryWrite: { projectId: options.telemetryProjectId },
           ...(projectIdForConnections(options) ? { projectId: projectIdForConnections(options) } : {}),
           envName: pxEnv,
           ...(options.separateProduction ? { separateProduction: true } : {}),
+          ...(options.savedAddresses ? { savedAddresses: true } : {}),
           ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),
           workspaceId: request.workspaceId,
           defaultApp: inferredApp,
@@ -858,6 +862,7 @@ export async function executeWorkflowRun(rawInput: WorkflowRunInput, options: Ex
     connections: options.connections,
     ...(options.connectionDb ? { connectionDb: options.connectionDb } : {}),
     // The environment is the host's (pxEnv), as in Test Step: a secret that happens to be named PX_ENV never changes it.
+    ...(options.savedAddresses ? { savedAddresses: true } : {}),
     ...(options.separateProduction ? { separateProduction: true, connectionEnvName: options.pxEnv ?? "preview" } : {}),
     ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),
     ...(options.connectionSteps ? { connectionSteps: options.connectionSteps } : {}),

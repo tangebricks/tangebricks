@@ -26,7 +26,7 @@ export function projectRuntime(
     for (const node of projectIntegrationToNodes(manifest)) if (!registry.has(node.type)) registry.set(node.type, catalogNodeToBrickManifest(node));
     for (const operation of manifest.operations) {
       const type = `int:${manifest.app}.${operation.operationId}`;
-      if (!executors.has(type)) executors.set(type, createIntegrationOperationExecutor(manifest, operation));
+      if (!executors.has(type)) executors.set(type, createIntegrationOperationExecutor(manifest, operation, { imported: true }));
     }
   }
   return { registry, executors };

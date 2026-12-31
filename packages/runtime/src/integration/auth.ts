@@ -1,14 +1,16 @@
 import type { IntegrationManifestFile, IntegrationOperation } from "@tangebricks/assembler";
-import type { ExecutionContext } from "@tangebricks/sdk";
+import type { ConnectionUse, ExecutionContext } from "@tangebricks/sdk";
 import { IntegrationCallError } from "./errors.ts";
 import { collectConnectionSecretValues, isPlainObject } from "./redaction.ts";
 import { connectionChoice } from "./connection-name.ts";
+import { CONNECTION_ADDRESS_CHANGED } from "../saved-address.ts";
 
 export async function resolveConnectionForOperation(
   ctx: ExecutionContext,
   manifest: IntegrationManifestFile,
   trackedSecrets: Set<string>,
   operation?: IntegrationOperation,
+  imported = false,
 ): Promise<Record<string, unknown> | null> {
   if (manifest.auth.type === "none") {
     return null;
@@ -18,6 +20,7 @@ export async function resolveConnectionForOperation(
     throw new Error(`INTEGRATION_CONNECTION_MISSING: ExecutionContext does not provide ctx.connection() for integration "${manifest.app}"`);
   }
 
+  const use: ConnectionUse = { app: manifest.app, imported, baseUrl: manifest.baseUrl, allowedHosts: manifest.allowedHosts };
   const choice = connectionChoice(ctx, manifest, operation);
   if (choice.kind === "empty") {
     throw missingConnection(
@@ -29,12 +32,15 @@ export async function resolveConnectionForOperation(
   if (choice.kind === "workspace") {
     let resolvedWorkspaceConn: Record<string, unknown> | undefined;
     try {
-      const candidate = await ctx.connection<Record<string, unknown>>({
-        scope: "workspace",
-        app: choice.app,
-        ...(choice.name ? { ref: choice.name } : {}),
-        ...(choice.workspaceId !== undefined ? { workspaceId: choice.workspaceId } : {}),
-      });
+      const candidate = await ctx.connection<Record<string, unknown>>(
+        {
+          scope: "workspace",
+          app: choice.app,
+          ...(choice.name ? { ref: choice.name } : {}),
+          ...(choice.workspaceId !== undefined ? { workspaceId: choice.workspaceId } : {}),
+        },
+        use,
+      );
       if (isPlainObject(candidate)) {
         resolvedWorkspaceConn = candidate;
       }
@@ -57,6 +63,7 @@ export async function resolveConnectionForOperation(
       const candidate = await ctx.connection<Record<string, unknown>>(
         // Exactly that one, or the app's name below: the app's last saved account comes after both.
         choice.kind === "app" && name === choice.spelled ? { scope: "project", ref: name, app: manifest.app } : name,
+        use,
       );
       if (isPlainObject(candidate)) {
         resolvedConn = candidate;
@@ -99,6 +106,7 @@ const KEPT_ERRORS = [
   "OAUTH_CLIENT_UNREADABLE:",
   "CONNECTION_EXPIRED:",
   "CONNECTION_NOT_CONFIRMED:",
+  `${CONNECTION_ADDRESS_CHANGED}:`,
   "WORKSPACE_CONNECTION_NOT_FOUND:",
   "WORKSPACE_CREDENTIAL_INTEGRITY_ERROR:",
 ];

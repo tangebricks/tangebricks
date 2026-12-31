@@ -32,6 +32,8 @@ import type { ParseRetryDelayResult } from "./integration/retry.ts";
 export type { IntegrationFetcher };
 
 export interface IntegrationExecutorOptions {
+  /** The manifest was imported into the project; it is not the shipped catalog's (story 14.48). */
+  readonly imported?: boolean;
   readonly fetcher?: IntegrationFetcher;
   readonly blobStore?: BlobStore;
   readonly maxSleepMs?: number;
@@ -192,7 +194,7 @@ export function createIntegrationOperationExecutor(
     for (const p of operation.params ?? []) bindArg(p.name, p.sensitive);
     for (const f of operation.body?.fields ?? []) bindArg(f.name, f.sensitive);
 
-    const conn = await resolveConnectionForOperation(ctx, manifest, trackedSecrets, operation);
+    const conn = await resolveConnectionForOperation(ctx, manifest, trackedSecrets, operation, options.imported === true);
     const followPages = readFollowPagesInput(ctx, operation);
     const pageUrl = readPageUrlInput(ctx, operation);
 
@@ -221,6 +223,7 @@ export function createIntegrationOperationExecutor(
         resolveHost: options.resolveHost,
         ...(followPages !== undefined ? { followPages } : {}),
         ...(pageUrl !== undefined ? { pageUrl } : {}),
+        ...(options.imported ? { imported: true } : {}),
       });
 
       const rawOutput = mapOutputPorts(operation, callResult);

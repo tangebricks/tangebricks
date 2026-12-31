@@ -39,7 +39,7 @@ Everything here is in the Cloudflare account of whoever runs the Studio. To see 
 | A sign-in with Cloudflare that was begun | `cloudflare_sign_ins` | Until its end (clean-up) | At once with the organization or your account |
 | Each use of a Cloudflare token | `deploy_token_audit_log` | While the organization is there | At once with the organization |
 | Apps connected by their address, their status key, encrypted, and which parts run on bricks | `connected_projects`, `connected_project_groups` | Until you disconnect them | At once with the organization |
-| Secrets, keys of connections and your own OAuth clients, encrypted, with a short hint of a key | `studio_secret_vault`, `px_connections`, `studio_oauth_clients` | Until you delete them | With the project or the organization |
+| Secrets, keys of connections and your own OAuth clients, encrypted, with a short hint of a key and the address a connection's key is for | `studio_secret_vault`, `px_connections`, `studio_oauth_clients` | Until you delete them | With the project or the organization |
 | Connections by name, those an agent asked for, and a sign-in at another service that was begun | `studio_connections_metadata`, `studio_connection_requests`, `studio_oauth_states` | While the project is there. A sign-in: a day after its end (clean-up) | With the project |
 | **Projects** | | | |
 | A project's name, its organization and its template | `projects`, `studio_project_templates` | While it is there | With the project |

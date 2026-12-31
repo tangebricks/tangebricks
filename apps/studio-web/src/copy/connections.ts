@@ -11,6 +11,8 @@ export const STATUS_WORDS = {
   revoked: "Revoked",
   error: "Check failed",
   missing: "No value yet",
+  /** The app has another address now than the key was saved for. */
+  saveAgain: "Save again",
   notConnected: "Not connected",
 } as const;
 
@@ -25,6 +27,8 @@ export const CONNECTIONS_COPY = {
   title: "Connections",
   description: "What your app signs in with: your Cloudflare account, the secrets Studio keeps sealed, and the apps it connects to.",
   downloadOpenApi: "Download OpenAPI spec",
+  /** Studio says why, with both addresses. */
+  saveAgain: (why: string) => `${why.charAt(0).toUpperCase()}${why.slice(1)}`,
   checked: (age: string) => `Checked ${age}`,
   partialTitle: (names: string[]) =>
     names.length === 1 ? `${names[0]} didn't load` : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]} didn't load`,

@@ -8,6 +8,7 @@ import { collectSecretStringsFromValue } from "@tangebricks/telemetry";
 import type { OAuthClientLookup } from "@tangebricks/runtime";
 import type { StudioApiEnv } from "./blueprint-do.ts";
 import type { HeldProject } from "./held-project.ts";
+import { fillKeyAddresses } from "./key-addresses.ts";
 import { projectOAuthClients } from "./oauth-clients.ts";
 
 const MAX_CONNECTION_STEPS = 1_000;
@@ -167,15 +168,16 @@ export async function storedConnectionsFor(
   held: HeldProject,
   targetEnv: string,
   secretValues: Set<string>,
-): Promise<{ bindings: Record<string, unknown>; options: { separateProduction: true; oauthClients: OAuthClientLookup } }> {
+): Promise<{ bindings: Record<string, unknown>; options: { separateProduction: true; savedAddresses: true; oauthClients: OAuthClientLookup } }> {
   const { db, project } = held;
   const connKey = connectionKeyOf(env);
   await ensureConnectionsTable(db);
   await correctProductionConnections(db, project);
   const rows = await db
-    .prepare("SELECT rowid AS id, ciphertext_b64, iv_b64 FROM px_connections WHERE project_id = ?")
+    .prepare("SELECT rowid AS id, ref, app, saved_for, ciphertext_b64, iv_b64 FROM px_connections WHERE project_id = ?")
     .bind(project)
-    .all<{ id: number; ciphertext_b64: string; iv_b64: string }>();
+    .all<{ id: number; ref: string; app: string; saved_for: string | null; ciphertext_b64: string; iv_b64: string }>();
+  await fillKeyAddresses(env, db, project, rows.results ?? []);
   for (const row of rows.results ?? []) {
     try {
       const credentials = await openConnectionForRun(env, db, row);
@@ -190,6 +192,6 @@ export async function storedConnectionsFor(
       ...(connKey ? { PX_CONN_KEY: connKey } : {}),
       ...(env.__OAUTH_FETCHER ? { __OAUTH_FETCHER: env.__OAUTH_FETCHER } : {}),
     },
-    options: { separateProduction: true, oauthClients: projectOAuthClients(env, held) },
+    options: { separateProduction: true, savedAddresses: true, oauthClients: projectOAuthClients(env, held) },
   };
 }

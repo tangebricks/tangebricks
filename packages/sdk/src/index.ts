@@ -2,6 +2,7 @@ export type { BrickManifest, CatalogNodeDescriptor, CatalogNodeSettingDef, PortD
 export { catalogNodeToBrickManifest, createRegistry } from "./manifest.ts";
 export type {
   ConnectionLookupSelector,
+  ConnectionUse,
   ExecutionContext,
   Executor,
   Executors,

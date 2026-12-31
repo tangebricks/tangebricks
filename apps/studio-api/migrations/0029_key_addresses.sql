@@ -1,0 +1,4 @@
+-- Story 14.48: px_connections.saved_for (the address a saved key is for).
+--
+-- This migration is intentionally a no-op, as 0024 to 0028 are: Studio's runtime schema step (STUDIO_ADDED_COLUMNS in
+-- apps/studio-api/src/blueprint-do.ts) adds the column where it is missing. The file keeps the number so the sequence stays intact.

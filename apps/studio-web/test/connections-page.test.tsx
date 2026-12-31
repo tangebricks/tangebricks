@@ -285,6 +285,14 @@ afterEach(() => {
 });
 
 describe("the Connections page", () => {
+  it("a key saved for another address says so, with Studio's reason (story 14.48)", async () => {
+    server.secrets = server.secrets.map((secret) => ({ ...secret, saveAgain: 'the key "sec_stripe_wh" was saved for https://a.example. Save it again.' }));
+    renderPage();
+    await screen.findByTestId("secret-row-sec_stripe_wh");
+    expect(screen.getByTestId("secret-status-sec_stripe_wh").textContent).toBe("Save again");
+    expect(screen.getByTestId("secret-save-again-sec_stripe_wh").textContent).toMatch(/^The key "sec_stripe_wh" was saved for https:\/\/a\.example/);
+  });
+
   it("shows the Cloudflare account, the secrets and the app connections, and no Case B, environment cards or deploy history", async () => {
     server.activeToken = CF_TOKEN;
     server.connections = [slackConnection()];
