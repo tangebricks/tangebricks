@@ -137,6 +137,19 @@ describe("a key bound without its workflow", () => {
     expect(keyIn(commit(third, shared().inverseOps).state, "wf_a")).toBe("sec_a");
   });
 
+  test("undoing the last change leaves the first step's key, and an unused key stays unused", () => {
+    const named = commit(shared().state, [removeStep("wf_b", "send")]).state;
+    expect(named.secretRefs.map((s) => s.workflowId)).toEqual(["wf_a"]);
+    const added = commit(named, [addStep("wf_b", "send"), bind("send", "sec_b")]);
+    expect([keyIn(added.state, "wf_a"), keyIn(added.state, "wf_b")]).toEqual(["sec_a", "sec_b"]);
+    expect(semanticHash(commit(added.state, added.inverseOps).state)).toBe(semanticHash(named));
+
+    const unused = commit(shared().state, [bind("send", "sec_new")]).state;
+    const removal = commit(unused, [removeStep("wf_b", "send")]);
+    const all = withEndedStepKeys(removal.state, removal.inverseOps, catalog, { idPrefix: "back", putsBack: () => true });
+    expect(semanticHash(applyExact(removal.state, all))).toBe(semanticHash(unused));
+  });
+
   test("is for the step that was there when it was bound", () => {
     const two = commit(start(), [bind("send", "sec_a2"), addStep("wf_b", "send"), bind("send", "sec_b")]).state;
     expect([keyIn(two, "wf_a"), keyIn(two, "wf_b")]).toEqual(["sec_a2", "sec_b"]);

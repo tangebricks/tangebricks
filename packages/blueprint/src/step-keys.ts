@@ -70,7 +70,8 @@ function endedStepKeys(
   { idPrefix, putsBack, removedEarlier = () => true }: EndOptions,
 ): Array<UnbindSecretRefOp | BindSecretRefOp> {
   const [had, has] = [stepTypes(before), stepTypes(after)];
-  const chosen = new Set(ops.flatMap((op) => (op.type === "bind_secret_ref" && op.ref !== null ? [keyOf(op)] : [])));
+  const isThere = (s: Slot) => after.secretRefs.some((k) => isSameKeySlot(k, s));
+  const chosen = new Set(ops.flatMap((op) => (op.type === "bind_secret_ref" && op.ref !== null && isThere(op) ? [keyOf(op)] : [])));
   const unbound = new Set(ops.flatMap((op) => (op.type === "unbind_secret_ref" || (op.type === "bind_secret_ref" && op.ref === null) ? [keyOf(op)] : [])));
   // `restore` is on the stored undo of a removal only.
   const isBack = (stepId: string) =>
@@ -125,8 +126,10 @@ function endedStepKeys(
     const [owners, now] = [had.get(s.targetId), has.get(s.targetId)];
     const key = keyOf(s);
     if (settled.has(key) || owners?.size !== 1 || !now || now.size < 2) continue;
-    settled.add(key);
     const [[workflowId, type]] = [...owners] as [[string, string]];
+    // Put back with a step while the other step's key names its workflow: it was bound while two had the id, and used by none.
+    if (isBack(s.targetId) && before.secretRefs.some((k) => isSameKeySlot(k, { ...bare(s), workflowId }))) continue;
+    settled.add(key);
     const [old, current] = [before.secretRefs, after.secretRefs].map((refs) => refs.find((k) => isSameKeySlot(k, s)));
     const added = [...now.keys()].filter((id) => id !== workflowId);
     const there = now.get(workflowId);
