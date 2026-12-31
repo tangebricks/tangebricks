@@ -234,6 +234,7 @@ export function personGoesStatements(db: D1Like, person: string, at: string, cou
     gone(`DELETE FROM studio_sign_up_list WHERE email = ${ADDRESS}`),
     db.prepare(`UPDATE studio_limit_uses SET person = ?3 WHERE person = ?1 AND kind IN ${COUNTED_AFTER_DELETION} AND ${GONE}`).bind(person, at, countsAs),
     gone(`DELETE FROM "verification" WHERE (instr("value", ?1) > 0 OR instr(lower("value"), '"' || ${ADDRESS} || '"') > 0)`),
+    gone("DELETE FROM studio_terms_acceptances WHERE user_id = ?1"),
     gone(`DELETE FROM "session" WHERE "userId" = ?1`),
     gone(`DELETE FROM "account" WHERE "userId" = ?1`),
     gone(`DELETE FROM "user" WHERE "id" = ?1`),

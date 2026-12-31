@@ -198,6 +198,7 @@ export const STORED_TABLES: Readonly<Record<string, StoredTable>> = {
     goesBy("By the person's address"),
   ),
   studio_sign_up_codes: notOfOrg("Digests of sign-up codes", "15 minutes", personStays("Digests only, for 15 minutes")),
+  studio_terms_acceptances: notOfOrg("Which version of the terms a person accepted, and when", "Belongs to the person", PERSON_GOES, { person: "user_id" }),
   studio_switches: notOfOrg("Who threw an operator's switch", "Until it is undone", personStays("An operator's id")),
   px_rate_limits: notOfOrg("Counters under a digest", "About a day", personStays("Digests only, for about a day")),
   px_control_requests: notOfOrg("Ids of signed requests that were already used", "Names nobody", NAMES_NOBODY),

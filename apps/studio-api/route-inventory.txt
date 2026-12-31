@@ -9,10 +9,12 @@ m2 *: oneSchemaCheckPerRequest
 m3 *: createHttpGuard({ exemptPaths: STUDIO_SIGNED_INGRESS_PATHS })
     guard createHttpGuard({ exemptPaths: STUDIO_SIGNED_INGRESS_PATHS })
 m4 *: inline eca068d0
-m5 *: inline 001911c9
-    refuses 403 if controls.verifiedEmailRequired(c.env) && !WITHOUT_CONFIRMED_EMAIL.test(c.req.path)
-    guard resolveStudioCaller(c.env, c.req.raw) -> exits if resolved.ok && !(await controls.hasVerifiedEmail(c.env.STUDIO_DB, resolved.caller.userId)) with 403 [when controls.verifiedEmailRequired(c.env) && !WITHOUT_CONFIRMED_EMAIL.test(c.req.path)]
-    refuses 403 if resolved.ok && !(await controls.hasVerifiedEmail(c.env.STUDIO_DB, resolved.caller.userId)) [when controls.verifiedEmailRequired(c.env) && !WITHOUT_CONFIRMED_EMAIL.test(c.req.path)]
+m5 *: inline b0988c64
+    refuses 403 if needsConfirmed || needsAccepted
+    guard resolveStudioCaller(c.env, c.req.raw) -> exits if needsConfirmed && resolved.ok && !(await controls.hasVerifiedEmail(c.env.STUDIO_DB, resolved.caller.userId)) with 403 [when needsConfirmed || needsAccepted]
+    refuses 403 if needsConfirmed && resolved.ok && !(await controls.hasVerifiedEmail(c.env.STUDIO_DB, resolved.caller.userId)) [when needsConfirmed || needsAccepted]
+    refuses 403 if needsAccepted && resolved.ok && resolved.caller.kind === "session" && (await mustAcceptTerms(c.env, resolved.caller.userId)) [when needsConfirmed || needsAccepted]
+    test resolved.caller.kind === "session" -> exits if needsAccepted && resolved.ok && resolved.caller.kind === "session" && (await mustAcceptTerms(c.env, resolved.caller.userId)) with 403 [when needsConfirmed || needsAccepted]
 m6 /api/projects/:project/revert: inline e047acdc
     calls settleApprovalLease
 m7 /api/projects/:project/import: inline e047acdc
@@ -167,6 +169,13 @@ GET /api/orgs/:orgId/export
     calls recordStudioAuditLog
     calls refusedDownload
     calls download
+POST /api/me/terms
+    runs m1 m2 m3 m4 m5
+    csrf refused
+    guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
+    refuses 401 if !resolved.ok
+    refuses 403 if resolved.caller.kind !== "session"
+    test resolved.caller.kind !== "session" -> exits if resolved.caller.kind !== "session" with 403
 POST /api/admin/deletions/finish
     runs m1 m2 m3 m4 m5
     csrf refused

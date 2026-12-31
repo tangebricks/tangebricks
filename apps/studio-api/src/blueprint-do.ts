@@ -3,6 +3,7 @@ import { STUDIO_PREVIEW_WORKSPACE } from "./preview-workspace.ts";
 import { providerLinkStatements } from "./provider-link-schema.ts";
 import type { SignUpSettings } from "./sign-up-controls.ts";
 import { signUpStatements } from "./sign-up-schema.ts";
+import { termsStatements } from "./terms.ts";
 import { ensureDeletionGuards } from "./stored-data.ts";
 import { namesBoundBy, reservedNameRefusal } from "./reserved-secret-names.ts";
 import { environmentClaimStatements } from "./deploy/environment-claim-schema.ts";
@@ -1212,6 +1213,7 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
     ),
     db.prepare("CREATE INDEX IF NOT EXISTS studio_push_sends_project_idx ON studio_push_sends(project_id, sent_at)"),
     ...signUpStatements(db),
+    ...termsStatements(db),
     ...environmentClaimStatements(db),
   ]);
   // Columns that older databases lack (studio-schema-check.ts); a failure is logged and tried again on the next request.

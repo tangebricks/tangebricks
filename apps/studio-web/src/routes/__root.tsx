@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { createStudioQueryClient } from "../api.ts";
 import { useStudioBootstrap } from "../App.tsx";
 import { ConfirmEmail } from "../components/confirm-email.tsx";
+import { AcceptTerms } from "../components/terms.tsx";
 import { Suspended, useSuspendedOrgsNotice } from "../components/suspended.tsx";
 import { CloudflareConnectHost } from "../shell/cloudflare-connect.tsx";
 import { NotFoundPage } from "../pages/not-found/index.tsx";
@@ -28,6 +29,7 @@ function StudioRoot() {
   useSessionExpiry(queryClient, !benchmark);
   const confirmFirst = useStudioStore((s) => s.user?.confirmEmail === true);
   const suspended = useStudioStore((s) => nothingLeft(s.user, s.orgs));
+  const acceptFirst = useStudioStore((s) => s.user?.acceptTerms !== undefined);
   useSuspendedOrgsNotice();
   return (
     <QueryClientProvider client={queryClient}>
@@ -35,6 +37,8 @@ function StudioRoot() {
         <ConfirmEmail />
       ) : suspended ? (
         <Suspended />
+      ) : acceptFirst ? (
+        <AcceptTerms />
       ) : (
         <>
           <Outlet />
