@@ -50,6 +50,11 @@ const config: KnipConfig = {
         "presets/*/public/**",
       ],
     },
+    "packages/cli": {
+      // Story 15.12: the account screens `tangebricks account` copies into an app as text; the app's own tsconfig checks them.
+      // Nothing here imports them but one test.
+      ignore: ["screens/**"],
+    },
     "apps/*": {},
     "apps/studio-web": {
       ignore: [

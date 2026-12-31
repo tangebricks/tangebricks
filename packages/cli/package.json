@@ -33,6 +33,7 @@
   "files": [
     "dist",
     "src",
+    "screens",
     "README.md",
     "CHANGELOG.md",
     "LICENSE",
