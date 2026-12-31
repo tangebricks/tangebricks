@@ -34,4 +34,18 @@ export const AUDIT_ACTION_WORDS: ReadonlyArray<[prefix: string, words: string]> 
   ["org.mcp_token.", "Changed an agent's access"],
   ["data_browser.", "Changed records"],
   ["workflow.run", "Ran a workflow"],
+  ["org.export", "Downloaded the organization's data"],
+  ["org.delete.contents", "Removed the contents of the deleted organization"],
+  ["org.delete", "Deleted the organization"],
+  ["org.member.invite_cancel", "Cancelled an invite"],
+  ["org.member.invite_accept", "Joined the organization"],
+  ["org.member.invite_decline", "Declined an invite"],
+  ["org.member.invite", "Invited somebody"],
+  ["org.member.remove", "Took a member out of the organization"],
 ];
+
+/** Story 16.8: why it happened, for an entry that a deleted account left behind (`reason` in its details). */
+export const AUDIT_ACCOUNT_DELETED: Readonly<Record<string, string>> = {
+  "org.member.remove": "Left: the person deleted their account",
+  "org.delete": "Deleted with the account of its only member",
+};

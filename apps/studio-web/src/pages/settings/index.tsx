@@ -24,6 +24,7 @@ import { failureToast } from "../../shell/error-toast.ts";
 import { DEFAULT_INVITE_ROLE, inviteEmailReason, joinedDate, memberRows, roleChoices } from "./members-face.ts";
 import type { MemberRow } from "./members-face.ts";
 import { DangerSection } from "./danger.tsx";
+import { OrganizationSection } from "./organization.tsx";
 import { ProjectSection } from "./project.tsx";
 import { RetentionSection } from "./retention.tsx";
 
@@ -63,6 +64,8 @@ export function SettingsPage() {
               <RetentionSection project={project} />
             ) : section === "danger" ? (
               <DangerSection />
+            ) : section === "organization" ? (
+              <OrganizationSection />
             ) : (
               <MembersSection />
             ),
@@ -72,7 +75,8 @@ export function SettingsPage() {
   );
 }
 
-function MembersSection() {
+/** Also on the organization's own page (story 16.8). */
+export function MembersSection() {
   const orgId = useStudioStore((s) => s.activeOrgId);
   const orgName = useStudioStore((s) => getActiveOrg(s)?.name ?? "");
   const role = useStudioStore((s) => activeRoleOf(s));

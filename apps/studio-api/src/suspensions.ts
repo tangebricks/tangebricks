@@ -20,7 +20,7 @@ export interface SuspensionSettings {
   PX_STUDIO_CONTACT?: string;
 }
 
-const contactOf = (env: SuspensionSettings): string | null => env.PX_STUDIO_CONTACT?.trim().slice(0, 300) || null;
+export const contactOf = (env: SuspensionSettings): string | null => env.PX_STUDIO_CONTACT?.trim().slice(0, 300) || null;
 const askThere = (env: SuspensionSettings): string => {
   const contact = contactOf(env);
   return contact ? ` To ask about it: ${contact}` : "";

@@ -37,7 +37,7 @@ import { COUNTED_AFTER_DELETION } from "./usage-limits.ts";
 
 const PROOF_RATE_LIMIT = { bucket: "delete-account", limit: 10, windowSeconds: 3600, key: "user" } satisfies RateLimitRule;
 /** Without a password: how old the sign-in may be that stands for it. */
-const FRESH_SIGN_IN_MS = 10 * 60_000;
+export const FRESH_SIGN_IN_MS = 10 * 60_000;
 
 type Person = Extract<StudioCaller, { kind: "session" }>;
 type Answer = { status: 200 | 202 | 400 | 401 | 403 | 409 | 429; body: Record<string, unknown> };

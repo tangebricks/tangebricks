@@ -2,7 +2,7 @@
 
 You can download what Studio keeps about you, and an owner can download what it keeps of an organization. Each is one JSON file. The file explains itself: it says what each part is, what is not in it and why, and whether it is complete.
 
-Studio's pages have no button for it yet. Sign in to Studio, then open the address in the same browser:
+For your own file, open the account menu, choose **Your account**, then **Download your data**. For an organization's file, choose the organization there, then **Download the organization**. You can also open the address in the same browser:
 
 | Address | What you get | Who |
 | --- | --- | --- |

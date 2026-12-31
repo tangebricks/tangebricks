@@ -75,7 +75,7 @@ export function AuditLogTab({ project, userId, now }: AuditLogTabProps) {
         {entries.map((entry) => (
           <li key={entry.id} data-testid="history-audit-entry" data-action={entry.action} className="flex min-w-0 items-center gap-3 rounded px-3 py-2">
             <span className="flex min-w-0 flex-1 flex-col">
-              <span className="type-body text-text-primary">{auditActionWords(entry.action)}</span>
+              <span className="type-body text-text-primary">{auditActionWords(entry.action, entry.metadata?.reason)}</span>
               <span className="type-caption break-words text-text-secondary">
                 {auditActorName(entry, userId, people)}
                 {" · "}

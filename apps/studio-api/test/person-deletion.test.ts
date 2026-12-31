@@ -205,6 +205,25 @@ describe("deleting an account", () => {
     expect((await again.send("GET", "/api/me/invites")).body.invites).toEqual([]);
   });
 
+  test("the page learns what to ask for, and only about the person themselves", async () => {
+    const asker = await person("facts");
+    const org = await organization(asker);
+    expect(codeOf(await send(null, "GET", "/api/me/account"))).toEqual([401, "UNAUTHORIZED"]);
+    expect(codeOf(await send(await agentToken(asker, org, asker), "GET", "/api/me/account"))).toEqual([403, "FORBIDDEN_TOKEN_CALLER"]);
+    expect((await asker.send("GET", "/api/me/account")).body).toEqual({ hasPassword: true, justSignedIn: true, contact: null });
+    await db.prepare(`UPDATE "account" SET "password" = NULL WHERE "userId" = ?`).bind(asker.id).run();
+    await db
+      .prepare(`UPDATE "session" SET "createdAt" = ? WHERE "userId" = ?`)
+      .bind(new Date(Date.now() - 11 * 60_000).toISOString(), asker.id)
+      .run();
+    const contact = "help@example.test";
+    expect((await asker.send("GET", "/api/me/account", undefined, { ...studioEnv, PX_STUDIO_CONTACT: contact } as StudioApiEnv)).body).toEqual({
+      hasPassword: false,
+      justSignedIn: false,
+      contact,
+    });
+  });
+
   test("only the person themselves, with the proof", async () => {
     const leaver = await person("proof");
     const org = await organization(leaver);

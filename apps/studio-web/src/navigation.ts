@@ -70,7 +70,7 @@ export type ConnectedWindow = (typeof CONNECTED_WINDOWS)[number];
  * Story 11.16: the Settings page's sections (`section`). Members is the default. Story 11.17 builds Project and
  * Retention (the retention form moved from History); story 11.18 builds Danger zone (deleting the project).
  */
-export const BUILT_SETTINGS_SECTIONS = ["project", "members", "retention", "danger"] as const;
+export const BUILT_SETTINGS_SECTIONS = ["project", "members", "retention", "danger", "organization"] as const;
 type SettingsSection = (typeof BUILT_SETTINGS_SECTIONS)[number];
 
 /** How the current page is viewed: the search params of the routes, mirrored in the store. */
@@ -275,6 +275,8 @@ export const connectedSearchSchema = z.object({
 });
 
 /** Story 11.18 (AD-2): the org's project list has no view of its own: only the common params. */
+/** Story 16.8: the account and organization pages: which part to open on, after signing in again. */
+export const ownSearchSchema = z.object({ go: z.enum(["download", "delete"]).optional().catch(undefined) });
 export const projectsSearchSchema = z.object({ ...commonSearch });
 
 /** Story 11.16 (AD-2): the Settings page's view: the environment (the common `env`) and the section (`section`). */
@@ -406,6 +408,8 @@ export const signInSearchSchema = z.object({
     .unknown()
     .optional()
     .transform((v): string | undefined => (typeof v === "string" && isSafeRedirect(v) ? v : undefined)),
+  /** Story 16.8: what the person signs in again for; the page says it above the form. */
+  why: z.enum(["download", "delete"]).optional().catch(undefined),
   /** Why a sign-in with GitHub came back without a session: a code from the server. */
   error: z
     .unknown()

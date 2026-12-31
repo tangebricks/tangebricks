@@ -1,17 +1,36 @@
-// Story 16.8: POST /api/me/delete, a person deletes their own account (person-deletion.ts). docs/sign-up-controls.md
-// describes it for operators.
+// Story 16.8: POST /api/me/delete, a person deletes their own account (person-deletion.ts), and GET /api/me/account, what the
+// page for it asks for. docs/sign-up-controls.md describes it for operators.
 import { Hono } from "hono";
 import { z } from "zod";
 import { createStudioBetterAuth, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
-import { deletePerson } from "../person-deletion.ts";
+import { FRESH_SIGN_IN_MS, deletePerson } from "../person-deletion.ts";
 import { studioSandboxPlatformFor } from "../studio-sandbox-platform.ts";
+import { contactOf } from "../suspensions.ts";
 
 const DeleteAccountSchema = z.object({ password: z.string().min(1).max(256).optional() }).strict();
 
 export function createAccountDeletionRoutes(): Hono<{ Bindings: StudioApiEnv }> {
   const router = new Hono<{ Bindings: StudioApiEnv }>();
+
+  // For the account page: what it must ask before it deletes anything, and whom to ask when that is not possible.
+  router.get("/api/me/account", async (c) => {
+    const resolved = await resolveStudioCaller(c.env, c.req.raw);
+    if (!resolved.ok) return c.json({ error: resolved.error }, 401);
+    if (resolved.caller.kind !== "session")
+      return c.json({ error: { code: "FORBIDDEN_TOKEN_CALLER", message: "Only a signed-in person can open their account" } }, 403);
+    const { userId, sessionId } = resolved.caller;
+    const row = await c.env.STUDIO_DB.prepare(
+      `SELECT s."createdAt" AS signed_in, EXISTS (SELECT 1 FROM "account" a WHERE a."userId" = s."userId" AND a."password" IS NOT NULL) AS has_password
+       FROM "session" s WHERE s."id" = ? AND s."userId" = ?`,
+    )
+      .bind(sessionId, userId)
+      .first<{ signed_in: string; has_password: number }>();
+    const age = Date.now() - Date.parse(String(row?.signed_in));
+    return c.json({ hasPassword: Number(row?.has_password) === 1, justSignedIn: age >= 0 && age < FRESH_SIGN_IN_MS, contact: contactOf(c.env) });
+  });
+
   router.post("/api/me/delete", async (c) => {
     const resolved = await resolveStudioCaller(c.env, c.req.raw);
     if (!resolved.ok) return c.json({ error: resolved.error }, 401);

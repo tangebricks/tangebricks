@@ -12,11 +12,13 @@ import { Route as rootRouteImport } from "./routes/__root";
 import { Route as IndexRouteImport } from "./routes/index";
 import { Route as SplatRouteImport } from "./routes/$";
 import { Route as GalleryRouteImport } from "./routes/[_]gallery";
+import { Route as AccountRouteImport } from "./routes/account";
 import { Route as SignInRouteImport } from "./routes/sign-in";
 import { Route as OOrgRouteImport } from "./routes/o.$org";
 import { Route as PProjectRouteImport } from "./routes/p.$project";
 import { Route as OOrgConnectedRouteImport } from "./routes/o.$org.connected";
 import { Route as OOrgProjectsRouteImport } from "./routes/o.$org.projects";
+import { Route as OOrgSettingsRouteImport } from "./routes/o_.$org.settings";
 import { Route as PProjectIndexRouteImport } from "./routes/p.$project.index";
 import { Route as PProjectAgentsRouteImport } from "./routes/p.$project.agents";
 import { Route as PProjectBricksRouteImport } from "./routes/p.$project.bricks";
@@ -50,6 +52,11 @@ const GalleryRoute = GalleryRouteImport.update({
   path: "/_gallery",
   getParentRoute: () => rootRouteImport,
 } as any);
+const AccountRoute = AccountRouteImport.update({
+  id: "/account",
+  path: "/account",
+  getParentRoute: () => rootRouteImport,
+} as any);
 const SignInRoute = SignInRouteImport.update({
   id: "/sign-in",
   path: "/sign-in",
@@ -74,6 +81,11 @@ const OOrgProjectsRoute = OOrgProjectsRouteImport.update({
   id: "/projects",
   path: "/projects",
   getParentRoute: () => OOrgRoute,
+} as any);
+const OOrgSettingsRoute = OOrgSettingsRouteImport.update({
+  id: "/o_/$org/settings",
+  path: "/o/$org/settings",
+  getParentRoute: () => rootRouteImport,
 } as any);
 const PProjectIndexRoute = PProjectIndexRouteImport.update({
   id: "/",
@@ -166,11 +178,13 @@ export interface FileRoutesByFullPath {
   "/": typeof IndexRoute;
   "/$": typeof SplatRoute;
   "/_gallery": typeof GalleryRoute;
+  "/account": typeof AccountRoute;
   "/sign-in": typeof SignInRoute;
   "/o/$org": typeof OOrgRouteWithChildren;
   "/p/$project": typeof PProjectRouteWithChildren;
   "/o/$org/connected": typeof OOrgConnectedRoute;
   "/o/$org/projects": typeof OOrgProjectsRoute;
+  "/o/$org/settings": typeof OOrgSettingsRoute;
   "/p/$project/agents": typeof PProjectAgentsRoute;
   "/p/$project/bricks": typeof PProjectBricksRouteWithChildren;
   "/p/$project/connections": typeof PProjectConnectionsRoute;
@@ -193,10 +207,12 @@ export interface FileRoutesByTo {
   "/": typeof IndexRoute;
   "/$": typeof SplatRoute;
   "/_gallery": typeof GalleryRoute;
+  "/account": typeof AccountRoute;
   "/sign-in": typeof SignInRoute;
   "/o/$org": typeof OOrgRouteWithChildren;
   "/o/$org/connected": typeof OOrgConnectedRoute;
   "/o/$org/projects": typeof OOrgProjectsRoute;
+  "/o/$org/settings": typeof OOrgSettingsRoute;
   "/p/$project/agents": typeof PProjectAgentsRoute;
   "/p/$project/bricks": typeof PProjectBricksRouteWithChildren;
   "/p/$project/connections": typeof PProjectConnectionsRoute;
@@ -220,11 +236,13 @@ export interface FileRoutesById {
   "/": typeof IndexRoute;
   "/$": typeof SplatRoute;
   "/_gallery": typeof GalleryRoute;
+  "/account": typeof AccountRoute;
   "/sign-in": typeof SignInRoute;
   "/o/$org": typeof OOrgRouteWithChildren;
   "/p/$project": typeof PProjectRouteWithChildren;
   "/o/$org/connected": typeof OOrgConnectedRoute;
   "/o/$org/projects": typeof OOrgProjectsRoute;
+  "/o_/$org/settings": typeof OOrgSettingsRoute;
   "/p/$project/agents": typeof PProjectAgentsRoute;
   "/p/$project/bricks": typeof PProjectBricksRouteWithChildren;
   "/p/$project/connections": typeof PProjectConnectionsRoute;
@@ -249,11 +267,13 @@ export interface FileRouteTypes {
     | "/"
     | "/$"
     | "/_gallery"
+    | "/account"
     | "/sign-in"
     | "/o/$org"
     | "/p/$project"
     | "/o/$org/connected"
     | "/o/$org/projects"
+    | "/o/$org/settings"
     | "/p/$project/agents"
     | "/p/$project/bricks"
     | "/p/$project/connections"
@@ -276,10 +296,12 @@ export interface FileRouteTypes {
     | "/"
     | "/$"
     | "/_gallery"
+    | "/account"
     | "/sign-in"
     | "/o/$org"
     | "/o/$org/connected"
     | "/o/$org/projects"
+    | "/o/$org/settings"
     | "/p/$project/agents"
     | "/p/$project/bricks"
     | "/p/$project/connections"
@@ -302,11 +324,13 @@ export interface FileRouteTypes {
     | "/"
     | "/$"
     | "/_gallery"
+    | "/account"
     | "/sign-in"
     | "/o/$org"
     | "/p/$project"
     | "/o/$org/connected"
     | "/o/$org/projects"
+    | "/o_/$org/settings"
     | "/p/$project/agents"
     | "/p/$project/bricks"
     | "/p/$project/connections"
@@ -330,9 +354,11 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute;
   SplatRoute: typeof SplatRoute;
   GalleryRoute: typeof GalleryRoute;
+  AccountRoute: typeof AccountRoute;
   SignInRoute: typeof SignInRoute;
   OOrgRoute: typeof OOrgRouteWithChildren;
   PProjectRoute: typeof PProjectRouteWithChildren;
+  OOrgSettingsRoute: typeof OOrgSettingsRoute;
 }
 
 declare module "@tanstack/react-router" {
@@ -356,6 +382,13 @@ declare module "@tanstack/react-router" {
       path: "/_gallery";
       fullPath: "/_gallery";
       preLoaderRoute: typeof GalleryRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/account": {
+      id: "/account";
+      path: "/account";
+      fullPath: "/account";
+      preLoaderRoute: typeof AccountRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/sign-in": {
@@ -392,6 +425,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/o/$org/projects";
       preLoaderRoute: typeof OOrgProjectsRouteImport;
       parentRoute: typeof OOrgRoute;
+    };
+    "/o_/$org/settings": {
+      id: "/o_/$org/settings";
+      path: "/o/$org/settings";
+      fullPath: "/o/$org/settings";
+      preLoaderRoute: typeof OOrgSettingsRouteImport;
+      parentRoute: typeof rootRouteImport;
     };
     "/p/$project/": {
       id: "/p/$project/";
@@ -624,9 +664,11 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   SplatRoute: SplatRoute,
   GalleryRoute: GalleryRoute,
+  AccountRoute: AccountRoute,
   SignInRoute: SignInRoute,
   OOrgRoute: OOrgRouteWithChildren,
   PProjectRoute: PProjectRouteWithChildren,
+  OOrgSettingsRoute: OOrgSettingsRoute,
 };
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

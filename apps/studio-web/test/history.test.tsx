@@ -414,6 +414,12 @@ describe("the timeline's page logic", () => {
     // any other changing MCP tool call (Studio logs each as mcp.<tool>) gets the plain fallback, not its name read out
     expect(auditActionWords("mcp.enable_brick")).toBe("Used a coding agent tool");
     expect(auditActionWords("cloudflare_token.verify_and_save")).toBe("Changed the Cloudflare connection");
+    // Story 16.8
+    expect(auditActionWords("org.export")).toBe("Downloaded the organization's data");
+    expect(auditActionWords("org.delete")).toBe("Deleted the organization");
+    expect(auditActionWords("org.delete", "account_deleted")).toBe("Deleted with the account of its only member");
+    expect(auditActionWords("org.member.remove", "account_deleted")).toBe("Left: the person deleted their account");
+    expect(auditActionWords("org.member.invite_cancel")).toBe("Cancelled an invite");
     expect(auditActionWords("custom.thing_done")).toBe("Custom thing done");
     expect(auditActorName({ actor: "user:usr_1", actorId: "usr_1", actorType: "human" }, "usr_1")).toBe("You");
     expect(auditActorName({ actor: "agent:Claude Code", actorId: "tok", actorType: "agent" }, "usr_1")).toBe("Claude Code");
