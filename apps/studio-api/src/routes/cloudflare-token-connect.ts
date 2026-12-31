@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { D1Like } from "@tangebricks/sdk";
 import { authorizeOrgTokenCustody } from "../org-token-custody.ts";
 import { verifyDeployTokenForRoute, verifySignInForRoute } from "../deploy-token-verification.ts";
-import { accountAsSeen, seesPrivateDetails } from "../audit-details.ts";
+import { accountAsSeen, seesPrivateDetails, withoutAccountNames } from "../audit-details.ts";
 import { recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { refuseConnectingProject } from "../project-org.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
@@ -29,7 +29,6 @@ import {
 import type { DeployTokenStatus } from "../security/token-vault.ts";
 import { disconnectDeployToken } from "../security/cloudflare-sign-in.ts";
 import { inactiveTokenReport } from "../../../../packages/deploy/src/target.ts";
-import type { CloudflareTokenVerificationReport } from "../../../../packages/deploy/src/target.ts";
 
 export interface CloudflareTokenConnectRoutesOptions {
   /** How the real Cloudflare client reaches Cloudflare (StudioApiAppOptions.deploy). */
@@ -200,15 +199,6 @@ async function discardedWhileChecked(
     details: { tokenRef, code: DISCARDED_WHILE_CHECKED.error.code },
   });
   return DISCARDED_WHILE_CHECKED;
-}
-
-/** A check's report for somebody who may not see the account's name: its sentence says it too, and it can list other accounts. */
-export function withoutAccountNames({ accounts: _accounts, ...report }: CloudflareTokenVerificationReport): CloudflareTokenVerificationReport {
-  const seen = accountAsSeen(report, false);
-  return {
-    ...seen,
-    summaryMessage: report.accountName ? report.summaryMessage.replaceAll(report.accountName, () => seen.accountName!) : report.summaryMessage,
-  };
 }
 
 export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenConnectRoutesOptions) {
