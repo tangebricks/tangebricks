@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { API_KEY_AUTHENTICATION, AUTHENTICATED_BY_VAR, PX_RATE_LIMITS_DDL, applyMigration } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import { createFakeGateway, createWallet, createWalletRoutes } from "../bricks/credit-wallet/src/index.ts";
-import { createMarketplaceSplitsRoutes } from "../bricks/marketplace-splits/src/index.ts";
+import { MarketplaceSplitsService, createMarketplaceSplitsRoutes } from "../bricks/marketplace-splits/src/index.ts";
 import { workspaceMiddleware } from "../bricks/multi-workspace/src/index.ts";
 import { RbacService, permissionResolverMiddleware } from "../bricks/rbac-policy/src/index.ts";
 
@@ -74,6 +74,8 @@ beforeEach(async () => {
     ["mel", "member"],
     ["max", "member"],
     ["system", "member"],
+    ["transfer", "member"],
+    ["import", "member"],
   ])
     await db.prepare("INSERT INTO mw_members (workspace_id, user_id, role) VALUES (?, ?, ?)").bind(WS, user, role).run();
 });
@@ -96,6 +98,13 @@ describe("marketplace-splits reads", () => {
     expect(refused.status).toBe(403);
     expect(refused.json).toMatchObject(denied(`marketplace-splits/${resource}.${action}`));
     expect(await call("GET", `${path}no-such-shop`, "mel")).toEqual(refused);
+  });
+
+  it("a blank vendor id lists no payouts, not everybody's", async () => {
+    const splits = new MarketplaceSplitsService(db);
+    await db.prepare("INSERT INTO split_payouts (id, workspace_id, vendor_id, amount_cents, method) VALUES ('p1', ?, 'shop-1', 5, 'manual')").bind(WS).run();
+    expect(await splits.listPayouts(WS, " ")).toEqual([]);
+    expect(await splits.listPayouts(WS)).toHaveLength(1);
   });
 
   it("the list of all payouts and a wrong currency are refused the same way", async () => {
@@ -158,9 +167,11 @@ describe("credit-wallet", () => {
   it("the entries no person made belong to nobody, also not to a person with that id", async () => {
     const call = appWith();
     await fund();
-    const refused = await call("GET", "/wallet/history", "system");
-    expect(refused.status).toBe(403);
-    expect(refused.json).toMatchObject(denied("credit-wallet/ledger.read"));
+    for (const user of ["system", "transfer", "import"]) {
+      const refused = await call("GET", "/wallet/history", user);
+      expect(refused.status).toBe(403);
+      expect(refused.json).toMatchObject(denied("credit-wallet/ledger.read"));
+    }
   });
 
   it("ledger.read given to a member shows the whole history; an API key follows its own role", async () => {

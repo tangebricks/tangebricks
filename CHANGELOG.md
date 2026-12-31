@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **marketplace-splits 3.0.0: who can read vendors' terms, balances and payouts is now a permission.** Owners and admins have
   it; members no longer read them. The brick's README shows how an app gives a seller their own numbers.
 - **A privacy export no longer holds the token of an invite.** It still lists the invites, and says which column it left out.
+  An app gets this when it upgrades multi-workspace to 3.0.0: `upgrade` rewrites `src/privacy.generated.ts`. If you changed that
+  file yourself, merge the difference `upgrade` shows.
 - **checkout-gateway 2.0.0: who can read invoices is now a permission.** Owners and admins have it; members no longer read the
   workspace's invoices, or payment sessions that somebody else started. A person still reads the sessions they started, and
   every member can still start a payment.

@@ -161,8 +161,8 @@ const TransferSchema = z.object({
 
 type Ctx = Context<WalletEnv>;
 
-/** The user id on entries that no person made (the charger's default). */
-const SYSTEM_USER = "system";
+/** The user ids on entries that no person made: the charger's default, a received transfer, an imported balance. */
+const NOBODY: ReadonlySet<string> = new Set(["system", "transfer", "import"]);
 
 /**
  * Story 3.6: ledger keys the wallet writes itself (`order:<id>`, an order's top-up). A client's idempotency key may never
@@ -273,7 +273,7 @@ export function createWalletRoutes(options: WalletRoutesOptions): Hono<WalletEnv
   // The caller's workspace ledger, newest first. Filters by the resolved workspace only. A transfer's row carries its
   // transfer code; the destination's row says nothing else about the source. Story 14.47: the whole ledger needs
   // `ledger.read`, owner or admin by default. Without it the caller gets the entries that name them (`scope` says which);
-  // "system" entries are the bricks' own and name nobody.
+  // the bricks' own entries (`NOBODY`) name no person.
   router.get("/wallet/history", async (c) => {
     const ctx = needWorkspace(c);
     if ("failure" in ctx) return ctx.failure;
@@ -281,7 +281,7 @@ export function createWalletRoutes(options: WalletRoutesOptions): Hono<WalletEnv
     // Only a plain "no" narrows the answer: a check that failed is that failure.
     if (denied && denied.status !== 403) return denied;
     const uid = ctx.user.uid;
-    if (denied && (!uid || uid === SYSTEM_USER)) return denied;
+    if (denied && (!uid || NOBODY.has(uid))) return denied;
     try {
       const results = await scoped(c.env.DB, ctx.workspace.id).select<{
         id: string;
