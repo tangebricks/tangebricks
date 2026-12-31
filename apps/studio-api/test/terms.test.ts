@@ -157,8 +157,10 @@ describe("the settings", () => {
 it("wrong settings answer the same for a GitHub address nobody confirmed, with an account or without", async () => {
   const { email } = await older();
   const settings = { ...WRONG, PX_VERIFIED_EMAIL: "required" };
-  for (const address of [email, fresh("nobody")])
-    expect((await new Browser(settings).github(address, false)).location, address).toMatch(/^\/sign-in\?error=account_not_linked(&|$)/);
+  const answers = [];
+  for (const address of [email, fresh("nobody")]) answers.push((await new Browser(settings).github(address, false)).location);
+  expect(answers[0]).toMatch(/^\/sign-in\?error=account_not_linked(&|$)/);
+  expect(answers[1]).toBe(answers[0]);
 });
 
 describe("a sign-up", () => {
@@ -340,13 +342,20 @@ it("names each route that needs no acceptance, and none that looks like one", ()
   for (const open of [
     "POST /api/me/delete",
     "POST /api/me/email/start",
+    "POST /api/me/invites/i/decline",
     "POST /api/auth/logout",
+    "POST /api/auth/sign-out",
+    "POST /api/auth/sign-in/social",
+    "POST /api/auth/change-password",
+    "POST /api/auth/revoke-other-sessions",
     "DELETE /api/orgs/o1",
     "DELETE /api/orgs/o1/mcp-tokens/t",
     "PATCH /api/orgs/o1/members/u",
   ])
     expect(WITHOUT_TERMS.test(open), open).toBe(true);
   for (const closed of [
+    "POST /api/auth/update-user",
+    "POST /api/auth/unlink-account",
     "POST /api/orgs",
     "POST /api/orgs/o1/members",
     "PATCH /api/orgs/o1/mcp-tokens/t",
