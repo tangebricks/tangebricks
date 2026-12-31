@@ -70,7 +70,8 @@ export const ACCOUNT_COPY = {
       `${project}, ${env === "production" ? "production" : env === "preview" ? "preview" : env}${account ? `, on ${account}` : ""}`,
     environmentsLost: "Studio's list of environments that keep running was lost with the answer. Look in your Cloudflare account.",
     notConfirmedTitle: "Cloudflare did not confirm that Studio's access has ended.",
-    notConfirmed: (n: number) => `${countOf(n, "sign-in", "sign-ins")} not confirmed. Open Manage OAuth authorizations in Cloudflare and revoke Studio there.`,
+    notConfirmed: (n: number) =>
+      `${countOf(n, "connection", "connections")} not confirmed. Open Manage OAuth authorizations in Cloudflare and revoke Studio there.`,
     notConfirmedLink: "Manage OAuth authorizations",
     notConfirmedUrl: "https://dash.cloudflare.com/?to=/profile/access-management/authorization",
   },

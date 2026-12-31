@@ -4,9 +4,8 @@ import { INVITE_COPY } from "../copy/settings.ts";
 import { useSignOut } from "../pages/_shared/use-sign-out.ts";
 import { useInviteAnswer } from "../shell/invite-answer.tsx";
 import { useStudioStore } from "../store.ts";
-import { ACCOUNT_COPY } from "../copy/account.ts";
+import { OpenAccount } from "./open-account.tsx";
 import { Button } from "../ui/button.tsx";
-import { Link } from "../ui/link.tsx";
 import { Toaster, toast } from "../ui/toast.tsx";
 
 /**
@@ -28,7 +27,7 @@ export function Suspended() {
         {user.suspended ? null : (
           <>
             <Invites />
-            <Link to="/account">{ACCOUNT_COPY.openAccount}</Link>
+            <OpenAccount />
           </>
         )}
         <Button type="button" variant="primary" onClick={signOut}>

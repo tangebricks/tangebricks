@@ -314,3 +314,18 @@ test("what is not finished can be finished, and a failure on the way is said", a
   await expect(page202).toContainText("Slow team is deleted.");
   await expect(page.getByTestId("kept-environments")).toBeVisible();
 });
+
+test("somebody who must confirm their address first can still delete the account", async ({ page }) => {
+  await signUp(page, "unconfirmed");
+  await page.route("**/api/auth/me", async (route) => {
+    const answer = await route.fetch();
+    const body = (await answer.json()) as { user: object };
+    await route.fulfill({ response: answer, json: { ...body, user: { ...body.user, confirmEmail: true } } });
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("confirm-email")).toBeVisible();
+  await page.getByTestId("open-account").click();
+  await expect(page.getByTestId("delete-form")).toBeVisible();
+  await expect(page.getByTestId("download-start")).toHaveCount(0);
+  await expect(page.locator("#download")).toContainText("Confirm your email address first.");
+});

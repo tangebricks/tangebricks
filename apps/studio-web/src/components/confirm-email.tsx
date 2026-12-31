@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { confirmEmail, sendConfirmCode } from "../api.ts";
-import { ACCOUNT_COPY } from "../copy/account.ts";
+import { OpenAccount } from "./open-account.tsx";
 import { AUTH_COPY, SIGN_UP_COPY } from "../copy/auth.ts";
 import { useSignOut } from "../pages/_shared/use-sign-out.ts";
 import { useStudioStore } from "../store.ts";
@@ -9,7 +9,6 @@ import { Button } from "../ui/button.tsx";
 import { Callout } from "../ui/callout.tsx";
 import { Field } from "../ui/field.tsx";
 import { Input } from "../ui/input.tsx";
-import { Link } from "../ui/link.tsx";
 import { Toaster } from "../ui/toast.tsx";
 
 /**
@@ -81,7 +80,7 @@ export function ConfirmEmail() {
         <Button type="button" variant="secondary" onClick={signOut}>
           {SIGN_UP_COPY.signOut}
         </Button>
-        <Link to="/account">{ACCOUNT_COPY.openAccount}</Link>
+        <OpenAccount />
       </form>
       <Toaster />
     </main>
