@@ -70,7 +70,7 @@ export function analyzeSqlMigrations(migrations: AnalyzeMigrationsInput, options
           };
         }
         // A column that was added since has a type too.
-        const added = /^ALTER\s+TABLE\s+(\S+)\s+ADD\s+(?:COLUMN\s+)?(\S+)\s+(\w+)/i.exec(stmt);
+        const added = stmt.match(/^ALTER\s+TABLE\s+(\S+)\s+ADD\s+(?:COLUMN\s+)?(\S+)\s+(\w+)/i);
         if (added) {
           const table = cleanSqlIdentifier(added[1]!);
           knownTables[table] = { ...knownTables[table], [cleanSqlIdentifier(added[2]!)]: added[3]!.toUpperCase() };

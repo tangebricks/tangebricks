@@ -46,7 +46,7 @@ const LIST = String.raw`\(('\w+'(?:, ?'\w+')*)\)`;
 /** What a CHECK of columnDefinitions (the SDK) takes; every other text is `other`. */
 function accepted(check: string, column: string): Accepts {
   const text = check.replace(/\s+/g, " ").replace(/^\( | \)$/g, (b) => b.trim());
-  const own = (pattern: string) => new RegExp(`^\\(${pattern.replaceAll("COL", `"?${column}"?`)}\\)$`, "i").exec(text);
+  const own = (pattern: string) => text.match(new RegExp(`^\\(${pattern.replaceAll("COL", `"?${column}"?`)}\\)$`, "i"));
   let m = own(String.raw`length\(COL\) <= (\d+)`);
   if (m) return { kind: "text", max: Number(m[1]) };
   if (own(String.raw`length\(COL\) = 36`)) return { kind: "id" };
@@ -63,10 +63,9 @@ function accepted(check: string, column: string): Accepts {
 
 /** The rule in a column's definition, `"name" TYPE ...`. */
 export function columnRule(definition: string): ColumnRule {
-  const head =
-    /^("[^"]+"|`[^`]+`|\[[^\]]+\]|\w+)\s*((?!(?:NOT|DEFAULT|CHECK|UNIQUE|PRIMARY|REFERENCES|COLLATE|GENERATED|AS|CONSTRAINT|NULL)\b)[A-Za-z]\w*)?/i.exec(
-      definition.trim(),
-    );
+  const head = definition
+    .trim()
+    .match(/^("[^"]+"|`[^`]+`|\[[^\]]+\]|\w+)\s*((?!(?:NOT|DEFAULT|CHECK|UNIQUE|PRIMARY|REFERENCES|COLLATE|GENERATED|AS|CONSTRAINT|NULL)\b)[A-Za-z]\w*)?/i);
   const column = cleanSqlIdentifier(head?.[1] ?? "");
   const rule: ColumnRule = { type: head?.[2] ?? "", notNull: false, accepts: { kind: "any" } };
   let rest = definition
@@ -74,8 +73,8 @@ export function columnRule(definition: string): ColumnRule {
     .slice(head?.[0].length ?? 0)
     .trim();
   while (rest) {
-    const check = /^CHECK\s*(?=\()/i.exec(rest);
-    const plain = /^(?:(NOT\s+NULL)|DEFAULT\s+('(?:[^']|'')*'|[-+]?\d+(?:\.\d+)?|NULL))(?=\s|$)/i.exec(rest);
+    const check = rest.match(/^CHECK\s*(?=\()/i);
+    const plain = rest.match(/^(?:(NOT\s+NULL)|DEFAULT\s+('(?:[^']|'')*'|[-+]?\d+(?:\.\d+)?|NULL))(?=\s|$)/i);
     if (check && rule.accepts.kind === "any") {
       const end = closing(rest, check[0].length);
       rule.accepts = accepted(rest.slice(check[0].length, end), column);
@@ -226,8 +225,8 @@ export function finishSql(table: string, field: string, names: readonly string[]
  * columns keep their names and take everything they took. What is set aside has to come back as part of it.
  */
 export function onlyWidens(name: string, statements: readonly string[]): boolean {
-  const base = /^widen_column__(\w+)(?:\.\d+)?\.sql$/.exec(migrationKey(name))?.[1];
-  const table = /^(?:ALTER TABLE|UPDATE) "ent_(\w+)" /.exec(statements.find((s) => /^(ALTER|UPDATE)/.test(s)) ?? "")?.[1];
+  const base = migrationKey(name).match(/^widen_column__(\w+)(?:\.\d+)?\.sql$/)?.[1];
+  const table = (statements.find((s) => /^(ALTER|UPDATE)/.test(s)) ?? "").match(/^(?:ALTER TABLE|UPDATE) "ent_(\w+)" /)?.[1];
   if (!base || !table || !base.startsWith(`${table}_`)) return false;
   const field = base.slice(table.length + 1);
   const column = `(?:${field}|${field}__currency)`;
@@ -241,8 +240,8 @@ export function onlyWidens(name: string, statements: readonly string[]): boolean
   const back: string[] = [];
   for (const statement of statements) {
     if (own.some((pattern) => pattern.test(statement))) continue;
-    const drop = /^DROP (?:INDEX|TRIGGER|VIEW) "([^"]+)"$/.exec(statement);
-    const create = /^CREATE (?:UNIQUE INDEX|INDEX|TRIGGER|VIEW) ("[^"]+"|`[^`]+`|\[[^\]]+\]|\w+)/i.exec(statement);
+    const drop = statement.match(/^DROP (?:INDEX|TRIGGER|VIEW) "([^"]+)"$/);
+    const create = statement.match(/^CREATE (?:UNIQUE INDEX|INDEX|TRIGGER|VIEW) ("[^"]+"|`[^`]+`|\[[^\]]+\]|\w+)/i);
     if (drop) gone.push(drop[1]!.toLowerCase());
     else if (create) back.push(cleanSqlIdentifier(create[1]!).toLowerCase());
     else return false;

@@ -2068,7 +2068,7 @@ planFor
 planMove
     calls planFor
     refuses { status: ctx.status } if !ctx.ok
-    guard refuseMissing(p, envName, ctx) -> exits if refused with its own answer
+    guard refuseBlocked(p, envName, ctx) -> exits if refused with its own answer
 planMustFit
     calls compareWithDatabase
     guard refuseUnconfirmedDrops(move, plan, live) [when move]
@@ -2098,17 +2098,17 @@ read
     calls accessStatement
 readyForProduction
     calls planFor
-    guard refuseMissing(p, "production", ctx) -> exits if refused with its own answer
+    guard refuseBlocked(p, "production", ctx) -> exits if refused with its own answer
     calls notApproved
 readyToMove
     calls planFor
     refuses { status: first.status } if !first.ok
-    guard refuseMissing(p, "preview", first) -> exits if refused with its own answer
+    guard refuseBlocked(p, "preview", first) -> exits if refused with its own answer
     calls notApproved
     calls storeAndBindSecrets
     refuses { status: made.status } if !made.ok
     refuses { status: ctx.status } if !ctx.ok
-    guard refuseMissing(p, "preview", ctx) -> no exit found on its result
+    guard refuseBlocked(p, "preview", ctx) -> no exit found on its result
 recordOnEnvironment
     calls recordStudioAuditLog
 recordStudioAuditLog
@@ -2116,6 +2116,9 @@ recordStudioAuditLog
     calls studioAuditLogStatements
 recorded
     calls studioAuditLogStatements
+refuseBlocked
+    body a9ea2a5b
+    calls recordStudioAuditLog
 refuseChangedMove
     body dd07c1ad
 refuseConnectingProject
@@ -2123,9 +2126,6 @@ refuseConnectingProject
 refuseMcpTokenOnOrgRoute
     body e3ee697a
     test caller.kind !== "mcp_token" -> exits if caller.kind !== "mcp_token" with its own answer
-refuseMissing
-    body 0a3a1ff8
-    calls recordStudioAuditLog
 refuseMoverNow
     body ae388a35
     guard resolveStudioCaller(env, request) -> exits if !resolved.ok with its own answer
