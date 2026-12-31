@@ -192,7 +192,9 @@ class PlanPage {
         h(
           "div",
           { class: "row" },
-          button("Close a payment page", () => this.closePaymentPage("This is about a payment page that is still open for this workspace.")),
+          button("Close a payment page", () =>
+            this.closePaymentPage("If somebody opened a payment page for this workspace, this closes it. Then nobody can pay on it any more."),
+          ),
         ),
       );
 
@@ -203,7 +205,7 @@ class PlanPage {
         "ul",
         { class: "cards" },
         ...this.plans.map((one) => {
-          const [is, act] = one.id === subscription.plan_id ? ["This is the plan now."] : mayChange ? this.way(one) : [];
+          const [is, act] = one.id === subscription.plan_id && !this.over ? ["This is the plan now."] : mayChange ? this.way(one) : [];
           return h(
             "li",
             {},
@@ -297,6 +299,7 @@ class PlanPage {
         const answer = await ask(api.post("/api/subscriptions/change", { body: { planId: to.id } }));
         if (!this.page.shown()) return undefined;
         if (answer.ok) return this.here(`The plan is ${answer.data.subscription.plan?.name ?? answer.data.subscription.plan_id} now.`);
+        this.unsure ||= uncertain(answer);
         if (lost(answer)) return this.here("No clear answer came, so the plan may be changed or not. This is how it is now; look again in a minute.");
         return this.stuck(answer.error.code) ? undefined : refusal(answer, WORDS);
       },
@@ -328,7 +331,10 @@ class PlanPage {
   /** Refusals the person can do something about here. Answers true when it shows what. */
   private stuck(code: string): boolean {
     if (code === "START_PENDING") {
-      this.closePaymentPage("Somebody in this workspace opened a payment page for a plan less than an hour ago, so nothing was changed.");
+      this.closePaymentPage(
+        "Somebody in this workspace opened a payment page for a plan less than an hour ago, so nothing was changed.",
+        "Finish the payment there. Or close that page here: then nobody can pay on it any more, and you can choose again.",
+      );
       return true;
     }
     if (code === "ALREADY_SUBSCRIBED") {
@@ -350,10 +356,10 @@ class PlanPage {
     return false;
   }
 
-  private closePaymentPage(why: string): void {
+  private closePaymentPage(...about: string[]): void {
     sure(
       this.page,
-      [why, "Finish the payment there. Or close that page here: then nobody can pay on it any more, and you can choose again."],
+      about,
       "Close that payment page",
       async () => {
         const answer = await ask(api.post("/api/subscriptions/start/close"));
@@ -381,10 +387,20 @@ class PlanPage {
   /** `until`: the end of the time that is paid for; without it there is nothing to wait for. */
   private cancel(planId: string | undefined, subscriptionId: string | undefined, until: string | undefined): void {
     const name = planId === undefined ? undefined : this.nameOf(planId);
+    // One of the plans under "Also paid for". Another one is used, and canceling this one does not change that.
+    const spare = subscriptionId !== undefined && subscriptionId !== this.now.subscription.provider_subscription_id;
     const end = choice(
       "When does it end?",
       [
-        ...(until ? [{ value: "later" as const, label: `On ${until}`, about: "It is paid until then, and you can use it until then." }] : []),
+        ...(until
+          ? [
+              {
+                value: "later" as const,
+                label: `On ${until}`,
+                about: spare ? "It is paid until then." : "It is paid until then, and you can use it until then.",
+              },
+            ]
+          : []),
         { value: "now" as const, label: "At once", about: until ? "The time you paid for is given up. You get no money back." : "You get no money back." },
       ],
       until ? "later" : "now",
@@ -400,7 +416,11 @@ class PlanPage {
     );
     this.page.instead(
       first,
-      text("It is not charged again. When it ends, the workspace goes to the free plan, or to another plan that is paid for."),
+      text(
+        spare
+          ? "It is not charged again. The workspace uses another plan now, and that one stays."
+          : "It is not charged again. When it ends, the workspace goes to the free plan, or to another plan that is paid for.",
+      ),
       withChoices(
         form(
           [],
@@ -414,7 +434,7 @@ class PlanPage {
             if (answer.ok) {
               const more = answer.data.other_subscription_goes_on ? " Another plan of this workspace goes on and is charged: see below." : "";
               if (!answer.data.success) return this.here(`There was nothing to cancel.${more}`);
-              if (planId !== this.now.subscription.plan_id) return this.here(`That plan is canceled and is not charged again.${more}`);
+              if (spare || planId === undefined) return this.here(`That plan is canceled and is not charged again.${more}`);
               return this.here(
                 `${immediately || !until ? "The plan is canceled and has ended." : `The plan is canceled. It works until ${until} and is not charged again.`}${more}`,
               );

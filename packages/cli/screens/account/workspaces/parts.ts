@@ -210,5 +210,5 @@ export function once(page: Page, about: readonly (Node | string)[], secret: stri
 export const bold = (part: Node | string): HTMLElement => h("strong", {}, part);
 /** A sentence of several parts. */
 export const line = (...parts: (Node | string)[]): HTMLElement => h("span", {}, ...parts);
-/** Whether nobody knows if the app did it: no answer came, or the app failed on the way. */
-export const uncertain = (answer: { ok?: boolean; status: number }): boolean => answer.ok !== true && (answer.status === 0 || answer.status >= 500);
+/** Whether nobody knows if the app did it: no answer came, the app failed on the way, or the answer cannot be read. */
+export const uncertain = (answer: { ok?: boolean; status: number }): boolean => answer.ok !== true && (answer.status < 400 || answer.status >= 500);

@@ -44,7 +44,7 @@ export const apiKeys: Screen = {
       );
       const end = choice("When does it stop working?", DAYS, "90");
       // One number for each key that is asked for: when an answer got uncertain, asking again with it makes no second key.
-      let request: { what: string; id: string } | undefined;
+      let request: { what: string; id: string; unsure?: boolean } | undefined;
       page.add(
         h("h2", {}, "Make a key"),
         withChoices(
@@ -66,8 +66,12 @@ export const apiKeys: Screen = {
                 );
               const answer = await ask(api.post("/api/api-keys", { body, headers: { "Idempotency-Key": (request ??= { what, id: crypto.randomUUID() }).id } }));
               if (!page.shown()) return undefined;
-              if (uncertain(answer)) return "No clear answer came, so the key may be made or not. Try again: that makes no second one.";
-              request = undefined;
+              if (uncertain(answer)) {
+                request.unsure = true;
+                return "No clear answer came, so the key may be made or not. Try again: that makes no second one.";
+              }
+              // After an uncertain try, a refusal such as "too often" does not say that the first one made nothing.
+              if (answer.ok || !request.unsure || answer.error.code === "IDEMPOTENCY_KEY_USED_BY_REVOKED_KEY") request = undefined;
               if (!answer.ok)
                 return refusal(answer, {
                   VALIDATION_ERROR: "Type a name of 1 to 100 letters.",

@@ -475,6 +475,7 @@ test("a plan that is charged again and again: paying elsewhere, canceling, and t
   // The app still names the plan. It is over all the same, and another one can be started.
   await expect(page.getByText("It was canceled and has ended. It is not charged again.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Cancel the plan" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Choose PRO" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Choose BASIC" })).toBeVisible();
   await looksRight(page, "81-plan-ended");
 });

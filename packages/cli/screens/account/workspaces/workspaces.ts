@@ -159,7 +159,7 @@ const deleting = (page: Page, one: Workspace): HTMLElement[] => {
         }
         return refusal(answer, {
           SUBSCRIPTION_ACTIVE:
-            "This workspace has a plan that is charged again and again. End it at once on the page “Plan”, or wait until a canceled one is over. Nothing was deleted.",
+            "This workspace has a plan that is charged again and again. End it at once on the page “Plan”. If it is canceled already, choose the free plan there to end it now. If the page shows the free plan, choose the plan somebody tried to pay for: then you can cancel it. Nothing was deleted.",
           SUBSCRIPTION_STARTING:
             "Somebody has started to pay for a plan, and it is not known yet whether it was paid. Close the payment page on the page “Plan”, or try again later. If this stays, ask the people who run this app. Nothing was deleted.",
         });
