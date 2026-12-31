@@ -545,7 +545,17 @@ describe("the rollback sheet: review fixes (story 11.5)", () => {
       expect(updated).toHaveBeenCalledTimes(1);
       cleanup();
 
-      answer = { ok: false, error: { code: "DATA_RESTORE_STATE_UNKNOWN", message: "x", codeRolledBack: true, dataRestored: "unknown", deployId: "dep_v3" } };
+      answer = {
+        ok: false,
+        error: {
+          code: "DATA_RESTORE_STATE_UNKNOWN",
+          message: "x",
+          codeRolledBack: true,
+          dataRestored: "unknown",
+          previous_bookmark: "bm-before",
+          deployId: "dep_v3",
+        },
+      };
       render(sheet(newClient()));
       await screen.findByTestId("rollback-worker-diff-card");
       fireEvent.click(screen.getByRole("checkbox", { name: "Restore data too" }));
@@ -553,11 +563,26 @@ describe("the rollback sheet: review fixes (story 11.5)", () => {
       fireEvent.click(screen.getByTestId("confirm-rollback-button"));
       await waitFor(() => expect(screen.getByTestId("rollback-sheet").getAttribute("data-state")).toBe("failed"));
       expect(screen.getByTestId("rollback-progress").textContent).toContain("Rolled back to r1; whether the data was restored is unknown.");
+      expect(screen.getByTestId("rollback-progress").textContent).toContain("bm-before");
       expect(screen.getByTestId("rollback-progress").textContent).toContain("Run the rollback's dry run again");
       expect(updated).toHaveBeenCalledTimes(2);
     } finally {
       window.removeEventListener("studio:environments-updated", updated);
     }
+  });
+
+  it("a rollback whose data restore failed and whose code was put back does not say the code went back", async () => {
+    const error = { code: "DATA_RESTORE_FAILED", message: "x", codeRolledBack: false, dataRestored: false };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      return body.dryRun ? json(dryRun()) : json({ ok: false, error }, 502);
+    });
+    render(sheet(newClient()));
+    await screen.findByTestId("rollback-worker-diff-card");
+    fireEvent.click(screen.getByTestId("confirm-rollback-button"));
+    await waitFor(() => expect(screen.getByTestId("rollback-sheet").getAttribute("data-state")).toBe("failed"));
+    expect(screen.getByTestId("rollback-progress").textContent).toContain("was put back");
+    expect(screen.getByTestId("rollback-progress").textContent).not.toContain("rollback stands");
   });
 
   it("a rollback that was not recorded says what was made, does not tell to deploy, and refreshes what is live", async () => {

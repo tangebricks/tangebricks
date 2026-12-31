@@ -211,9 +211,10 @@ describe("Studio brick upgrades (story 6.1)", () => {
       expect(refused.body.error).toMatchObject({ code: "UPGRADE_MAJOR_REQUIRES_ACK", requiresAcknowledgement: [upgradeAckKey(BRICK, C)] });
       expect(String((refused.body.error as { message: string }).message)).toMatch(/Nothing was deployed/);
       expect(await w.lockIn("preview")).toEqual(previewBefore);
-      // a malformed acknowledgement acknowledges nothing
+      // a malformed acknowledgement acknowledges nothing: the request is refused by the name of the field (story 14.55)
       const malformed = await onC("POST", `${P}/preview/deploy`, { acknowledgeUpgrades: [`${BRICK}@${maj + 1}; drop`] }, session, orgId);
-      expect((malformed.body.error as { code?: string }).code).toBe("UPGRADE_MAJOR_REQUIRES_ACK");
+      expect(malformed.status).toBe(400);
+      expect(malformed.body.error).toMatchObject({ code: "INVALID_DEPLOY_BODY", fields: ["acknowledgeUpgrades.0"] });
       // an agent's deploy is refused the same way, before any approval is even asked
       const issued = await onC(
         "POST",

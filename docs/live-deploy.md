@@ -568,15 +568,18 @@ schedules from that time can then go out a second time.
     history answers: Cloudflare refuses a time in the first moments of a database. If Cloudflare refuses, the answer is 409 `RESTORE_POINT_UNVERIFIED` and nothing is changed. Past 7
     days the plan also carries a warning.
   - The code goes back first, then the data. The answer carries `previous_bookmark`, which undoes the restore.
-  - If the restore call fails, Studio reads the database's own migrations back before recording anything:
-    - **They show the restore happened** (only its answer was lost): it is recorded as restored, with `answerLost: true`
-      and no undo token.
-    - **They show it did not happen, and the code-only rollback was allowed:** the code stays rolled back and the answer
+  - Just before the restore, Studio writes the time in its own state table in the database and takes a bookmark. If the restore
+    call fails, it reads the database back before recording anything. A restore takes that time back too, so it shows what
+    happened; without it, Studio compares the applied migrations.
+    - **It shows the restore happened** (only its answer was lost): it is recorded as restored, with `answerLost: true`.
+      `previous_bookmark` is the bookmark Studio took just before.
+    - **It shows it did not happen, and the code-only rollback was allowed:** the code stays rolled back and the answer
       is 502 `DATA_RESTORE_FAILED`.
-    - **They show it did not happen, and the code-only rollback was refused:** the code it replaced is uploaded again, so
+    - **It shows it did not happen, and the code-only rollback was refused:** the code it replaced is uploaded again, so
       the older code never stays on a schema it was refused on. The answer is 502 `DATA_RESTORE_FAILED` with
       `codeRolledBack: false`.
-    - **They cannot be read:** the answer is 502 `DATA_RESTORE_STATE_UNKNOWN`. The environment is marked unknown, and
+    - **It cannot be read, or does not show it:** the answer is 502 `DATA_RESTORE_STATE_UNKNOWN`, with what to check and
+      `previous_bookmark`. The environment is marked unknown, and
       deploys and promotions are refused with 409 `ENVIRONMENT_STATE_UNKNOWN` until any rollback review reads the
       database back and reconciles.
 - **What is recorded.** After a code rollback, the environment keeps its newer migrations on record, so a later deploy does

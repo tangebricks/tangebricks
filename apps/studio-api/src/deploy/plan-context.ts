@@ -50,6 +50,8 @@ import type { TimedJobsPlan } from "./timed-jobs.ts";
 import { isDeployFallbackToken } from "./fallback-token.ts";
 import { usableBuild } from "./outdated-build.ts";
 import { promotedRevision } from "./promoted-revision.ts";
+import { refuseOtherRevision } from "./ships-preview.ts";
+import type { NamedRevision } from "./ships-preview.ts";
 import type { PromotedBuild } from "./promoted-revision.ts";
 import { upgradeRefusalError } from "./upgrades.ts";
 
@@ -72,6 +74,8 @@ export async function buildEnvironmentPlanContext(
       sha256?: string;
     }>;
     persistCustomMigrations?: boolean;
+    /** Story 14.55: the revision the request names. Another one than would ship is refused, before anything is built or saved. */
+    named?: NamedRevision;
     /** Story 6.1: the major brick upgrades this plan or deploy acknowledges (`<brick>@<major>`). */
     acknowledgeUpgrades?: readonly string[];
     /** Plan for this account and token, which are not the saved ones yet; no environment is bound to them. */
@@ -205,6 +209,8 @@ export async function buildEnvironmentPlanContext(
   const shipped = params.promoted ? await promotedRevision(db, stub, project, params.promoted, head) : { ok: true as const, current: head };
   if (!shipped.ok) return shipped;
   const { current } = shipped;
+  const other = refuseOtherRevision(params.named, current.revision, Boolean(params.promoted));
+  if (other) return other;
 
   // Story 6.1: the lock of the build live here now; the new build is assembled and checked against it. A fresh
   // environment has none, so nothing below changes for a first deploy.

@@ -545,6 +545,8 @@ export class MockCloudflareControlPlane implements CloudflareApiClient {
     meta: { buildHash?: string; codeHash?: string; graphHash?: string },
   ): Promise<void> {
     this.recordEnvironmentMetadata(accountId, scriptName, databaseName, meta);
+    const db = this.databases.get(`${accountId}:${databaseName}`);
+    if (db && meta.buildHash !== undefined) db.recordedAt = new Date().toISOString();
   }
 
   recordEnvironmentMetadata(

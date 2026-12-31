@@ -389,6 +389,8 @@ export const ROLLBACK_SHEET_COPY = {
   notRecordedFix: "Look at this environment's account and deployments first. A deploy from here puts the project's current version live, not this one.",
   partialNotRestored: (rev: number) => `Rolled back to r${rev}; the data was not restored.`,
   partialUnknown: (rev: number) => `Rolled back to r${rev}; whether the data was restored is unknown.`,
+  codePutBack: "The code it replaced was put back, so nothing changed for the app. Try the rollback again.",
+  wayBack: (bookmark: string) => `The data as it was just before is at the D1 bookmark ${bookmark}.`,
   appCode: (script: string) => `App code (${script})`,
   cachedBuild: "Cached build reused",
   code: (from: string, to: string) => `Code ${from} → ${to}`,

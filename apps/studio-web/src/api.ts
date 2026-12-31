@@ -1972,6 +1972,7 @@ interface StudioActionErrorPayload {
   /** Story 11.5: a rollback whose code went back while its data restore failed or is unknown. */
   codeRolledBack?: boolean;
   dataRestored?: boolean | "unknown";
+  previous_bookmark?: string;
   deployId?: string;
 }
 
@@ -2404,6 +2405,8 @@ export type RollbackExecutionResponse =
         /** Story 11.5: the code went back, but the data restore failed (false) or its outcome is unknown. */
         codeRolledBack?: boolean;
         dataRestored?: boolean | "unknown";
+        /** The database just before a data restore whose outcome is unknown (a D1 bookmark). */
+        previousBookmark?: string;
         deployId?: string;
       };
       plan?: DeployPlanPayload;
@@ -2450,8 +2453,9 @@ export async function rollbackProjectEnvironment(
       ...(errObj.timedJobs ? { timedJobs: errObj.timedJobs } : {}),
       ...(errObj.refusals ? { refusals: errObj.refusals } : {}),
       ...(errObj.requiresAcknowledgement ? { requiresAcknowledgement: errObj.requiresAcknowledgement } : {}),
-      ...(errObj.codeRolledBack === true ? { codeRolledBack: true } : {}),
+      ...(errObj.codeRolledBack !== undefined ? { codeRolledBack: errObj.codeRolledBack } : {}),
       ...(errObj.dataRestored !== undefined ? { dataRestored: errObj.dataRestored } : {}),
+      ...(errObj.previous_bookmark ? { previousBookmark: errObj.previous_bookmark } : {}),
       ...(errObj.deployId ? { deployId: errObj.deployId } : {}),
     },
     plan: data.plan as DeployPlanPayload | undefined,

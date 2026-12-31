@@ -1161,7 +1161,7 @@ describe("Story 5.5 — Studio API Drift Detection & One-Click Rollback", () => 
     expect(res.status).toBe(200);
     const body = (await res.json()) as { restoreData: { restored: boolean; answerLost?: boolean }; previous_bookmark?: string };
     expect(body.restoreData).toMatchObject({ restored: true, answerLost: true });
-    expect(body.previous_bookmark).toBeUndefined();
+    expect(body.previous_bookmark).toEqual(expect.any(String)); // the bookmark Studio took just before
     expect(Object.keys(cp.inspectDatabase(conn.accountId, `px-${project}-preview`)!.graphs)).not.toContain("ws_customer:written_after_v2");
     expect((await envState(project)).state.appliedMigrations).not.toContain("0002_create_invoices.sql");
   });
@@ -1306,7 +1306,7 @@ describe("Story 5.5 — Studio API Drift Detection & One-Click Rollback", () => 
     try {
       const res = await goBack();
       expect(res.status, await res.clone().text()).toBe(200);
-      expect(asked).toBe(1);
+      expect(asked).toBe(2); // whether its history answers, and the bookmark from just before the restore
       expect(cp.calls.some((call) => call.action === "restore_d1")).toBe(true);
     } finally {
       delete patched.getD1Bookmark;

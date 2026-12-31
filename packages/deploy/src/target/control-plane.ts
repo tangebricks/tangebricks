@@ -44,6 +44,8 @@ export interface CloudflareD1DatabaseState {
   /** What the account records as last deployed (the real client reads these from the database's own state table). */
   buildHash?: string;
   codeHash?: string;
+  /** When recordDeployState last wrote the build hash. */
+  recordedAt?: string;
   tables: string[];
   /** Story 14.44: the CREATE statement the database keeps for each entity table. Missing when it is not known (the fake). */
   tableSql?: Record<string, string>;
