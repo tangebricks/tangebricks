@@ -180,7 +180,8 @@ export async function storeRunData(
   const runs = (data.runs ?? []).map((run) => cleanRun(run, rules));
   for (const run of runs) {
     await upsertRunRecord(db, run, stamp);
-    if (rules.envName) await markRunEnv(db, project, run.runId, rules.envName);
+    // Only its end needs it: how long a run is kept counts from there. So a report of each step costs no more.
+    if (rules.envName && (run.status === "succeeded" || run.status === "failed")) await markRunEnv(db, project, run.runId, rules.envName);
   }
   const events: StepEvent[] = [];
   for (const step of data.events ?? []) events.push(await insertStepEvent(db, cleanStep(step, rules), stamp));

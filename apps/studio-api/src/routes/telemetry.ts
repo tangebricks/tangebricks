@@ -124,7 +124,7 @@ export function createTelemetryRoutes() {
     if (webhookCollision) return idCollisionResponse(webhookCollision);
     const refused = await refusedWriteAs409(async () => {
       const rowsDb = await reporter.telemetryDb();
-      stored = await storeRunData(rowsDb, project, await runDataRules(rowsDb, project, payload.envName), {
+      stored = await storeRunData(rowsDb, project, await runDataRules(db, project, payload.envName), {
         ...(payload.run ? { runs: [payload.run] } : {}),
         events: payload.events,
         logs: payload.logs ?? [],
