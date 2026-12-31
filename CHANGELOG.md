@@ -616,7 +616,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   customer keeps it for `pastDueGraceDays` (3 by default), and then the workspace goes to the default plan. `dunningEmails`
   (off by default) writes to the people who manage billing at each step. `requireEntitlement` and `requireLimit` gate a
   route and say why they refuse. It follows the subscriptions your own code links, and those the app starts (next entry).
-  Apps that have none behave as before. See
+  With `recurringSubscriptions` off, canceling in the app does not stop Stripe from charging for one your code linked: cancel
+  at Stripe too. Apps that have none behave as before. See
   [Payments (beta)](docs/payments-beta.md) and [the design note](docs/billing-past-due.md).
 - **Start a recurring subscription through Stripe, in beta and for test mode only** (part of #173). The setting
   `recurringSubscriptions` of subscription-plans, off by default, adds `POST /subscriptions/start`. It was written from Stripe's

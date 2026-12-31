@@ -101,16 +101,16 @@ jobs:
           notes="releases/$TAG.notes.md"
           {
             printf 'Install: `npm create @tangebricks@%s`. See the [quick start](%s/docs/quick-start.md).\n\n' "$version" "$base"
-            if [ -f "$notes" ]; then cat "$notes"; else
+            if [ -s "$notes" ]; then cat "$notes"; else
               awk -v v="$version" 'index($0, "## [" v "] ") == 1 { p = 1; next } /^## \[/ { if (p) exit } p' CHANGELOG.md
-            fi | sed -E "s#\]\((\./)?((docs|bricks|packages|releases|apps|scripts|evidence)/[^)]*)\)#](${base}/\2)#g; s#\]\((CHANGELOG|README|RELEASING|CONTRIBUTING|PROOF)\.md(\#[^)]*)?\)#](${base}/\1.md\2)#g"
+            fi | sed -E "s#\]\((\.\.?/)*((docs|bricks|packages|releases|apps|scripts|evidence)/[^)]*)\)#](${base}/\2)#g; s#\]\((\.\.?/)*(CHANGELOG|README|RELEASING|CONTRIBUTING|PROOF)\.md(\#[^)]*)?\)#](${base}/\2.md\3)#g"
           } > all-notes.md
           # GitHub refuses a text of more than 125,000 characters, and by then the packages are on npm: cut it before.
           awk -v max=120000 -v url="$base/CHANGELOG.md" '
             { n += length($0) + 1 }
             n > max { printf "\nThe rest is in the [changelog](%s).\n", url; exit }
             { print }' all-notes.md > release-notes.md
-          if [ "$(wc -l < release-notes.md)" -lt 4 ]; then
+          if [ ! -s "$notes" ] && [ "$(wc -l < release-notes.md)" -lt 4 ]; then
             echo "CHANGELOG.md has no section for $version"; exit 1
           fi
           case "$TAG" in

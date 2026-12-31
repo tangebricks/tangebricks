@@ -66,6 +66,13 @@ test("a release with short notes of its own gets those", () => {
   expect(r.notes).not.toContain("- long");
 });
 
+test("short notes of one line are enough, and links written from their own folder work", () => {
+  const r = release({ "CHANGELOG.md": changelog("- long"), "releases/v0.7.0.notes.md": "See [all](../CHANGELOG.md) and [how](../docs/a.md#b)." });
+  expect(r.out).toBe("");
+  expect(r.status).toBe(0);
+  expect(r.notes).toContain(`See [all](${BASE}/CHANGELOG.md) and [how](${BASE}/docs/a.md#b).`);
+});
+
 test("a section longer than GitHub takes is cut at a line and says where the rest is", () => {
   const line = `- ${"é".repeat(98)}`;
   const r = release({ "CHANGELOG.md": changelog(Array(2_000).fill(line).join("\n")) });
