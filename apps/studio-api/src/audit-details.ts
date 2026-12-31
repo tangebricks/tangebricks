@@ -2,6 +2,7 @@
 // addresses to owners and admins only, and the activity log follows it.
 import { unnamedAccount } from "./security/token-vault.ts";
 import { canManageOrg, type StudioCaller, type StudioOrgRole } from "./auth.ts";
+import type { CloudflareTokenVerificationReport } from "../../../packages/deploy/src/target.ts";
 
 /** Fields that hold an address, a hint of a key, or the name of a Cloudflare account, which is often its owner's address. */
 const FOR_MANAGERS = /e-?mail(?!_?verified)|account_?name|hint|last_?4|network|ip_?(address|hash)|^ip$/i;
@@ -31,6 +32,15 @@ export function accountAsSeen<T extends object | null>(row: T, privateDetails: b
     ...row,
     ...(typeof accountName === "string" ? { accountName: typeof id === "string" ? unnamedAccount(id) : "" } : {}),
     ...(typeof tokenLast4 === "string" ? { tokenLast4: "" } : {}),
+  };
+}
+
+/** A check's report for somebody who may not see the account's name: its sentence says it too, and it can list other accounts. */
+export function withoutAccountNames({ accounts: _accounts, ...report }: CloudflareTokenVerificationReport): CloudflareTokenVerificationReport {
+  const seen = accountAsSeen(report, false);
+  return {
+    ...seen,
+    summaryMessage: report.accountName ? report.summaryMessage.replaceAll(report.accountName, () => seen.accountName!) : report.summaryMessage,
   };
 }
 
