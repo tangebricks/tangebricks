@@ -297,8 +297,8 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     tellsMore: true,
   },
   MOVE_DELETES_DATA: {
-    sentence: "This move would delete fields or tables, with their values, so it was stopped.",
-    fix: "Deploy from the Deploys page instead: it shows what is deleted and asks you to confirm.",
+    sentence: "This move would delete or overwrite data in the app's database, so it was stopped.",
+    fix: "Deploy from the Deploys page instead: its plan shows each database change with its SQL.",
   },
   CUSTOM_MIGRATION_NAME_USED: {
     sentence: "The name of a custom migration was used before. Nothing was deployed.",
@@ -466,7 +466,7 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     tellsMore: true,
   },
   ENVIRONMENT_CHANGED: {
-    sentence: "This environment was removed or connected to another Cloudflare account meanwhile. Nothing was deployed or rolled back.",
+    sentence: "This environment was deployed, rolled back, removed or connected to another Cloudflare account meanwhile. Nothing was deployed or rolled back.",
     fix: "Look at the environment again, then retry.",
   },
   REPAIR_CHANGED: { sentence: "The environments that need this repair changed, so nothing was removed.", fix: "Look again, then confirm." },

@@ -10,6 +10,7 @@ import { changedUploadSecrets } from "../deploy-secrets.ts";
 import { composedBundleParts, kitRecordOf, promotedKitHash } from "../deploy-kits.ts";
 import type { DeployContext } from "./context.ts";
 import type { PersistedDeployedState } from "./deployed-state.ts";
+import { noteFieldChanges } from "./deployed-state-writes.ts";
 import { enrichEnvironmentWithDriftAndHistory } from "./environment-status.ts";
 import { planMustFit } from "./account-tables.ts";
 import type { Confirmed } from "./account-tables.ts";
@@ -203,7 +204,10 @@ async function deployHeldEnvironment(params: Execution, claim: EnvironmentClaim,
       _actionOverride: params.actionOverride ?? "apply",
       // The bookmark is kept before any migration runs, so a deploy that fails after migrating still leaves a restore point.
       onPreMigrationBookmark: async ({ databaseId, bookmark }) => recordRestorePoint(db, { orgId, project, envName, deployId, databaseId, bookmark }),
-      onDatabaseRead: (live) => planMustFit(db, ctx, live, params.move),
+      onDatabaseRead: async (live) => {
+        await planMustFit(db, ctx, live, params.move);
+        await noteFieldChanges(db, ctx.envRecord, ctx.entityChanges, claim);
+      },
       onStep: async (step) => {
         doneSteps.push({ stepName: step.stepName, action: step.action, resourceName: step.resourceName });
         const at = { stepId: `dstep_${generateUuidV7()}`, deployId, project, envName };

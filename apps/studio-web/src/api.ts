@@ -2014,6 +2014,8 @@ export interface DeployPlanPayload {
   };
   /** The last deploy or rollback changed the app and did not end well: deploying again sends everything once more. */
   lastDeployDidNotPass?: { since: string };
+  /** What is on record was deployed to the Cloudflare account this environment was connected to before. */
+  accountChanged?: true;
   /** A deploy or rollback runs, or was cut off less than five minutes ago. */
   deployRunning?: true;
   action: "create" | "update" | "hot_apply_graphs" | "noop";

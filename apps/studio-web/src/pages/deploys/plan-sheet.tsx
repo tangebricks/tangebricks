@@ -324,7 +324,7 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
               ? PLAN_SHEET_COPY.loadingReason
               : data.deployRunning
                 ? PLAN_SHEET_COPY.mayRunReason
-                : data.action === "noop" && !data.lastDeployDidNotPass
+                : data.action === "noop" && !data.lastDeployDidNotPass && !data.accountChanged
                   ? PLAN_SHEET_COPY.noopReason
                   : envName === "production" && data.promotedFromEnv !== "preview"
                     ? PLAN_SHEET_COPY.previewFirstReason
@@ -697,6 +697,12 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
               ) : data.deployRunning ? (
                 <div data-testid="deploy-plan-may-run">
                   <Callout variant="info" title={PLAN_SHEET_COPY.mayRun(env)} />
+                </div>
+              ) : data.accountChanged ? (
+                <div data-testid="deploy-plan-account-changed">
+                  <Callout variant="warn" title={PLAN_SHEET_COPY.accountChanged(env)}>
+                    {PLAN_SHEET_COPY.accountChangedBody}
+                  </Callout>
                 </div>
               ) : data.action === "noop" ? (
                 <div data-testid="deploy-plan-noop">

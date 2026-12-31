@@ -12,7 +12,7 @@ import {
 } from "@tangebricks/assembler";
 import type { ProjectLock, UpgradeRefusal } from "@tangebricks/assembler";
 import { catalogForState, computeBlueprintCodeHash, computeBlueprintGraphHash, toAssemblerBlueprint } from "@tangebricks/blueprint";
-import { environmentChangedMeanwhile, saveDeployedState } from "../unrecorded-deployment.ts";
+import { environmentChangedMeanwhile } from "../unrecorded-deployment.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
 import { getProjectAssembleCount, studioProjectAssembleCounts } from "../studio-sandbox-platform.ts";
 import { plannedEnvironment } from "../move-approval.ts";
@@ -39,6 +39,7 @@ import type {
 import type { DeployContext } from "./context.ts";
 import { deployedLockHistory, deployedLockOf, deployedLockUnreadable } from "./deployed-locks.ts";
 import type { PersistedDeployedState } from "./deployed-state.ts";
+import { savePendingMigrations } from "./deployed-state-writes.ts";
 import type { PlannedOnRecord } from "./account-tables.ts";
 import { planWithReservedNames } from "../reserved-secret-names.ts";
 import { customMigrations } from "./custom-migrations.ts";
@@ -359,13 +360,8 @@ export async function buildEnvironmentPlanContext(
     const custom = await customMigrations(params.customMigrationsInput, deployedState, [...assembledMigrations, ...evolutionMigrations]);
     if (!custom.ok) return custom;
     pendingCustomMigrations = custom.migrations;
-    if (params.persistCustomMigrations) {
-      const nextDeployedState: PersistedDeployedState = {
-        ...deployedState,
-        pendingCustomMigrations,
-      };
-      if (!(await saveDeployedState(db, envRecord, nextDeployedState))) return { ...environmentChangedMeanwhile(params.envName), status: 409 };
-    }
+    if (params.persistCustomMigrations && !(await savePendingMigrations(db, envRecord, pendingCustomMigrations)))
+      return { ...environmentChangedMeanwhile(params.envName), status: 409 };
   }
 
   // Deduplicate all migrations by name while preserving order

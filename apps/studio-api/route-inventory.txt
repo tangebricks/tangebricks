@@ -1335,6 +1335,7 @@ POST /api/projects/:project/sandbox/promote-to-byoc
     calls executeEnvironmentDeployment
     calls stoppedAtProduction
     guard refuseChangedMove(c.req.raw, move, "production", prodCtx) -> exits if changedProduction with its own answer [when bodyData?.deployProduction]
+    guard refuseMoverNow(c.env, c.req.raw, project, authz.orgId) -> exits if refused with its own answer [when bodyData?.deployProduction]
     calls recordStudioAuditLog
 POST /api/projects/:project/environments/:envName/check-drift
     runs m1 m2 m3 m4 m5 m6 m7
@@ -2090,12 +2091,16 @@ recordStudioAuditLog
 recorded
     calls studioAuditLogStatements
 refuseChangedMove
-    body e04f2d8e
+    body dd07c1ad
 refuseConnectingProject
     body 7ea36d06
 refuseMcpTokenOnOrgRoute
     body e3ee697a
     test caller.kind !== "mcp_token" -> exits if caller.kind !== "mcp_token" with its own answer
+refuseMoverNow
+    body ae388a35
+    guard resolveStudioCaller(env, request) -> exits if !resolved.ok with its own answer
+    guard authorizeProjectAccess(env.STUDIO_DB, resolved.caller, project, "mutate", undefined, "deploy") -> exits if !access.ok with its own answer
 refuseNonPlatformOperator
     body 2df0858e
     test caller.kind === "mcp_token" -> exits if caller.kind === "mcp_token" with its own answer
@@ -2115,7 +2120,7 @@ refuseTokenOnMyInvites
     body 9f9c19b5
     test caller.kind === "session" -> returned
 refuseUnconfirmedDrops
-    body a225ffec
+    body 5afe68e6
 refuseUnknownState
     body cf01d689
 refuseUnseen
@@ -2124,7 +2129,7 @@ refuseUnseenMove
     body dd9e02bd
     guard refuseUnseen(body, sandbox, { what: "the sandbox ran when you opened the move", how: "Look at the sandbox, then move it." }) -> no exit found on its result
 refuseUsedNames
-    body 3a472ba2
+    body 58a9a932
 refusedDownload
     refuses 403 if !(age >= 0 && age < FRESH_SIGN_IN_MS)
 refusedMeanwhile

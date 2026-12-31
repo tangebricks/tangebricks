@@ -5,8 +5,11 @@ import type { D1Like } from "@tangebricks/sdk";
 import { keepApprovalSpent } from "./approval-gate.ts";
 import { summarizePlanMigrations } from "./approvals.ts";
 import type { ApprovalMigrationSummary } from "./approvals.ts";
-import { recordStudioAuditLog } from "./auth.ts";
+import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "./auth.ts";
 import type { StudioCaller } from "./auth.ts";
+import type { StudioApiEnv } from "./blueprint-do.ts";
+import { waitingDeletes } from "./deploy/waiting-deletes.ts";
+import type { WithWaiting } from "./deploy/waiting-deletes.ts";
 import { recordedAfter } from "./recorded-after.ts";
 import type { DeployTokenMetadata, ProjectEnvironmentTargetRecord } from "./security/token-vault.ts";
 
@@ -14,7 +17,7 @@ type MoveEnv = "preview" | "production";
 interface MovePlan {
   d1: { pendingMigrations: string[]; pendingMigrationSql?: Record<string, string>; destructiveWarnings: ReadonlyArray<{ migrationName: string }> };
 }
-type BuiltPlan = { ok: true; plan: MovePlan } | { ok: false; error: unknown; status: number };
+type BuiltPlan = ({ ok: true; plan: MovePlan } & WithWaiting) | { ok: false; error: unknown; status: number };
 
 export interface MoveApproval {
   /** Per environment, a hash of its migrations; bound in the approval's fingerprint. Empty for a person. */
@@ -61,11 +64,12 @@ export function plannedEnvironment(
   return { ...(saved ?? fresh), target: { type: "byoc", accountId, tokenRef, envName }, accountName };
 }
 
-async function migrationsOf(plan: MovePlan): Promise<{ list: ApprovalMigrationSummary[]; digest: string }> {
+async function migrationsOf(built: { plan: MovePlan } & WithWaiting): Promise<{ list: ApprovalMigrationSummary[]; digest: string }> {
+  const { plan } = built;
   const list = await summarizePlanMigrations({
     pendingMigrations: plan.d1.pendingMigrations,
     ...(plan.d1.pendingMigrationSql ? { pendingMigrationSql: plan.d1.pendingMigrationSql } : {}),
-    destructiveNames: plan.d1.destructiveWarnings.map((w) => w.migrationName),
+    destructiveNames: [...plan.d1.destructiveWarnings.map((w) => w.migrationName), ...waitingDeletes(built)],
   });
   return { list, digest: await sha256Hex(JSON.stringify(list)) };
 }
@@ -83,7 +87,7 @@ export async function moveApprovalOf(
   for (const envName of body?.deployProduction ? (["preview", "production"] as const) : (["preview"] as const)) {
     const built = await planFor(envName);
     if (!built.ok) return Response.json({ error: built.error }, { status: built.status });
-    const { list, digest } = await migrationsOf(built.plan);
+    const { list, digest } = await migrationsOf(built);
     digests[envName] = digest;
     // Whether a migration is destructive depends on what the environment holds, so one that is in either stays so.
     for (const m of list) {
@@ -119,15 +123,15 @@ export async function refuseChangedMove(
   request: Request,
   approval: MoveApproval,
   envName: MoveEnv,
-  { plan, envRecord }: { plan: MovePlan; envRecord: ProjectEnvironmentTargetRecord },
+  built: { plan: MovePlan; envRecord: ProjectEnvironmentTargetRecord } & WithWaiting,
 ): Promise<Response | null> {
-  if (approval.accountId && approval.accountId !== envRecord.target.accountId) {
+  if (approval.accountId && approval.accountId !== built.envRecord.target.accountId) {
     if (envName === "production") keepApprovalSpent(request);
     const message = `${envName} was connected to another Cloudflare account while this move ran, so it was not deployed. Look at the project's account, then move again.`;
     return Response.json({ ok: false, error: { code: "CONFLICT", message } }, { status: 409 });
   }
   const approved = approval.digests[envName];
-  if (approved === undefined || approved === (await migrationsOf(plan)).digest) return null;
+  if (approved === undefined || approved === (await migrationsOf(built)).digest) return null;
   // Production comes after the preview was deployed: the approval has been used.
   if (envName === "production") keepApprovalSpent(request);
   return Response.json(
@@ -137,6 +141,18 @@ export async function refuseChangedMove(
     },
     { status: 409 },
   );
+}
+
+/**
+ * Right before Production: deploying the preview takes a while. Why whoever moves the sandbox may not go on, asked again: they or
+ * the organization were suspended, they were signed out, or they lost the role. Null when they may.
+ */
+export async function refuseMoverNow(env: StudioApiEnv, request: Request, project: string, orgId: string): Promise<{ code: string; message: string } | null> {
+  const resolved = await resolveStudioCaller(env, request);
+  if (!resolved.ok) return resolved.error;
+  const access = await authorizeProjectAccess(env.STUDIO_DB, resolved.caller, project, "mutate", undefined, "deploy");
+  if (!access.ok) return access.error;
+  return access.orgId === orgId ? null : { code: "FORBIDDEN_ORG", message: "The project belongs to another organization now." };
 }
 
 /** What an error, or an answer that is one, says: its code, message and details. Anything unexpected is only logged. */
