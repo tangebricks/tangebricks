@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "72393faaa50a57e578604b790012507e452d0187e42f137fba5c06baac06d27e",
+  "catalogVersion": "8c1b04983550ca13d5789e7f9e8c38fdc598f2b548b25b37b41e0c34356aba42",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -490,7 +490,7 @@ export const catalog: Catalog = {
           {
             "method": "POST",
             "path": "/checkout/sessions",
-            "operationId": "create_checkout_session",
+            "operationId": "start_checkout_session",
             "summary": "Start a payment for a list of items",
             "permission": "sessions.create",
             "tool": false,
@@ -689,7 +689,7 @@ export const catalog: Catalog = {
           {
             "method": "GET",
             "path": "/checkout/sessions/:id",
-            "operationId": "get_checkout_session",
+            "operationId": "read_checkout_session",
             "summary": "One payment: any with sessions.read, else one the caller started",
             "tool": false,
             "answers": {
@@ -818,7 +818,7 @@ export const catalog: Catalog = {
           {
             "method": "GET",
             "path": "/checkout/invoices",
-            "operationId": "list_invoices",
+            "operationId": "read_invoices",
             "summary": "The workspace's invoices, newest first",
             "permission": "invoices.read",
             "tool": false,
@@ -930,7 +930,7 @@ export const catalog: Catalog = {
           {
             "method": "GET",
             "path": "/checkout/invoices/:id",
-            "operationId": "get_invoice",
+            "operationId": "read_invoice",
             "summary": "One invoice of the workspace",
             "permission": "invoices.read",
             "tool": false,
@@ -5610,7 +5610,7 @@ export const catalog: Catalog = {
           {
             "method": "GET",
             "path": "/workspaces",
-            "operationId": "list_workspaces",
+            "operationId": "read_workspaces",
             "summary": "The workspaces the caller is a member of",
             "answers": {
               "200": {
@@ -5667,7 +5667,7 @@ export const catalog: Catalog = {
           {
             "method": "POST",
             "path": "/workspaces",
-            "operationId": "create_workspace",
+            "operationId": "add_workspace",
             "summary": "Create a workspace that the caller owns",
             "exempt": "self",
             "body": {
@@ -5761,7 +5761,7 @@ export const catalog: Catalog = {
           {
             "method": "GET",
             "path": "/workspaces/invites/mine",
-            "operationId": "list_own_invites",
+            "operationId": "read_own_invites",
             "summary": "The open invites sent to the caller's verified email",
             "answers": {
               "200": {
@@ -5789,7 +5789,11 @@ export const catalog: Catalog = {
                             "type": "string"
                           },
                           "createdAt": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "integer"
+                            ],
+                            "description": "UTC text. A number (Unix seconds or milliseconds) only where the app keeps this table itself and stores one"
                           },
                           "expiresAt": {
                             "type": [
@@ -5835,7 +5839,7 @@ export const catalog: Catalog = {
           {
             "method": "GET",
             "path": "/workspaces/:id",
-            "operationId": "get_workspace",
+            "operationId": "read_workspace",
             "summary": "One workspace of the caller",
             "answers": {
               "200": {
@@ -5889,7 +5893,7 @@ export const catalog: Catalog = {
           {
             "method": "DELETE",
             "path": "/workspaces/:id",
-            "operationId": "delete_workspace",
+            "operationId": "remove_workspace",
             "summary": "Delete a workspace and its data",
             "permission": "workspace.delete",
             "answers": {
@@ -5915,7 +5919,7 @@ export const catalog: Catalog = {
           {
             "method": "POST",
             "path": "/workspaces/:id/invites",
-            "operationId": "create_invite",
+            "operationId": "add_invite",
             "summary": "Make an invite that works once",
             "permission": "invites.create",
             "body": {
@@ -6019,7 +6023,7 @@ export const catalog: Catalog = {
           {
             "method": "GET",
             "path": "/workspaces/:id/members",
-            "operationId": "list_members",
+            "operationId": "read_members",
             "summary": "The members of a workspace",
             "answers": {
               "200": {
@@ -6043,7 +6047,12 @@ export const catalog: Catalog = {
                             ]
                           },
                           "joinedAt": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "integer",
+                              "null"
+                            ],
+                            "description": "UTC text. A number (Unix seconds or milliseconds) only where the app keeps this table itself and stores one; null where it keeps no such time"
                           }
                         },
                         "required": [
@@ -6136,7 +6145,7 @@ export const catalog: Catalog = {
           {
             "method": "GET",
             "path": "/workspaces/:id/two-factor",
-            "operationId": "get_workspace_two_factor_rule",
+            "operationId": "read_workspace_two_factor_rule",
             "summary": "Who has to use two-factor sign-in in a workspace",
             "answers": {
               "200": {
@@ -6264,7 +6273,7 @@ export const catalog: Catalog = {
           {
             "method": "GET",
             "path": "/workspaces/:id/invites",
-            "operationId": "list_invites",
+            "operationId": "read_invites",
             "summary": "The unused invites of a workspace (owner or admin)",
             "answers": {
               "200": {
@@ -6311,7 +6320,11 @@ export const catalog: Catalog = {
                             ]
                           },
                           "createdAt": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "integer"
+                            ],
+                            "description": "UTC text. A number (Unix seconds or milliseconds) only where the app keeps this table itself and stores one"
                           },
                           "expiresAt": {
                             "type": [

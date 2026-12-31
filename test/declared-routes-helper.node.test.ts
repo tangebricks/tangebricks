@@ -83,6 +83,12 @@ describe("a declaration is compared with the running brick", () => {
     ["a route without its answers", [list(), add(), { method: "DELETE", path: "/items/:id" }], /DELETE \/items\/:id/],
     ["a route that is not declared", [list(), add()], /DELETE \/items\/:id/],
     ["a declared route that does not exist", [list(), add(), remove, { ...remove, path: "/items" }], /DELETE \/items/],
+    ["a second form that never happens", [list({ oneOf: [item, object({ id: text })] }), add(), remove], /items\[\]: form 2/],
+    [
+      "forms that none of the answers has",
+      [list({ oneOf: [object({ id: text }), object({ note: text })] }), add(), remove],
+      /note is answered and not declared/,
+    ],
     ["a keyword the check cannot read", [list({ ...item, minProperties: 1 }), add(), remove], /does not know the keyword minProperties/],
   ])("fails for %s", async (_what, routes, reason) => {
     const failure: unknown = await run(routes).then(

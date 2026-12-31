@@ -43,7 +43,11 @@ export function declaredRoutes(manifest: Manifest, notes: Notes = {}) {
   /** Every place of a schema that has to be shown: a value of each type, and the absence of an optional field. */
   const collect = (at: string, schema: Schema) => {
     for (const key of Object.keys(schema)) if (!KNOWN.has(key)) throw new Error(`${at}: this check does not know the keyword ${key}`);
-    if (Array.isArray(schema.oneOf)) return schema.oneOf.forEach((one: Schema) => collect(at, one));
+    if (Array.isArray(schema.oneOf))
+      return schema.oneOf.forEach((one: Schema, i) => {
+        wanted.add(`${at}: form ${i + 1}`);
+        collect(at, one);
+      });
     // `{}`: any value, so there is no one type to show.
     if (Object.keys(schema).length === 0) return;
     if ("const" in schema) return void wanted.add(`${at}: ${JSON.stringify(schema.const)}`);
@@ -58,8 +62,19 @@ export function declaredRoutes(manifest: Manifest, notes: Notes = {}) {
 
   const errorsOf = (at: string, schema: Schema, value: unknown, extra: Record<string, string> = {}): string[] => {
     if (Array.isArray(schema.oneOf)) {
-      const tries = (schema.oneOf as Schema[]).map((one) => errorsOf(at, one, value, extra));
-      return tries.find((errors) => errors.length === 0) ?? tries.flat();
+      // A form that does not fit has shown nothing, so what it marked as seen is taken back.
+      const tries: string[][] = [];
+      for (const [i, one] of (schema.oneOf as Schema[]).entries()) {
+        const before = new Set(seen);
+        const errors = errorsOf(at, one, value, extra);
+        if (errors.length === 0) {
+          seen.add(`${at}: form ${i + 1}`);
+          return [];
+        }
+        for (const mark of seen) if (!before.has(mark)) seen.delete(mark);
+        tries.push(errors);
+      }
+      return tries.flat();
     }
     if (Object.keys(schema).length === 0) return [];
     if ("const" in schema) {

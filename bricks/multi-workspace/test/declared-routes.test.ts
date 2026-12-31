@@ -31,9 +31,7 @@ app.use("*", async (c, next) => {
 app.route("/", routes);
 
 it("every route takes and answers what the manifest declares", async () => {
-  const declared = declaredRoutes(manifest, {
-    unseen: { "GET /workspaces/:id/invites 200 answer.invites[].createdBy: null": "only an app's own table behind a view has an invite without a maker" },
-  });
+  const declared = declaredRoutes(manifest);
   declared.sameAs(routes);
   const send = declared.sender(app, { DB: db });
   const call = (user: string, name: string, values: Record<string, string> = {}, body?: unknown) => send(name, { "x-test-user": user }, { values, body });
@@ -68,6 +66,22 @@ it("every route takes and answers what the manifest declares", async () => {
   await call("ann", "PUT /workspaces/:id/two-factor", { id }, { rule: "off", stopApiKeys: true });
   await call("ann", "GET /workspaces/:id/two-factor", { id });
   await call("ann", "DELETE /workspaces/:id/members/:userId", { id, userId: "bob" });
+
+  // An app that keeps these two tables itself (docs/adopting-existing-tables.md) may have times as numbers, no time of
+  // joining, and an invite without its maker.
+  for (const table of ["mw_members", "mw_invites"]) await db.prepare(`DROP TABLE ${table}`).run();
+  await db.prepare("CREATE TABLE mw_members (workspace_id, user_id, role, joined_at)").run();
+  await db.prepare("CREATE TABLE mw_invites (token, workspace_id, role, created_by, used, used_by, created_at, email, expires_at)").run();
+  const now = Math.floor(Date.now() / 1000);
+  const join = db.prepare("INSERT INTO mw_members VALUES (?, ?, ?, ?)");
+  await join.bind(id, "ann", "owner", now - 60).run();
+  await join.bind(id, "cara", "member", null).run();
+  const invite = db.prepare("INSERT INTO mw_invites VALUES (?, ?, 'member', ?, 0, NULL, ?, ?, NULL)");
+  await invite.bind("inv_own_1", id, "ann", now, "bob@test.io").run();
+  await invite.bind("inv_own_2", id, null, now, null).run();
+  await call("ann", "GET /workspaces/:id/members", { id });
+  await call("ann", "GET /workspaces/:id/invites", { id });
+  expect((await call("bob", "GET /workspaces/invites/mine")).invites).toHaveLength(1);
   await call("ann", "DELETE /workspaces/:id", { id });
   declared.finish();
 });

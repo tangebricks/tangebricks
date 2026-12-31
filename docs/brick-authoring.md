@@ -62,8 +62,11 @@ it: `"answers": { "201": { "schema": { ... } }, "204": {} }`, one entry for each
 or, for no body, nothing. A route with `answers` and no `body` says that it takes no body. Put a field in `required` only when it
 is always there, and give one that can be null the type `["string", "null"]`. Refusals are not declared. Nothing at run time
 compares an answer with its schema, so test it: `test/support/declared-routes.ts` sends real requests to the routes and fails for
-every field, type and status that the manifest has and the answers do not, or the other way round. See
-`bricks/rbac-policy/test/declared-routes.test.ts`.
+every field, type and status that the manifest has and the answers do not, or the other way round. It does not notice an `enum`
+value that never comes, or a wrong `format`. See `bricks/rbac-policy/test/declared-routes.test.ts`.
+
+The `operationId` must be free in every app. A table takes `list_<table>`, `get_<table>`, `create_<table>`, `update_<table>` and
+`delete_<table>`, and an app with the same id twice does not assemble, so start a new one with another verb: `read_invoices`.
 
 ## Routes
 

@@ -366,6 +366,47 @@ describe("what a declared route answers (story 15.12)", () => {
   });
 });
 
+describe("operation ids and the tables of an app (story 15.12)", () => {
+  // The ids a table gets start with these verbs, so a declared route that has one takes a table's name away from the app.
+  const TABLE_VERB = /^(?:list|get|create|update|delete)_/;
+  // Older than this rule. They are the names of released MCP tools and operations, so they stay.
+  const OLDER = [
+    "create_api_key",
+    "create_role",
+    "delete_notification",
+    "delete_own_account",
+    "get_auth_methods",
+    "get_current_subscription",
+    "get_current_user",
+    "get_two_factor",
+    "get_unread_notification_count",
+    "get_usage_summary",
+    "list_api_keys",
+    "list_armor_incidents",
+    "list_ip_rules",
+    "list_mcp_connections",
+    "list_meters",
+    "list_notifications",
+    "list_own_sessions",
+    "list_plans",
+    "list_roles",
+    "list_unapplied_plan_payments",
+  ];
+
+  test("no newly declared route takes an id that a table could have", () => {
+    const ids = Object.values(catalog.bricks).flatMap(({ manifest }) => (manifest.httpRoutes ?? []).map((route) => route.operationId));
+    expect(ids.filter((id) => TABLE_VERB.test(id)).sort()).toEqual(OLDER);
+  });
+
+  test("an app with workspaces and checkout can have tables called invoices, members and invites", () => {
+    const table = (name: string) => ({ name, fields: [{ name: "title", type: "text", required: true }] });
+    const names = ["invoice", "invoices", "member", "members", "invite", "invites", "workspace"];
+    const bricks = ["core-auth", "multi-workspace", "omnichannel-outbound", "dynamic-entities", "checkout-gateway"];
+    const result = assemble({ project: "own-tables", bricks, entities: names.map(table) } as never, catalog);
+    expect(result.ok ? [] : result.errors).toEqual([]);
+  });
+});
+
 describe("which declared routes are tools (story 6.11, fail closed)", () => {
   const resolved = resolveDeclaredRoutes("widget-brick", widgets.manifest);
   const why = (operationId: string) =>

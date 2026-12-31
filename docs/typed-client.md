@@ -47,9 +47,14 @@ a server or a Worker.
 
 Never put an API key in code that a browser runs: everyone who opens the page can read it.
 
+`workspaceId` can be a function, `() => currentWorkspace`, for a page where the user switches workspace. One call can name
+another: `api.get("/api/notes", { workspaceId: other })`.
+
 ### Sign in, switch workspace, make an API key
 
-A page on the app's own address, in an app with core-auth, multi-workspace and public-api-keys. The browser keeps the session:
+A page on the app's own address, in an app with core-auth, multi-workspace and public-api-keys. The browser keeps the session.
+`/api/auth/login` needs core-auth's setting `authProfile` on `paid`; with the default, people sign in with a code by email, and that
+route answers `PASSWORDS_DISABLED`.
 
 ```ts
 import { createClient } from "./client/api";
@@ -83,9 +88,6 @@ export async function makeKey(name: string): Promise<string | null> {
 
 A script on a server then uses that key, which has its own workspace:
 `createClient({ baseUrl: "https://app.example.com", apiKey: process.env.APP_API_KEY })`.
-
-`workspaceId` can be a function, `() => currentWorkspace`, for a page where the user switches workspace. One call can name
-another: `api.get("/api/notes", { workspaceId: other })`.
 
 ## Keep the types up to date
 

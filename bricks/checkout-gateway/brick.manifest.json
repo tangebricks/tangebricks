@@ -162,7 +162,7 @@
     {
       "method": "POST",
       "path": "/checkout/sessions",
-      "operationId": "create_checkout_session",
+      "operationId": "start_checkout_session",
       "summary": "Start a payment for a list of items",
       "permission": "sessions.create",
       "tool": false,
@@ -361,7 +361,7 @@
     {
       "method": "GET",
       "path": "/checkout/sessions/:id",
-      "operationId": "get_checkout_session",
+      "operationId": "read_checkout_session",
       "summary": "One payment: any with sessions.read, else one the caller started",
       "tool": false,
       "answers": {
@@ -490,7 +490,7 @@
     {
       "method": "GET",
       "path": "/checkout/invoices",
-      "operationId": "list_invoices",
+      "operationId": "read_invoices",
       "summary": "The workspace's invoices, newest first",
       "permission": "invoices.read",
       "tool": false,
@@ -602,7 +602,7 @@
     {
       "method": "GET",
       "path": "/checkout/invoices/:id",
-      "operationId": "get_invoice",
+      "operationId": "read_invoice",
       "summary": "One invoice of the workspace",
       "permission": "invoices.read",
       "tool": false,

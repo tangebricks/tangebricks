@@ -140,7 +140,7 @@
     {
       "method": "GET",
       "path": "/workspaces",
-      "operationId": "list_workspaces",
+      "operationId": "read_workspaces",
       "summary": "The workspaces the caller is a member of",
       "answers": {
         "200": {
@@ -197,7 +197,7 @@
     {
       "method": "POST",
       "path": "/workspaces",
-      "operationId": "create_workspace",
+      "operationId": "add_workspace",
       "summary": "Create a workspace that the caller owns",
       "exempt": "self",
       "body": {
@@ -291,7 +291,7 @@
     {
       "method": "GET",
       "path": "/workspaces/invites/mine",
-      "operationId": "list_own_invites",
+      "operationId": "read_own_invites",
       "summary": "The open invites sent to the caller's verified email",
       "answers": {
         "200": {
@@ -319,7 +319,11 @@
                       "type": "string"
                     },
                     "createdAt": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "integer"
+                      ],
+                      "description": "UTC text. A number (Unix seconds or milliseconds) only where the app keeps this table itself and stores one"
                     },
                     "expiresAt": {
                       "type": [
@@ -365,7 +369,7 @@
     {
       "method": "GET",
       "path": "/workspaces/:id",
-      "operationId": "get_workspace",
+      "operationId": "read_workspace",
       "summary": "One workspace of the caller",
       "answers": {
         "200": {
@@ -419,7 +423,7 @@
     {
       "method": "DELETE",
       "path": "/workspaces/:id",
-      "operationId": "delete_workspace",
+      "operationId": "remove_workspace",
       "summary": "Delete a workspace and its data",
       "permission": "workspace.delete",
       "answers": {
@@ -445,7 +449,7 @@
     {
       "method": "POST",
       "path": "/workspaces/:id/invites",
-      "operationId": "create_invite",
+      "operationId": "add_invite",
       "summary": "Make an invite that works once",
       "permission": "invites.create",
       "body": {
@@ -549,7 +553,7 @@
     {
       "method": "GET",
       "path": "/workspaces/:id/members",
-      "operationId": "list_members",
+      "operationId": "read_members",
       "summary": "The members of a workspace",
       "answers": {
         "200": {
@@ -573,7 +577,12 @@
                       ]
                     },
                     "joinedAt": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "integer",
+                        "null"
+                      ],
+                      "description": "UTC text. A number (Unix seconds or milliseconds) only where the app keeps this table itself and stores one; null where it keeps no such time"
                     }
                   },
                   "required": [
@@ -666,7 +675,7 @@
     {
       "method": "GET",
       "path": "/workspaces/:id/two-factor",
-      "operationId": "get_workspace_two_factor_rule",
+      "operationId": "read_workspace_two_factor_rule",
       "summary": "Who has to use two-factor sign-in in a workspace",
       "answers": {
         "200": {
@@ -794,7 +803,7 @@
     {
       "method": "GET",
       "path": "/workspaces/:id/invites",
-      "operationId": "list_invites",
+      "operationId": "read_invites",
       "summary": "The unused invites of a workspace (owner or admin)",
       "answers": {
         "200": {
@@ -841,7 +850,11 @@
                       ]
                     },
                     "createdAt": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "integer"
+                      ],
+                      "description": "UTC text. A number (Unix seconds or milliseconds) only where the app keeps this table itself and stores one"
                     },
                     "expiresAt": {
                       "type": [
