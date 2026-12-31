@@ -7,7 +7,7 @@ import { OUT_DIR } from "../../test/support/emitted.ts";
 import { createFakeCloudflare } from "../../packages/deploy/test/support/fake-cloudflare.ts";
 import { memoryStore } from "../../packages/deploy/src/provisioner/index.ts";
 import type { TailSocket } from "../lib/auth-profile-drill.ts";
-import { summary } from "../lib/cron-runs.ts";
+import { analyticsRuns, summary } from "../lib/cron-runs.ts";
 import { TARGET_PATH, TIMED_JOBS_RESULT_FILE, runTimedJobsDrill } from "../lib/timed-jobs-drill-run.ts";
 import { nodeBundler } from "../live-studio-deploy.ts";
 import { deployedApp } from "./deployed-app.ts";
@@ -73,7 +73,11 @@ function world(options: { cron?: boolean } = {}) {
     close: () => {},
   });
   const analytics = {
-    data: { viewer: { accounts: [{ runs: [{ status: "success", cpuTimeUs: 12_000, scheduledDatetime: "2026-06-15T10:22:00Z" }], database: [] }] } },
+    data: {
+      viewer: {
+        accounts: [{ runs: [{ scriptName: "somebody-elses", status: "success", cpuTimeUs: 12_000, scheduledDatetime: "2026-06-15T10:22:00Z" }], database: [] }],
+      },
+    },
   };
   const deps = {
     stateDir: join(root, "state"),
@@ -120,7 +124,7 @@ describe("the timed-jobs drill, rehearsed with the real app on the fake Cloudfla
         refused: { status: 422, code: "TIMED_JOBS_CONFIRMATION_REQUIRED", writes: 0 },
         freshApp: { slotsTwice: 0, answers: [expect.stringMatching(/^success: Called URL https:\/\/\S+sign-out$/)] },
         whileOld: { clock: null, slots: [] },
-        atCloudflare: { preview: { runs: 1, overFreeCpu: 1 } },
+        atCloudflare: { preview: { runs: 0 } },
       },
     });
     expect(new Set(called)).toEqual(new Set([`POST ${TARGET_PATH}`]));
@@ -162,4 +166,30 @@ test("runs over the Free plan's limits are counted", () => {
     queriesInAMinute: { min: 8, max: 51 },
     minutesOverFreeQueries: 1,
   });
+});
+
+test("a run whose Worker has no name in the analytics is told by its second, and another Worker's is never taken", async () => {
+  const run = (scriptName: string, scheduledDatetime: string) => ({ scriptName, status: "success", cpuTimeUs: 5_000, scheduledDatetime });
+  const runs = [
+    run("__unknown__", "2026-06-15T10:23:44Z"),
+    run("__unknown__", "2026-06-15T10:22:32Z"),
+    run("other", "2026-06-15T10:22:44Z"),
+    run("mine", "2026-06-15T10:22:44Z"),
+  ];
+  const database = [{ sum: { readQueries: 4, writeQueries: 5 }, dimensions: { datetimeMinute: "2026-06-15T10:22:00Z" } }];
+  const read = (second: number | undefined) =>
+    analyticsRuns({
+      fetch: async () => Response.json({ data: { viewer: { accounts: [{ runs, database }] } } }),
+      token: "t",
+      accountId: "a",
+      script: "mine",
+      second,
+      databaseId: "d",
+      since: "s",
+    });
+  expect((await read(44)).map((r) => [r.at, r.queries])).toEqual([
+    ["2026-06-15T10:22Z", 9],
+    ["2026-06-15T10:23Z", null],
+  ]);
+  expect(await read(undefined)).toHaveLength(1);
 });

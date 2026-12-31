@@ -38,7 +38,7 @@ import { failedAnswer } from "./upgrade-drill-run.ts";
 import { writeLiveEvidence } from "./write-live-evidence.ts";
 
 export const TIMED_JOBS_RESULT_FILE = "studio-timed-jobs-result.json";
-export const TIMED_JOBS_CALLS_FILE = "studio-timed-jobs-calls.json";
+const TIMED_JOBS_CALLS_FILE = "studio-timed-jobs-calls.json";
 /** The app answers it without a session, so a slot that reached the app is told apart from one that did not. */
 export const TARGET_PATH = "/api/auth/sign-out";
 const JOBS = ["subscription-plans/plan-credits", "cron-alarms/due-schedules", "app/run-retention"];
@@ -415,8 +415,13 @@ export async function runTimedJobsDrill(deps: TimedJobsDeps): Promise<TimedJobsR
     } else {
       // ---- the second command
       const { preview, production } = saved.apps;
+      phase = "tails";
+      const [previewTail, productionTail] = await Promise.all([tail("preview"), tail("production")]);
+      // Cloudflare's own word that the trigger fires on production while its jobs are left off.
+      for (const from = Date.now(); Date.now() - from < 2.5 * MINUTE && tailedRuns(productionTail.events).length === 0;) await sleep(15_000);
       phase = "fresh-check";
-      const fresh = await observed("preview", preview);
+      let fresh = await observed("preview", preview);
+      for (const from = Date.now(); Date.now() - from < 4 * MINUTE && fresh.slots.length < 3; fresh = await observed("preview", preview)) await sleep(30_000);
       const minutes = Math.floor((Date.now() - Date.parse(preview.readySince)) / MINUTE);
       steps.freshApp = { askedAnything: false, minutes, ...fresh };
       must(
@@ -443,6 +448,7 @@ export async function runTimedJobsDrill(deps: TimedJobsDeps): Promise<TimedJobsR
         silentMinutes >= 3 && silent.clock === null && silent.slots.length === 0 && silent.nextSlot === production.overdue && silent.grants.length === 1,
         silent,
       );
+      Object.assign(steps.whileOld as object, { tail: tailedRuns(productionTail.events) });
       say(`5t. production after ${silentMinutes} minutes with the older build: nothing ran`);
 
       phase = "current-build";
@@ -467,14 +473,13 @@ export async function runTimedJobsDrill(deps: TimedJobsDeps): Promise<TimedJobsR
       say(`6t. production: refused with ${error!.code}, ${writes} writes; asked for ${error!.requiredTimedJobs!.join(", ")}`);
 
       phase = "confirmed";
-      const productionTail = await tail("production");
       const confirmedAt = new Date().toISOString();
       deployed("production deploys once the jobs are confirmed", await deploy("production", { confirmTimedJobs: error!.requiredTimedJobs }));
       const uploadedAt = Date.now();
       const runs = () => tailedRuns(productionTail.events).filter((r) => r.outcome !== "exception" && Date.parse(r.at) > uploadedAt - MINUTE).length;
       const until = Date.now() + 6 * MINUTE;
       phase = "after-upgrade";
-      while (Date.now() < until && runs() < 5) await sleep(15_000);
+      while (Date.now() < until && runs() < 4) await sleep(15_000);
       const after = await observed("production", production);
       const runs5 = grantsOf(after, 5);
       steps.upgraded = { confirmedAt, ...after, tail: tailedRuns(productionTail.events) };
@@ -494,7 +499,7 @@ export async function runTimedJobsDrill(deps: TimedJobsDeps): Promise<TimedJobsR
       say(`7t. production after the upgrade: ${after.slots.length} slots from ${after.slots[0]} on, none made up for; one period of credits`);
 
       const later = await observed("preview", preview);
-      steps.freshAppLater = later;
+      steps.freshAppLater = { ...later, tail: tailedRuns(previewTail.events) };
       must(
         "preview's clock moved, and still each slot once and one grant",
         Date.parse(later.clock!.at) > Date.parse(hourAgo) && slotsInOrder(later, 1) && later.grants.length === 2,
@@ -502,10 +507,27 @@ export async function runTimedJobsDrill(deps: TimedJobsDeps): Promise<TimedJobsR
       );
 
       phase = "analytics";
+      /** At which second of the minute a trigger fires, when the two don't share it. */
+      const seconds = [previewTail, productionTail].map((t) => tailedRuns(t.events).map((e) => new Date(e.at).getUTCSeconds())[0]);
       const read = (envName: EnvName, since: string) =>
-        analyticsRuns({ fetch: deps.cloudflareFetch, token, accountId, script: `${ownPrefix}${envName}`, databaseId: databaseId.get(envName)!, since });
+        analyticsRuns({
+          fetch: deps.cloudflareFetch,
+          token,
+          accountId,
+          script: `${ownPrefix}${envName}`,
+          second: seconds[0] === seconds[1] ? undefined : seconds[envName === "preview" ? 0 : 1],
+          databaseId: databaseId.get(envName)!,
+          since,
+        });
       try {
-        const [ofPreview, ofProduction] = await Promise.all([read("preview", preview.readySince), read("production", production.readySince)]);
+        const both = () => Promise.all([read("preview", preview.readySince), read("production", production.readySince)]);
+        let [ofPreview, ofProduction] = await both();
+        for (
+          const from = Date.now();
+          Date.now() - from < 1.5 * MINUTE && ofPreview.length + ofProduction.length === 0;
+          [ofPreview, ofProduction] = await both()
+        )
+          await sleep(15_000);
         const older = (r: CronRun) => Date.parse(r.at) < Date.parse(confirmedAt) - MINUTE;
         steps.atCloudflare = {
           note: "Queries are all of the database in that minute. The drill's own are in the minutes when it read or wrote it.",
@@ -566,7 +588,10 @@ export async function runTimedJobsCommand(p: TimedJobsDeps & { onSignals: (teard
   const stopListening = p.onSignals(() => run.interrupt(console.error));
   try {
     const result = await runTimedJobsDrill({ ...p, cloudflareFetch: run.cloudflareFetch, ledgerStore: run.ledgerStore });
-    if (result.paused) console.log("timed jobs drill: the first step is done and the apps are still deployed. Go on within a few minutes with --resume.");
+    if (result.paused)
+      console.log(
+        "timed jobs drill: the first step is done and the apps are still deployed. A new Cron Trigger can take 15 minutes to begin (https://developers.cloudflare.com/workers/configuration/cron-triggers/): go on with --resume in ten.",
+      );
     else console.log(result.completed ? "timed jobs drill: PASSED" : `timed jobs drill: FAILED (${result.stoppedBecause})`);
     return result.completed ? 0 : 1;
   } finally {

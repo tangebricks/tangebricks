@@ -419,6 +419,11 @@
       "runTimestamp": "2026-12-04T04:28:16.320Z",
       "status": "recorded"
     },
+    "evidence/deployed/studio-timed-jobs-result.json": {
+      "sha256": "0e4a5166a4234e2c394ff8614e67f5333d4ab135093480b826998c5327de67b1",
+      "runTimestamp": "2026-12-31T15:15:30.038Z",
+      "status": "recorded"
+    },
     "evidence/deployed/studio-top-bar-result.json": {
       "sha256": "bf3cdefb2a2b846ba7399ea98337f54b819a05f86677a1a2fd4ccdf335f3ebec",
       "runTimestamp": "2026-12-03T23:04:10.631Z",
