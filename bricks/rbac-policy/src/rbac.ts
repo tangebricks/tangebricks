@@ -259,9 +259,9 @@ export class RbacService {
           "SELECT DISTINCT a.user_id AS user_id, p.resource AS resource, p.action AS action FROM rbac_role_assignments a " +
             "JOIN rbac_roles r ON r.id = a.role_id AND r.workspace_id = a.workspace_id " +
             "JOIN rbac_permissions p ON p.role_id = a.role_id JOIN mw_members m " +
-            `WHERE a.workspace_id = ? AND instr(p.resource, '/') > 0 AND ${OF_A_MEMBER} AND ${FOR_BRICKS}`,
+            `WHERE a.workspace_id = ? AND m.workspace_id = ? AND instr(p.resource, '/') > 0 AND ${OF_A_MEMBER} AND ${FOR_BRICKS}`,
         )
-        .bind(workspaceId)
+        .bind(workspaceId, workspaceId)
         .all<{ user_id: string; resource: string; action: string }>()
     ).results;
     const held = new Map<string, Set<string>>();
