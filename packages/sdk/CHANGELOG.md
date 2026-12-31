@@ -1,7 +1,7 @@
 # Changelog
 
-`@tangebricks/sdk` stays at 0.0.0: it is consumed from this repository or as a packed tarball, and not yet from the public npm
-registry. Notable changes are listed here.
+`@tangebricks/sdk` has the version of the tangebricks release it came with. Changes are listed here by story, the newest first; the
+[changelog of the releases](https://github.com/tangebricks/tangebricks/blob/main/CHANGELOG.md) says what each release brought.
 
 ## Story 14.54 — an app's timed jobs
 

@@ -91,6 +91,9 @@ describe("pnpm npm:trust", () => {
     expect(result.failed).toEqual([]);
     expect(result.trusted).toEqual(names);
     expect(lines).toContain(`${names[0]}: already has a trusted publisher; checked with npm trust list`);
+    // It may have expired, which npm says only on the package's page: the last line names it.
+    expect(result.before).toEqual([names[0]]);
+    expect(lines.at(-1)).toContain(`may have expired (then their publish fails): ${names[0]}\n`);
     expect(alreadyTrusted("npm error 403 Forbidden")).toBe(false);
   });
 

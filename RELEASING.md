@@ -76,8 +76,10 @@ publishing needs) is granted to that job only, and the job uses no shared cache.
    The first failure stops the run. Re-running the workflow resumes: what was published is skipped. If the run stopped
    because npm had not listed an upload yet, wait until it does before re-running (`npm view <name>@<version>`).
 4. once every package is on npm, a second job (`github-release`, the only one with `contents: write`) creates the tag's
-   GitHub Release: its `CHANGELOG.md` section as the notes, with relative links pointed at the tag, under an install
-   line. A candidate (`v0.6.0-rc.1`) becomes a pre-release, a release (`v0.6.0`) the Latest release. It fails if
+   GitHub Release under an install line: `releases/v0.x.y.notes.md` when the tagged commit has that file (short notes in
+   plain words, for a release whose changelog is long; put it on `main` before `release:prepare`), else its `CHANGELOG.md`
+   section. Relative links point at the tag. GitHub takes at most 125,000 characters, so a longer text is cut and ends
+   with a link to the changelog. A candidate (`v0.6.0-rc.1`) becomes a pre-release, a release (`v0.6.0`) the Latest release. It fails if
    `CHANGELOG.md` has no section for the version, and a re-run leaves an existing Release alone.
 
 `scripts/npm-publish.ts` publishes to the real registry only when it is named exactly (`https://registry.npmjs.org/`)
@@ -133,7 +135,8 @@ logged in to npm with 2FA. If its old trusted publisher expired, first delete it
 pnpm npm:trust -- --apply --only core-auth,feature-flags
 ```
 
-A package that already has this trusted publisher (npm answers 409) is not a failure: `npm trust list` checks it.
+A package that already has this trusted publisher (npm answers 409) is not a failure: `npm trust list` checks it. That does
+not show whether it has expired, so the helper names these packages at the end: look at their access pages before the tag.
 
 ## The GitHub environment
 

@@ -85,6 +85,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     to the app itself then answers the call with the app.
   - An app made before this release keeps its `wrangler.jsonc`. To get the same, add the flag to `compatibility_flags`.
 
+- **A free switch between paid plans stays within one interval** (subscription-plans 5.0.0, a major). `POST
+  /subscriptions/change` compared the bare prices, so a customer on a plan of 9000 a year could switch for free to one of 4900 a
+  month for the rest of the year. A switch from a paid plan to a priced one with another interval (monthly, yearly, paid once) now
+  answers 402 `PAYMENT_REQUIRED`, whichever is cheaper. Free switches to an equal or cheaper plan with the same interval and to
+  a free plan go on, and switches already made stay. If your app offers a change between intervals, send the customer to
+  `POST /subscriptions/checkout`. Guide: [subscription-plans](docs/bricks/subscription-plans.md).
+- **An API key ends with its creator's membership** (public-api-keys 4.0.0, a major). When someone leaves a workspace, is
+  removed or deletes their account, the keys they made end for good. After the upgrade, keys made before their creator's
+  current membership answer 401; `GET /api/api-keys` shows them as `stopped_reason: "membership_ended"`, so replace those.
+  Other keys go on. Guide: [public-api-keys](docs/bricks/public-api-keys.md).
+- **A custom role follows the membership it was given in, in your own checks too** (rbac-policy 4.0.0, a major). Brick
+  permissions already worked this way; now `requirePermission(resource, action)`, `can` and `/api/policies/check` do. Someone
+  who left a workspace and joined again needs their custom roles assigned again. Members who stayed notice nothing, and there
+  is no migration. If your app keeps its members behind SQL views, check `joined_at` first: see
+  [the guide](docs/adopting-existing-tables.md).
+- **core-auth 3.0.0 (breaking): the tokens GitHub and Google hand out are no longer stored.** Nothing in tangebricks uses
+  them; the upgrade also clears stored ones, and nobody has to sign in again. An app that calls GitHub's or Google's API for its users
+  turns on `providerTokens`, which stores them encrypted, and each user signs in with that provider once more. Scopes a client
+  adds to a sign-in are ignored. Read [the notes](bricks/core-auth/CHANGELOG.md) first.
+- **A role refusal names the role it needs.** On a brick's owner/admin or owner-only route, a signed-in caller without
+  the role now gets 403 `{ error: { code: "FORBIDDEN_ROLE", message: "Role admin required" }, requiredRole: "admin" }`
+  (`owner` on owner-only routes), plus `role`, the caller's own, for a member of the workspace. Before:
+  `{ error: "Forbidden" }`. Clients: match `error.code`; the status is still 403 and the signed-out 401 is unchanged.
+  Affects binary-assets, cron-alarms, data-privacy-gdpr, feature-flags, identity-federation,
+  integration-connections, llm-gateway, oauth-server, omnichannel-outbound and webhook-gateway, through
+  `@tangebricks/sdk`'s `workspaceRoleRefusal`. credit-wallet's admin routes answer `FORBIDDEN_PERMISSION` with the `permission`.
+
 ### Removed
 
 - **The admin-console brick is retired; use [platform-admin](docs/bricks/platform-admin.md)** (#153). It was quarantined,
@@ -151,8 +178,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     No workflow of a template grants credits.
   - in `b2b-workspace-app`, the workflow notifies the lead of a new project, when it has one. `projects` has a new optional field
     for that, `lead_user_id`.
-- **An If step with `exists` answers no for a field that is not there.** It answered yes, because it looked at the field's name.
   - in `marketplace`, the workflow writes a payout record for a new listing to the new table `seller_payouts`. No credits move.
+- **An If step with `exists` answers no for a field that is not there.** It answered yes, because it looked at the field's name.
 - **A wider rule of a field reaches a table that is already deployed.** A new enum value or currency, a longer text, wider bounds
   and a field that is not required any more used to stop at the app: the deploy succeeded and the database refused the row. The
   deploy now copies the column's values into one with the wider rule; the plan shows it, and nothing is deleted. A stricter rule
@@ -343,8 +370,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     field or an entity there is refused; use the Deploys page.
   - A field can't change between text, number and money once it is deployed. Studio now says so in the plan, and what to do
     instead: keep the old field and add one with another name.
-    Other changes to a field that is there (more options, a higher limit, optional instead of required, text to long text)
-    are still not made in the database, which keeps refusing the values it refused before.
+    A wider rule of a field (more options, a higher limit, optional instead of required, text to long text) is made; see above.
   - Before a deploy writes anything, Studio compares its record with the tables in your database. When they differ, for
     example after a deploy that stopped half-way or on another Cloudflare account, nothing is deployed and you are asked to
     look at the new plan first.
@@ -550,6 +576,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **People connect an MCP client to your app by signing in** (the new brick mcp-oauth, beta). Until now an agent needed an API key. The
+  person signs in to the app, sees what the client asks for and allows it for one workspace, to read or to read and write, and can
+  end it at any time. Add `mcp-oauth` to the app's bricks and set `MCP_OAUTH_SECRET`; API keys keep working. See
+  [its page](docs/bricks/mcp-oauth.md).
 - **Use one part of a brick without the rest.** `@tangebricks/credit-wallet/service` (the ledger), `@tangebricks/multi-workspace/middleware`,
   `@tangebricks/audit-trail/service` and `@tangebricks/edge-traffic-armor/middleware` leave out the brick's routes and Hono. The main imports
   stay as they are. What your app then checks itself, with two examples: "Using part of a brick" in
@@ -616,8 +646,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   4.4.0 follows a recurring Stripe subscription through its signed events: a failed renewal makes the plan `past_due`, the
   customer keeps it for `pastDueGraceDays` (3 by default), and then the workspace goes to the default plan. `dunningEmails`
   (off by default) writes to the people who manage billing at each step. `requireEntitlement` and `requireLimit` gate a
-  route and say why they refuse. The app does not start or cancel a Stripe subscription yet: your own code has to link
-  one, and canceling in the app does not stop Stripe from charging. Apps that link none behave as before. See
+  route and say why they refuse. It follows the subscriptions your own code links, and those the app starts (next entry).
+  With `recurringSubscriptions` off, canceling in the app does not stop Stripe from charging for one your code linked: cancel
+  at Stripe too. Apps that have none behave as before. See
   [Payments (beta)](docs/payments-beta.md) and [the design note](docs/billing-past-due.md).
 - **Start a recurring subscription through Stripe, in beta and for test mode only** (part of #173). The setting
   `recurringSubscriptions` of subscription-plans, off by default, adds `POST /subscriptions/start`. It was written from Stripe's
@@ -637,12 +668,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   account and an https domain. An account starts or is joined only with an email the provider vouches for, so users with a
   personal Microsoft account may be refused; an emailed code works for them. Tested only against made-up answers and keys, not
   yet against the real Microsoft or Apple. Set-up steps: [core-auth](bricks/core-auth/README.md#microsoft-sign-in-story-149).
-- **core-auth 3.0.0 (breaking): the tokens GitHub and Google hand out are no longer stored.** Nothing in tangebricks uses
-  them; the upgrade also clears stored ones, and nobody has to sign in again. An app that calls GitHub's or Google's API for its users
-  turns on `providerTokens`, which stores them encrypted, and each user signs in with that provider once more. Scopes a client
-  adds to a sign-in are ignored. Read [the notes](bricks/core-auth/CHANGELOG.md) first. The upgrade command names this
-  release but does not take it, because it also has new optional secrets: see
-  [A brick held back](docs/upgrading-an-app.md#a-brick-held-back).
 - **Two-factor sign-in with an authenticator app.** In core-auth 3.0.0 a user can require a code from an authenticator app,
   or a single-use recovery code, after every sign-in method but a passkey, which is two factors by itself. With it on,
   changing the email, deleting the account and adding a passkey need a code as well.
@@ -721,21 +746,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A plan paid once, canceled at once and bought again starts when it is paid** (subscription-plans 5.0.0), no longer at the end of the
   canceled period. One order whose credits cannot be granted no longer holds up those of the others, and changing or canceling a
   plan is limited to 20 requests a minute for each workspace.
-- **A free switch between paid plans stays within one interval** (subscription-plans 5.0.0, a major). `POST
-  /subscriptions/change` compared the bare prices, so a customer on a plan of 9000 a year could switch for free to one of 4900 a
-  month for the rest of the year. A switch from a paid plan to a priced one with another interval (monthly, yearly, paid once) now
-  answers 402 `PAYMENT_REQUIRED`, whichever is cheaper. Free switches to an equal or cheaper plan with the same interval and to
-  a free plan go on, and switches already made stay. If your app offers a change between intervals, send the customer to
-  `POST /subscriptions/checkout`. Guide: [subscription-plans](docs/bricks/subscription-plans.md).
-- **An API key ends with its creator's membership** (public-api-keys 4.0.0, a major). When someone leaves a workspace, is
-  removed or deletes their account, the keys they made end for good. After the upgrade, keys made before their creator's
-  current membership answer 401; `GET /api/api-keys` shows them as `stopped_reason: "membership_ended"`, so replace those.
-  Other keys go on. Guide: [public-api-keys](docs/bricks/public-api-keys.md).
-- **A custom role follows the membership it was given in, in your own checks too** (rbac-policy 4.0.0, a major). Brick
-  permissions already worked this way; now `requirePermission(resource, action)`, `can` and `/api/policies/check` do. Someone
-  who left a workspace and joined again needs their custom roles assigned again. Members who stayed notice nothing, and there
-  is no migration. If your app keeps its members behind SQL views, check `joined_at` first: see
-  [the guide](docs/adopting-existing-tables.md).
 - **A sign-in belongs to the email it was started for** (core-auth 3.0.0). One that is under way while the account's email
   changes fails, and the user signs in with the new email. Passkeys go on.
 - **An open invite belongs to its maker's current membership** (multi-workspace 2.2.0). If the person who made one left the
@@ -755,13 +765,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default Studio and app base URLs are `studio.tangebricks.local` and `app.tangebricks.local`
   (`@tangebricks/integration-connections`' default OAuth callback). `@tangebricks/checkout-gateway`'s gateway-less
   placeholder checkout URL is `https://checkout.example.com/...`.
-- **A role refusal names the role it needs.** On a brick's owner/admin or owner-only route, a signed-in caller without
-  the role now gets 403 `{ error: { code: "FORBIDDEN_ROLE", message: "Role admin required" }, requiredRole: "admin" }`
-  (`owner` on owner-only routes), plus `role`, the caller's own, for a member of the workspace. Before:
-  `{ error: "Forbidden" }`. Clients: match `error.code`; the status is still 403 and the signed-out 401 is unchanged.
-  Affects binary-assets, credit-wallet, cron-alarms, data-privacy-gdpr, feature-flags, identity-federation,
-  integration-connections, llm-gateway, oauth-server, omnichannel-outbound and webhook-gateway, through
-  `@tangebricks/sdk`'s `workspaceRoleRefusal`.
 
 ### Security
 
@@ -772,14 +775,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the Worker still holds. `npm run deploy` in an
   app made with `npm create` refuses the flag for staging and production; an app created earlier keeps its old script.
   Local dev and deploys behind the access key are unchanged.
-
-### Deprecated
-
-- `X-ProjectX-Event` and `X-ProjectX-Signature` on outbound webhooks. They are still sent with the same values as the
-  new headers, so existing receivers keep verifying; they will be removed in a future major version.
-
-### Security
-
 - **hono 4.13.28 and parse5 8.1.1.** Every brick, app and package that pins hono moves from 4.13.20 to 4.13.28, with Hono's
   security fixes up to that version: its AWS Lambda adapters (GHSA-fchq-xxfc-3c5m), `app.mount()`, `validator()`, patterns in
   route parameters and JSX streaming, none of which the bricks use. If your own routes use them, upgrade soon. A `HEAD`
@@ -787,6 +782,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   start on 4.13.28; in an existing app, the upgrade command raises the app's own `hono` with its bricks. parse5, a
   development dependency through
   jsdom, is held at 8.1.1 or later (GHSA-wp8c-jm64-5g84, a crash on malformed input).
+
+### Deprecated
+
+- `X-ProjectX-Event` and `X-ProjectX-Signature` on outbound webhooks. They are still sent with the same values as the
+  new headers, so existing receivers keep verifying; they will be removed in a future major version.
 
 ## [0.6.0] - 2026-12-15
 
