@@ -1,6 +1,7 @@
 # Changelog
 
-`@tangebricks/gateway-adapters` stays at 0.0.0. Notable changes are listed here.
+`@tangebricks/gateway-adapters` has the version of the tangebricks release it came with. Changes are listed here by story, the newest first; the
+[changelog of the releases](https://github.com/tangebricks/tangebricks/blob/main/CHANGELOG.md) says what each release brought.
 
 ## Story 14.12 — starting a subscription at Stripe, beta
 

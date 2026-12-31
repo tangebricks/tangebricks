@@ -1,6 +1,7 @@
 # Changelog
 
-`@tangebricks/blueprint` stays at 0.0.0. Notable changes are listed here.
+`@tangebricks/blueprint` has the version of the tangebricks release it came with. Changes are listed here by story, the newest first; the
+[changelog of the releases](https://github.com/tangebricks/tangebricks/blob/main/CHANGELOG.md) says what each release brought.
 
 ## Story 14.15 — a step's key ends with the step
 

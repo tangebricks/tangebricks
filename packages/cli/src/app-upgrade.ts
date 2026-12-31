@@ -27,6 +27,8 @@ export const UPGRADE_SCRIPT = "npx --yes @tangebricks/cli@latest upgrade";
 const COMMAND = "npx @tangebricks/cli@latest upgrade";
 const GUIDE = "https://github.com/tangebricks/tangebricks/blob/main/docs/upgrading-an-app.md";
 const ENV_GUIDE = "https://github.com/tangebricks/tangebricks/blob/main/docs/how-changes-go-live.md#an-app-created-before-staging";
+/** A platform package has the version of the release it came with, whose notes say what changed; its CHANGELOG.md has no versions. */
+const RELEASE_NOTES = "https://github.com/tangebricks/tangebricks/releases/tag/v";
 const USAGE = `usage: ${COMMAND} [--apply] [--accept-major <brick>]...`;
 const LOCKFILE = "package-lock.json";
 const OPENAPI = "openapi.json";
@@ -114,7 +116,7 @@ function moveLines(m: PackageMove, reachable: boolean): string[] {
   const kind = m.kind === "minor" && m.needsAck ? "0.x MINOR" : KIND[m.kind];
   const L = [`${m.name} ${m.from} -> ${m.to} (${kind})${STATUS[m.status]}`];
   for (const n of m.notes) {
-    const [title, ...body] = (n.notes ?? "(no CHANGELOG section)").split("\n");
+    const [title, ...body] = (n.notes ?? (m.brick ? "(no CHANGELOG section)" : `what changed: ${RELEASE_NOTES}${n.version}`)).split("\n");
     L.push(`    ${n.version}: ${title}`.trimEnd(), ...body.map((line) => `      ${line}`.trimEnd()));
   }
   for (const mig of m.migrations) L.push(`    new migration ${mig.key}${mig.destructive.length > 0 ? ` (DESTRUCTIVE: ${mig.destructive.join("; ")})` : ""}`);
