@@ -41,7 +41,7 @@ The manifest declares no routes one by one; the brick serves everything under `/
 
 ## Conformance
 
-Behaviour test `bricks/integration-connections/test/isolation.workerd.test.ts`: executed and passed; 9 tests run, 0 skipped, 74 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
+Behaviour test `bricks/integration-connections/test/isolation.workerd.test.ts`: executed and passed; 10 tests run, 0 skipped, 78 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
 
 Skipped conformance checks: none.
 
