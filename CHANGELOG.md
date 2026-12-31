@@ -89,8 +89,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the payment alert of `stripe-discord-ops` could not succeed. Existing projects are not changed; a new one gets:
   - `usage_entry_flow` in the two AI templates (it was `credit_grant_flow`): it writes a webhook's title and status as a usage entry.
     No workflow of a template grants credits.
-  - in `b2b-workspace-app`, the workflow notifies the lead of a new project. `projects` has a new required field for that, `lead_user_id`.
+  - in `b2b-workspace-app`, the workflow notifies the lead of a new project, when it has one. `projects` has a new optional field
+    for that, `lead_user_id`.
+- **An If step with `exists` answers no for a field that is not there.** It answered yes, because it looked at the field's name.
   - in `marketplace`, the workflow writes a payout record for a new listing to the new table `seller_payouts`. No credits move.
+- **A wider rule of a field reaches a table that is already deployed.** A new enum value or currency, a longer text, wider bounds
+  and a field that is not required any more used to stop at the app: the deploy succeeded and the database refused the row. The
+  deploy now copies the column's values into one with the wider rule; the plan shows it, and nothing is deleted. A stricter rule
+  counts for new values only, and the plan says that the rows that are there are not changed. See `docs/entities.md`.
+- **Moving a sandbox to Production is refused while the app uses the stub identity**, with the code and words of a promotion
+  (`PRODUCTION_IDENTITY_STUB_FORBIDDEN`), before anything is written. A move to Preview works as before.
 - **The workflow steps Create Entity Record and Send In-App Notification do what they say** (dynamic-entities 1.2.0,
   in-app-notifications 3.2.0). In a deployed app they failed with `NOT_CONFIGURED`; the executors of the packages answered
   "created" and "delivered" and stored nothing. Now they store the record or the notification as the brick's route does: with

@@ -163,15 +163,20 @@ export function createHttpCloudflareApiClient(options: HttpControlPlaneOptions):
   async function readDatabaseState(c: Client, db: { uuid: string; name: string }): Promise<CloudflareD1DatabaseState> {
     const [tablesResult] = await c.queryDatabase(db.uuid, [{ sql: LIST_TABLES_SQL }]);
     const listed = tablesResult?.results ?? [];
-    const tables = listed.map((r) => String(r.name));
+    const isTable = (r: { type?: unknown }) => r.type === undefined || r.type === "table";
+    const tables = listed.filter(isTable).map((r) => String(r.name));
     const has = (t: string) => tables.includes(t);
     const reads: D1Statement[] = [];
     if (has(MIGRATIONS_TABLE)) reads.push({ sql: `SELECT name, sha256, applied_at FROM ${MIGRATIONS_TABLE} ORDER BY rowid` });
     if (has(STUDIO_STATE_TABLE)) reads.push({ sql: `SELECT key, value FROM ${STUDIO_STATE_TABLE}` });
     if (has(GRAPH_TABLE)) reads.push({ sql: `SELECT workspace_id, id, graph, updated_at FROM ${GRAPH_TABLE}` });
     const results = reads.length > 0 ? await c.queryDatabase(db.uuid, reads) : [];
-    const entityTables = listed.filter((r) => String(r.name).startsWith("ent_") && typeof r.sql === "string");
-    return { ...databaseStateOf(db, tables, results), tableSql: Object.fromEntries(entityTables.map((r) => [String(r.name), String(r.sql)])) };
+    // The entity tables, and every index, trigger and view: one may read a table through another. A trigger may have a table's name.
+    const entityTables = listed.filter((r) => typeof r.sql === "string" && (!isTable(r) || String(r.name).toLowerCase().startsWith("ent_")));
+    return {
+      ...databaseStateOf(db, tables, results),
+      tableSql: Object.fromEntries(entityTables.map((r) => [isTable(r) ? String(r.name) : `${String(r.type)} ${String(r.name)}`, String(r.sql)])),
+    };
   }
 
   function databaseStateOf(

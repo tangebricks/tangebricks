@@ -1,6 +1,7 @@
 import { checkGraphBudget, splitStatements, toyRegistry } from "@tangebricks/sdk";
 import type { GraphEdge, GraphNode } from "@tangebricks/sdk";
 import { AppliedMigrationSet } from "../migration-key.ts";
+import { addedColumn } from "../field-rules.ts";
 import { lintMigration, parseCreateTableColumns } from "../migration-lint.ts";
 import type { DestructiveMigrationWarning } from "../migration-lint.ts";
 import { planLockChanges, planMigrations } from "../provisioner/plan-core.ts";
@@ -69,6 +70,9 @@ export function analyzeSqlMigrations(migrations: AnalyzeMigrationsInput, options
             ...parsedTbl.columns,
           };
         }
+        // A column that was added since has a type too.
+        const added = addedColumn(stmt);
+        if (added) knownTables[added.table] = { ...knownTables[added.table], [added.column]: added.type };
       }
     }
   }

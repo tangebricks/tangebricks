@@ -121,7 +121,8 @@ function completeEntities(entities: readonly EntityDeclaration[], columns: reado
 }
 
 /** The names a deploy gives the change of an entity's table: what it does, the entity (with the column), which time it is. */
-const TABLE_CHANGE = /^(?:(?:drop_table|create_table)__([a-z][a-z0-9_]*)|(?:add_column|drop_column)__([a-z][a-z0-9_]*_[a-z0-9_]+))(?:\.\d+)?\.sql$/;
+const TABLE_CHANGE =
+  /^(?:(?:drop_table|create_table)__([a-z][a-z0-9_]*)|(?:add_column|drop_column|widen_column)__([a-z][a-z0-9_]*_[a-z0-9_]+))(?:\.\d+)?\.sql$/;
 
 /** Whether `key` names a field change of one of these entities. */
 function changesOneOf(entities: ReadonlySet<string>, key: string): boolean {

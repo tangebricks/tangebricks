@@ -33,9 +33,6 @@ export interface TemplateSampleData {
 /** The marker table, in the sandbox database: one row per table that sample data was considered for. */
 export const SAMPLE_DATA_MARKER_TABLE = "px_sample_data";
 
-/** The lead of every sample project: a made-up user id, not a member of any workspace. */
-const SAMPLE_LEAD = "sample-lead";
-
 export const STARTER_TEMPLATE_SAMPLE_DATA: Record<StarterTemplateId, TemplateSampleData> = {
   // A small credit ledger: three people buying and using credits.
   "ai-credits-saas": {
@@ -55,10 +52,10 @@ export const STARTER_TEMPLATE_SAMPLE_DATA: Record<StarterTemplateId, TemplateSam
     workspaceId: STUDIO_PREVIEW_WORKSPACE,
     tables: {
       projects: [
-        { title: "Website relaunch", lead_user_id: SAMPLE_LEAD, status: "active" },
-        { title: "Quarterly security review", lead_user_id: SAMPLE_LEAD, status: "active" },
-        { title: "Customer onboarding checklist", lead_user_id: SAMPLE_LEAD, status: "active" },
-        { title: "Move billing to the new provider", lead_user_id: SAMPLE_LEAD, status: "archived" },
+        { title: "Website relaunch", status: "active" },
+        { title: "Quarterly security review", status: "active" },
+        { title: "Customer onboarding checklist", status: "active" },
+        { title: "Move billing to the new provider", status: "archived" },
       ],
     },
   },

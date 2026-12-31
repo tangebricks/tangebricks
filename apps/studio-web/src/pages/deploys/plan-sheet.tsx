@@ -710,6 +710,15 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
                   <Callout variant="info" title={PLAN_SHEET_COPY.noop(env, data.revision ?? data.deployedRev ?? 0)} />
                 </div>
               ) : null}
+              {data.d1.notes && data.d1.notes.length > 0 ? (
+                <div data-testid="deploy-plan-database-notes">
+                  <Callout variant="info" title={PLAN_SHEET_COPY.databaseNotes}>
+                    {data.d1.notes.map((note) => (
+                      <p key={note}>{note}</p>
+                    ))}
+                  </Callout>
+                </div>
+              ) : null}
               {data.action === "hot_apply_graphs" ? (
                 <div data-testid="deploy-plan-hot-apply">
                   <Callout variant="info" title={PLAN_SHEET_COPY.hotApply.title}>

@@ -18,7 +18,7 @@
       "name": "projects",
       "fields": [
         { "name": "title", "type": "text", "required": true },
-        { "name": "lead_user_id", "type": "text", "required": true },
+        { "name": "lead_user_id", "type": "text" },
         { "name": "status", "type": "enum", "values": ["active", "archived"] }
       ]
     }
@@ -50,18 +50,25 @@
       "trigger": { "kind": "event", "event": "dynamic-entities.record_created" },
       "nodes": [
         {
+          "id": "n_has_lead",
+          "type": "core.if",
+          "label": "Has the Project a Lead?",
+          "data": { "field": "record.lead_user_id", "operator": "exists" },
+          "position": { "x": 420, "y": 180 }
+        },
+        {
           "id": "n_notice",
           "type": "core.field_map",
           "label": "Write the Notification",
           "data": { "mappings": { "userId": "record.lead_user_id", "title": "record.title", "body": "entity" } },
-          "position": { "x": 420, "y": 180 }
+          "position": { "x": 720, "y": 180 }
         },
         {
           "id": "n_notify_team",
           "type": "in-app-notifications.send",
           "label": "Notify the Project Lead",
           "data": {},
-          "position": { "x": 720, "y": 180 }
+          "position": { "x": 1020, "y": 180 }
         },
         {
           "id": "n_record_created",
@@ -73,6 +80,13 @@
       ],
       "edges": [
         {
+          "id": "e_lead_notice",
+          "source": "n_has_lead",
+          "target": "n_notice",
+          "sourceHandle": "true",
+          "targetHandle": "in"
+        },
+        {
           "id": "e_notice_send",
           "source": "n_notice",
           "target": "n_notify_team",
@@ -80,9 +94,9 @@
           "targetHandle": "in"
         },
         {
-          "id": "e_rec_notice",
+          "id": "e_rec_lead",
           "source": "n_record_created",
-          "target": "n_notice",
+          "target": "n_has_lead",
           "sourceHandle": "out",
           "targetHandle": "in"
         }
@@ -92,6 +106,6 @@
   "metadata": {
     "displayName": "B2B Workspace App",
     "description": "Multi-workspace B2B SaaS with Better Auth, RBAC policy, audit trail, API keys for agents (MCP), dynamic entities, outbound webhooks, notifications, and feature flags.",
-    "layout": { "n_notice": { "x": 420, "y": 180 }, "n_notify_team": { "x": 720, "y": 180 }, "n_record_created": { "x": 120, "y": 180 } }
+    "layout": { "n_has_lead": { "x": 420, "y": 180 }, "n_notice": { "x": 720, "y": 180 }, "n_notify_team": { "x": 1020, "y": 180 }, "n_record_created": { "x": 120, "y": 180 } }
   }
 }

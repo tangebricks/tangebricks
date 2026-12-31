@@ -125,4 +125,21 @@ describe("the workflows of the templates", () => {
     expect(results).toHaveLength(1);
     expect(results[0]).toMatchObject(expected.writes.row);
   });
+
+  test.each([{ lead_user_id: null }, {}])("b2b-workspace-app: a project without a lead notifies nobody, and nothing fails (%j)", async (lead) => {
+    const { db, entities } = apps.get("b2b-workspace-app")!;
+    const count = () => db.prepare("SELECT COUNT(*) AS n FROM notif_notifications").bind().first<{ n: number }>();
+    const before = await count();
+    const run = await runStoredGraph({
+      step: engine,
+      db,
+      params: { graphId: "rbac_audit_workflow", workspaceId: WORKSPACE, payload: { title: "No lead yet", ...lead }, runId: crypto.randomUUID() },
+      env: { DB: db },
+      ...createDeployBricks({ entities }),
+      nonRetryable: (message) => new Error(message),
+    });
+    expect(run.failed).toEqual({});
+    expect(run.skipped.sort()).toEqual(["n_notice", "n_notify_team"]);
+    expect(await count()).toEqual(before);
+  });
 });

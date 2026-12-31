@@ -6,6 +6,7 @@
 
 - The summaries of the webhook, schedule and brick event triggers say what the step is. They no longer say that it starts a
   workflow, which it does not do in a deployed app yet.
+- `core.if` with the operator `exists` answers no for a `field` that is not in the input. It answered yes.
 
 ## Story 4.2 — built tarball
 

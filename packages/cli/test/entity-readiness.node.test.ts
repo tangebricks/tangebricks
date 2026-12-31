@@ -13,6 +13,7 @@ import { describe, expect, test } from "vitest";
 import { WRANGLER_MIGRATIONS_TABLE } from "../src/index.ts";
 import { PIPELINE_MIGRATIONS_TABLE, adoptDatabase, main as adoptMain } from "../src/adopt-database.ts";
 import type { Execute } from "../src/adopt-database.ts";
+import { columnRule, widenSql } from "../../deploy/src/field-rules.ts";
 import { PATCH, app, fakeRegistry, files, made, patch, read, run } from "./upgrade-fixture.ts";
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -153,6 +154,8 @@ describe("the hand-over after a field change in Studio (story 14.15)", () => {
     deploy(db, { name: "9002_drop_column__projects_old_note.sql", sql: 'ALTER TABLE "ent_projects" DROP COLUMN "old_note";' });
     deploy(db, { name: "9002_drop_column__projects_status.2.sql", sql: 'ALTER TABLE "ent_projects" DROP COLUMN "status";' });
     deploy(db, { name: "9004_add_column__projects_status.2.sql", sql: ADD_STATUS.sql });
+    const wider = [{ column: "status", rule: columnRule(`"status" TEXT CHECK (length("status") <= 900)`) }];
+    deploy(db, { name: "9003_widen_column__projects_status.sql", sql: widenSql("ent_projects", "status", wider, []) });
     const dir = mkdtempSync(join(tmpdir(), "px-entity-handover-"));
     made.push(dir);
     for (const [path, text] of Object.entries(files)) {

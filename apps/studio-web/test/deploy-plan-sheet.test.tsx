@@ -215,6 +215,12 @@ describe("Deploy plan sheet (story 11.3)", () => {
     expect(changed.textContent).toContain("Preview is connected to another Cloudflare account now");
     expect(changed.textContent).not.toContain("couldn't read");
     cleanup();
+    // Story 14.51: what the plan says about the rows that are there; there is nothing to confirm.
+    const noted = planBody(same) as { d1: object };
+    route("POST", "/api/projects/acme/environments/preview/plan", { ...noted, d1: { ...noted.d1, notes: ["Rows are not changed."] } });
+    renderSheet();
+    expect((await screen.findByTestId("deploy-plan-database-notes")).textContent).toContain("Rows are not changed.");
+    cleanup();
     route("POST", "/api/projects/acme/environments/preview/plan", planBody({ ...same, accountChanged: true, databaseNotRead: true }));
     renderSheet();
     expect((await screen.findByTestId("deploy-plan-account-changed")).textContent).toContain("couldn't read this account's database");

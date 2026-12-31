@@ -88,8 +88,6 @@ describe("story 4.26: the tests in an ejected app", () => {
 
     // The example: /readyz, then sign-in, a workspace, an API key, a 401 and a create-and-list on the app's first table.
     const table = (JSON.parse(files["src/entities.json"]!) as Array<{ name: string }>)[0]!.name;
-    // Every required field of the preset's first table has a value (story 14.52: a project names its lead).
-    const body = table === "projects" ? '{"title":"Example title","lead_user_id":"Example lead_user_id"}' : '{"title":"Example title"}';
     const example = files[EXAMPLE_TEST]!;
     expect(example).toContain('appFetch("/readyz")');
     expect(example).toContain("expect(ready.ok).toBe(true);");
@@ -99,7 +97,7 @@ describe("story 4.26: the tests in an ejected app", () => {
     expect(example).toContain("await createWorkspace(user,");
     expect(example).toContain("await mintApiKey(user, workspaceId)");
     expect(example).toContain(`expect((await appFetch("/api/${table}")).status).toBe(401);`);
-    expect(example).toContain(`await appFetch("/api/${table}", { method: "POST", key, body: ${body} })`);
+    expect(example).toContain(`await appFetch("/api/${table}", { method: "POST", key, body: {"title":"Example title"} })`);
     expect(example).toContain(`await appFetch("/api/${table}?limit=100", { key })`);
     // The helpers read the code from the existing key-gated outbox; no new route, and they wait for waitUntil, not a clock.
     const helpers = files[TEST_HELPERS]!;

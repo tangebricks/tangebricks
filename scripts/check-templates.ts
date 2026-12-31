@@ -19,6 +19,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { assemble, hashFiles, sha256Hex } from "../packages/assembler/src/index.ts";
 import { catalog } from "../packages/assembler/catalog.generated.ts";
 import { checkGraphBudget, toyRegistry } from "../packages/sdk/src/index.ts";
@@ -160,6 +161,9 @@ export async function verifyStarterTemplates(rootDir = ROOT): Promise<{
     }
 
     const raw = JSON.parse(readFileSync(presetPath, "utf8")) as Record<string, unknown>;
+    if (id in presetsData && !isDeepStrictEqual(presetsData[id], raw)) {
+      errors.push(`apps/studio-web/src/presets-data.json has another "${id}" than presets/${id}.blueprint.json (run with --sync-assets)`);
+    }
     const state = coercePresetToBlueprintState(raw);
     errors.push(...templateAssetsDrift(rootDir, id, raw));
     if (state.assets && state.identity === "stub") errors.push(`${id}: a template with a public/ landing page needs a real identity (not "stub")`);
@@ -278,6 +282,9 @@ async function main(): Promise<void> {
   const skipWorkerd = process.argv.includes("--no-workerd");
   if (process.argv.includes("--sync-assets")) {
     for (const path of syncTemplateAssets(ROOT)) console.log(`[studio:templates:check] synced assets into ${relative(ROOT, path)} (run pnpm format)`);
+    // Studio's own copy of the templates.
+    const copies = Object.fromEntries(STARTER_TEMPLATE_IDS.map((id) => [id, JSON.parse(readFileSync(join(ROOT, "presets", `${id}.blueprint.json`), "utf8"))]));
+    writeFileSync(join(ROOT, "apps", "studio-web", "src", "presets-data.json"), `${JSON.stringify(copies, null, 2)}\n`);
   }
   const result = await verifyStarterTemplates(ROOT);
 

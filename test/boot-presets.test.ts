@@ -399,9 +399,7 @@ describe.each(BOOT_TARGETS)("preset boot in workerd: $name", ({ name, blueprint 
           ? { title: "Alpha Listing", price_cents: 2500 }
           : entityName === "records"
             ? { title: "Alpha Record", amount: 42 }
-            : entityName === "projects"
-              ? { title: "Alpha Project", lead_user_id: "alice", status: "active" }
-              : { title: "Alpha Entry", status: "active" };
+            : { title: "Alpha Project", status: "active" };
 
       const createRes = await sendRequest(app, `/api/${entityName}`, {
         method: "POST",
