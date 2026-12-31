@@ -49,7 +49,7 @@
     }
   ],
   "npmDependencies": {
-    "hono": "4.13.26"
+    "hono": "4.13.28"
   },
   "settings": {
     "signInPath": {

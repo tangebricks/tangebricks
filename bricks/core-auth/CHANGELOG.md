@@ -76,6 +76,9 @@ reference app's page does. An app that offers the email change or account deleti
 
 ### Changed
 
+- better-auth and its passkey plugin 1.7.32 (from 1.7.27). No new database columns, and passwords are hashed as before. In
+  your app: two requests for a code at the same moment send the same valid code, and `/auth/revoke-session` answers
+  `status: false` when the session is still there afterwards.
 - Migration `0004_one_account_per_provider_identity.sql`: a GitHub, Google, Microsoft or Apple account is linked at most once. If a
   user has the same link twice, one stays. If two different users have it, both rows are kept and the database is still
   upgraded: that provider account signs in to neither user, as before, until one of them unlinks it. The README has a
@@ -148,8 +151,9 @@ reference app's page does. An app that offers the email change or account deleti
 
 ### Security
 
-- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this
-  brick does not use; no code change. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises
+- hono 4.13.28 (from 4.13.20), with Hono's security fixes up to that version (AWS Lambda adapters, `app.mount()`,
+  `validator()`, patterns in route parameters, JSX streaming). This brick uses none of these; no code change. A `HEAD`
+  request to a route that streams its answer now ends the stream at once. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises
   the app's own `hono` in `package.json` with it.
 
 ## 2.7.1 — where to set up sign-in email (story 4.27)

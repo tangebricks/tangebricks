@@ -238,7 +238,7 @@ brick exports and ships (for example integration-connections' `"./client"`) decl
 `peerDependency`, plus a `devDependency` for its tests; only client code that is not exported or shipped may keep
 `react` dev-only. Use `workspace:*` for `@tangebricks/*`
 packages and the exact version the root `package.json` pins for anything else (for example
-`"vitest": "5.1.1"`), then run `pnpm install`. If the other brick does not export what you need, export it
+`"vitest": "5.1.2"`), then run `pnpm install`. If the other brick does not export what you need, export it
 from its entry point rather than importing the file.
 
 `docs/import-boundaries.md` explains the rules and lists every existing exception. Do not add an exception

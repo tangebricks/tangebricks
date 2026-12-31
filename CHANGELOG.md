@@ -680,10 +680,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **hono 4.13.26 and parse5 8.1.1.** Every brick, app and package that pins hono moves from 4.13.20 to 4.13.26
-  (GHSA-fchq-xxfc-3c5m, a path confusion in Hono's AWS Lambda adapters, which nothing here uses). Published bricks get a
-  patch version. New apps start on 4.13.26; in an existing app, the upgrade command raises the app's own `hono`
-  with its bricks. parse5, a development dependency through
+- **hono 4.13.28 and parse5 8.1.1.** Every brick, app and package that pins hono moves from 4.13.20 to 4.13.28, with Hono's
+  security fixes up to that version: its AWS Lambda adapters (GHSA-fchq-xxfc-3c5m), `app.mount()`, `validator()`, patterns in
+  route parameters and JSX streaming, none of which the bricks use. If your own routes use them, upgrade soon. A `HEAD`
+  request to a route that streams its answer now ends the stream at once. Published bricks get a patch version. New apps
+  start on 4.13.28; in an existing app, the upgrade command raises the app's own `hono` with its bricks. parse5, a
+  development dependency through
   jsdom, is held at 8.1.1 or later (GHSA-wp8c-jm64-5g84, a crash on malformed input).
 
 ## [0.6.0] - 2026-12-15

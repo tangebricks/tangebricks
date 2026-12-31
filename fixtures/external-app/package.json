@@ -14,7 +14,7 @@
     "@tangebricks/oidc-verify": "TARBALL:@tangebricks/oidc-verify",
     "@tangebricks/rbac-policy": "TARBALL:@tangebricks/rbac-policy",
     "@tangebricks/platform-admin": "TARBALL:@tangebricks/platform-admin",
-    "hono": "4.13.26"
+    "hono": "4.13.28"
   },
   "pnpm": {
     "overrides": {
