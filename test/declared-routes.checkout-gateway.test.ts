@@ -4,13 +4,13 @@ import { beforeEach, expect, it } from "vitest";
 import { applyMigration } from "@tangebricks/sdk";
 import type { D1Like, PaymentGateway } from "@tangebricks/sdk";
 import { createFakeGateway } from "@tangebricks/credit-wallet";
-import { stubWorkspaceContext } from "../../multi-workspace/test/support/stub-workspace-context.ts";
-import { declaredRoutes } from "../../../test/support/declared-routes.ts";
-import manifest from "../brick.manifest.json";
-import migration1 from "../migrations/0001_checkout_gateway.sql?raw";
-import migration2 from "../migrations/0002_verified_payments.sql?raw";
-import { createCheckoutRoutes } from "../src/index.ts";
-import type { CheckoutEnv } from "../src/middleware.ts";
+import { stubWorkspaceContext } from "../bricks/multi-workspace/test/support/stub-workspace-context.ts";
+import { declaredRoutes } from "./support/declared-routes.ts";
+import manifest from "../bricks/checkout-gateway/brick.manifest.json";
+import migration1 from "../bricks/checkout-gateway/migrations/0001_checkout_gateway.sql?raw";
+import migration2 from "../bricks/checkout-gateway/migrations/0002_verified_payments.sql?raw";
+import { createCheckoutRoutes } from "../bricks/checkout-gateway/src/index.ts";
+import type { CheckoutEnv } from "../bricks/checkout-gateway/src/middleware.ts";
 
 // Story 15.12: what the manifest says about each route is what the route takes and answers.
 const db = env.DB as D1Like;

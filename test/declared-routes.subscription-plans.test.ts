@@ -1,10 +1,10 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, expect, it, vi } from "vitest";
-import { declaredRoutes } from "../../../test/support/declared-routes.ts";
-import manifest from "../brick.manifest.json";
-import { PlanService, createPlanRoutes, linkProviderSubscription } from "../src/index.ts";
-import { TERMS, appWith, at, db, deliver, failed, link, paid, reset } from "./support/billing.ts";
-import { Provider } from "./support/provider.ts";
+import { declaredRoutes } from "./support/declared-routes.ts";
+import manifest from "../bricks/subscription-plans/brick.manifest.json";
+import { PlanService, createPlanRoutes, linkProviderSubscription } from "../bricks/subscription-plans/src/index.ts";
+import { TERMS, appWith, at, db, deliver, failed, link, paid, reset } from "../bricks/subscription-plans/test/support/billing.ts";
+import { Provider } from "../bricks/subscription-plans/test/support/provider.ts";
 
 // Story 15.12: what the manifest says about each route is what the route takes and answers.
 const plans = new PlanService(db);

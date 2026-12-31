@@ -321,7 +321,7 @@
                     "createdAt": {
                       "type": [
                         "string",
-                        "integer"
+                        "number"
                       ],
                       "description": "UTC text. A number (Unix seconds or milliseconds) only where the app keeps this table itself and stores one"
                     },
@@ -579,7 +579,7 @@
                     "joinedAt": {
                       "type": [
                         "string",
-                        "integer",
+                        "number",
                         "null"
                       ],
                       "description": "UTC text. A number (Unix seconds or milliseconds) only where the app keeps this table itself and stores one; null where it keeps no such time"
@@ -852,7 +852,7 @@
                     "createdAt": {
                       "type": [
                         "string",
-                        "integer"
+                        "number"
                       ],
                       "description": "UTC text. A number (Unix seconds or milliseconds) only where the app keeps this table itself and stores one"
                     },

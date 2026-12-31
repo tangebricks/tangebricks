@@ -3,15 +3,15 @@ import { Hono } from "hono";
 import { beforeEach, expect, it } from "vitest";
 import { PX_RATE_LIMITS_DDL, applyMigration } from "@tangebricks/sdk";
 import type { AuthUser, D1Like, TransactionalEmail, TransactionalEmailSender } from "@tangebricks/sdk";
-import { declaredRoutes } from "../../../test/support/declared-routes.ts";
-import manifest from "../brick.manifest.json";
-import migration1 from "../migrations/0001_core_auth.sql?raw";
-import migration2 from "../migrations/0002_passkeys.sql?raw";
-import migration3 from "../migrations/0003_two_factor.sql?raw";
-import migration4 from "../migrations/0004_one_account_per_provider_identity.sql?raw";
-import { createAuthRoutes, sessionMiddleware } from "../src/index.ts";
-import type { AuthEnv, AuthRoutesOptions } from "../src/index.ts";
-import { totpCode, totpStep } from "../src/totp.ts";
+import { declaredRoutes } from "./support/declared-routes.ts";
+import manifest from "../bricks/core-auth/brick.manifest.json";
+import migration1 from "../bricks/core-auth/migrations/0001_core_auth.sql?raw";
+import migration2 from "../bricks/core-auth/migrations/0002_passkeys.sql?raw";
+import migration3 from "../bricks/core-auth/migrations/0003_two_factor.sql?raw";
+import migration4 from "../bricks/core-auth/migrations/0004_one_account_per_provider_identity.sql?raw";
+import { createAuthRoutes, sessionMiddleware } from "../bricks/core-auth/src/index.ts";
+import type { AuthEnv, AuthRoutesOptions } from "../bricks/core-auth/src/index.ts";
+import { totpCode, totpStep } from "../bricks/core-auth/src/totp.ts";
 
 // Story 15.12: what the manifest says about each route is what the route takes and answers.
 const db = env.DB as unknown as D1Like;

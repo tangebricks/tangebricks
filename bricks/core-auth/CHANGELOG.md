@@ -20,7 +20,8 @@
 ### Added
 
 - The manifest says what each route takes and what it answers (`httpRoutes`, with the new `answers`), so the app's [typed
-  client](../../docs/typed-client.md) covers them. No route behaves differently (story 15.12).
+  client](../../docs/typed-client.md) covers them. No route behaves differently. The package exports the
+  schemas of the bodies (story 15.12).
 - Sign-in with Microsoft and with Apple, each on once its secrets are set: `MICROSOFT_CLIENT_ID` and
   `MICROSOFT_CLIENT_SECRET` (`MICROSOFT_TENANT_ID` limits who may sign in), or `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`,
   `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY`. The README has every step in both portals. Not run against the real Microsoft or

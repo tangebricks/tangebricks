@@ -3,16 +3,16 @@ import { Hono } from "hono";
 import { beforeEach, expect, it } from "vitest";
 import { PX_RATE_LIMITS_DDL, applyMigration } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
-import { stubWorkspaceContext } from "../../multi-workspace/test/support/stub-workspace-context.ts";
-import membership from "../../multi-workspace/migrations/0001_multi_workspace.sql?raw";
-import { declaredRoutes } from "../../../test/support/declared-routes.ts";
-import manifest from "../brick.manifest.json";
-import migration1 from "../migrations/0001_public_api_keys.sql?raw";
-import migration2 from "../migrations/0002_key_role_and_creator.sql?raw";
-import migration3 from "../migrations/0003_key_idempotency.sql?raw";
-import migration4 from "../migrations/0004_key_membership.sql?raw";
-import { ApiKeyService, createApiKeyRoutes } from "../src/index.ts";
-import type { ApiKeyEnv } from "../src/middleware.ts";
+import { stubWorkspaceContext } from "../bricks/multi-workspace/test/support/stub-workspace-context.ts";
+import membership from "../bricks/multi-workspace/migrations/0001_multi_workspace.sql?raw";
+import { declaredRoutes } from "./support/declared-routes.ts";
+import manifest from "../bricks/public-api-keys/brick.manifest.json";
+import migration1 from "../bricks/public-api-keys/migrations/0001_public_api_keys.sql?raw";
+import migration2 from "../bricks/public-api-keys/migrations/0002_key_role_and_creator.sql?raw";
+import migration3 from "../bricks/public-api-keys/migrations/0003_key_idempotency.sql?raw";
+import migration4 from "../bricks/public-api-keys/migrations/0004_key_membership.sql?raw";
+import { ApiKeyService, createApiKeyRoutes } from "../bricks/public-api-keys/src/index.ts";
+import type { ApiKeyEnv } from "../bricks/public-api-keys/src/middleware.ts";
 
 // Story 15.12: what the manifest says about each route is what the route takes and answers.
 const db = env.DB as D1Like;

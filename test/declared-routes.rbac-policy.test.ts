@@ -3,14 +3,14 @@ import { Hono } from "hono";
 import { beforeEach, expect, it } from "vitest";
 import { applyMigration } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
-import membership from "../../multi-workspace/migrations/0001_multi_workspace.sql?raw";
-import { declaredRoutes } from "../../../test/support/declared-routes.ts";
-import manifest from "../brick.manifest.json";
-import migration1 from "../migrations/0001_rbac_policy.sql?raw";
-import migration2 from "../migrations/0002_role_idempotency.sql?raw";
-import migration3 from "../migrations/0003_assignment_membership.sql?raw";
-import { createRbacRoutes } from "../src/index.ts";
-import type { RbacEnv } from "../src/middleware.ts";
+import membership from "../bricks/multi-workspace/migrations/0001_multi_workspace.sql?raw";
+import { declaredRoutes } from "./support/declared-routes.ts";
+import manifest from "../bricks/rbac-policy/brick.manifest.json";
+import migration1 from "../bricks/rbac-policy/migrations/0001_rbac_policy.sql?raw";
+import migration2 from "../bricks/rbac-policy/migrations/0002_role_idempotency.sql?raw";
+import migration3 from "../bricks/rbac-policy/migrations/0003_assignment_membership.sql?raw";
+import { createRbacRoutes } from "../bricks/rbac-policy/src/index.ts";
+import type { RbacEnv } from "../bricks/rbac-policy/src/middleware.ts";
 
 // Story 15.12: what the manifest says about each route is what the route takes and answers.
 const db = env.DB as D1Like;

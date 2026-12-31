@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "8c1b04983550ca13d5789e7f9e8c38fdc598f2b548b25b37b41e0c34356aba42",
+  "catalogVersion": "4179f5f71c447b53ffbc5e99096842336f133557327795e6d4cc2ef779768f55",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -5791,7 +5791,7 @@ export const catalog: Catalog = {
                           "createdAt": {
                             "type": [
                               "string",
-                              "integer"
+                              "number"
                             ],
                             "description": "UTC text. A number (Unix seconds or milliseconds) only where the app keeps this table itself and stores one"
                           },
@@ -6049,7 +6049,7 @@ export const catalog: Catalog = {
                           "joinedAt": {
                             "type": [
                               "string",
-                              "integer",
+                              "number",
                               "null"
                             ],
                             "description": "UTC text. A number (Unix seconds or milliseconds) only where the app keeps this table itself and stores one; null where it keeps no such time"
@@ -6322,7 +6322,7 @@ export const catalog: Catalog = {
                           "createdAt": {
                             "type": [
                               "string",
-                              "integer"
+                              "number"
                             ],
                             "description": "UTC text. A number (Unix seconds or milliseconds) only where the app keeps this table itself and stores one"
                           },

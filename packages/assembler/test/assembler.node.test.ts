@@ -498,7 +498,7 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       "migrations/0008_credit-wallet__0005_paid_credits.sql": "dd51da4991adad01138a667695e176e46b951cdc9b54aa11a72f8deda4c7036e",
       "migrations/0009_shell__px_rate_limits.sql": "6828c5012c0036c30563305d8200214fbdccf995ed59506bcaf9464195d63e3a",
       // Story 15.11: openapi.json describes answers, errors, placeholders and the workspace header; every other file is as before.
-      "openapi.json": "5527b42a62868d2da03be064f511020674a29b9adf03975a860092d2caa45609",
+      "openapi.json": "26bed83b67ab9ca5ed2b1280be9065a427e6100e4ff06fe6b7e819af01eb8231",
       // Story 6.15: the packages were renamed from @poc/* to @tangebricks/*, so the files that name them (package.json, the entry,
       // the privacy manifest and wrangler.jsonc, by their imports, dependencies and "Assembled by" headers) changed.
       "package.json": "8ea6dfadea468e07f497e0a14cf83e1eb915b95b1a06b6f2a1043f93b7f09400",
@@ -542,7 +542,7 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       "migrations/0009_entity__invoices.sql": "43c67676212cbfd376e0479b1fe3e955c054eb127b09e84ad0922012e1a445ff",
       "migrations/0010_shell__px_rate_limits.sql": "6828c5012c0036c30563305d8200214fbdccf995ed59506bcaf9464195d63e3a",
       // Story 15.11: openapi.json describes answers, errors, placeholders and the workspace header; every other file is as before.
-      "openapi.json": "c9fcaaf245992677fa4642d707296dae4f3c641446afd39d10ee523952da04cb",
+      "openapi.json": "0ca6a2087cefb4b4888dfdb22f9990e13b8c1c17e8017e32f0bf049c4a474934",
       // Story 6.15: the package rename changed package.json, the entry, the privacy manifest and wrangler.jsonc, as above.
       "package.json": "845157bdb349ab51fbb01ecc7428aaf5d1741500697ef0839c62b1b33c57f41e",
       // Story 2.11: credit-wallet 1.2.0 changes project.json and the entry (BUILD_SHA), as above.
@@ -586,7 +586,7 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       "migrations/0007_cron-alarms__0002_catch_up.sql": "4d7aa86c89511f06dbf65e841ce31bb7f84d825da41d3317bb84a21921f52011",
       "migrations/0008_shell__px_schedules.sql": "5876bb9226cf588bb29d757b10c46b24ed970f60e1d0964964b734285e11e752",
       // Story 15.11: openapi.json describes answers, errors, placeholders and the workspace header; every other file is as before.
-      "openapi.json": "6dba34450f976c4cdb57e9b2a4dfd2c93d2e1b0edd9c03b3a11b3825a64c1a8d",
+      "openapi.json": "fab7d2ae0ef033d11f1d58544d54f6ea16168c84a7868dee7c4a09a4d40a88bc",
       // Story 6.15: the @poc/* to @tangebricks/* package rename changed package.json, the entry, the privacy manifest and
       // wrangler.jsonc (their imports, dependencies and "Assembled by" headers).
       "package.json": "6b111efa51bd88fbe97d89325d5988005446160b3ee5354624f2e772336ca4c4",

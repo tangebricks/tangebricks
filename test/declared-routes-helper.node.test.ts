@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { declaredRoutes, type Notes } from "./support/declared-routes.ts";
 
-// Story 15.12: the check that every brick's `declared-routes.test.ts` relies on fails when the declaration is wrong. One small
+// Story 15.12: the check that every `test/declared-routes.<brick>.test.ts` relies on fails when the declaration is wrong. One small
 // app, and one declaration that is right; each case makes it wrong in one way.
 const app = new Hono();
 app.get("/items", (c) =>

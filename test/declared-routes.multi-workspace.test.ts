@@ -3,12 +3,12 @@ import { Hono } from "hono";
 import { beforeEach, expect, it } from "vitest";
 import { SECOND_FACTOR_VAR, applyMigration } from "@tangebricks/sdk";
 import type { D1Like, SecondFactorState } from "@tangebricks/sdk";
-import { declaredRoutes } from "../../../test/support/declared-routes.ts";
-import manifest from "../brick.manifest.json";
-import migration1 from "../migrations/0001_multi_workspace.sql?raw";
-import migration2 from "../migrations/0002_invite_email_expiry.sql?raw";
-import migration3 from "../migrations/0003_two_factor_rule.sql?raw";
-import { createWorkspaceRoutes, type WorkspaceEnv } from "../src/index.ts";
+import { declaredRoutes } from "./support/declared-routes.ts";
+import manifest from "../bricks/multi-workspace/brick.manifest.json";
+import migration1 from "../bricks/multi-workspace/migrations/0001_multi_workspace.sql?raw";
+import migration2 from "../bricks/multi-workspace/migrations/0002_invite_email_expiry.sql?raw";
+import migration3 from "../bricks/multi-workspace/migrations/0003_two_factor_rule.sql?raw";
+import { createWorkspaceRoutes, type WorkspaceEnv } from "../bricks/multi-workspace/src/index.ts";
 
 // Story 15.12: what the manifest says about each route is what the route takes and answers.
 const db = env.DB as D1Like;
