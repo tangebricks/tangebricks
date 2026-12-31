@@ -101,8 +101,9 @@ export const ACCOUNT_COPY = {
     mismatch: "Type your email address as shown.",
     password: "Your password",
     passwordFirst: "Give your password first.",
+    forgotReset: 'Forgot it? Sign out, then choose "Forgot your password?" on the sign-in page.',
     forgot: (contact: string | null) =>
-      `Forgot it? Studio can't reset a password. Ask the people who run this Studio${contact ? `: ${contact}` : ""}. Until you know it, you can't delete your account here.`,
+      `Forgot it? This Studio can't send email, so it can't set a new one. Ask the people who run this Studio${contact ? `: ${contact}` : ""}. Until you know it, you can't delete your account here.`,
     submit: "Delete your account",
     loading: "Checking how you sign in...",
     loadFailed: "Studio couldn't check how you sign in.",

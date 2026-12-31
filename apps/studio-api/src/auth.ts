@@ -32,6 +32,7 @@ import {
   suspendNewTokenStatement,
   suspendedNote,
 } from "./suspensions.ts";
+import { SESSION_OVER, passwordHelp, passwordOnce, passwordRules } from "./password.ts";
 import { auditAddressCode } from "./audit-address.ts";
 import { seesPrivateDetails, withoutPrivateDetails } from "./audit-details.ts";
 import { termsNote } from "./terms.ts";
@@ -196,7 +197,7 @@ export function createStudioBetterAuth(env: StudioApiEnv, requestUrl?: string, s
 
   return betterAuth({
     ...providerSignInOptions,
-    database: linkedOnce(hashedSessionDatabase(getAdapter, env.STUDIO_DB)) as unknown as Record<string, unknown>,
+    database: passwordOnce(linkedOnce(hashedSessionDatabase(getAdapter, env.STUDIO_DB))) as unknown as Record<string, unknown>,
     baseURL: origin,
     basePath: "/api/auth",
     secret,
@@ -211,7 +212,7 @@ export function createStudioBetterAuth(env: StudioApiEnv, requestUrl?: string, s
     socialProviders: githubSignIn(env),
     // Where a sign-in ends that cannot say which page it came from (its state is gone or too old).
     onAPIError: { errorURL: "/sign-in" },
-    plugins: [bearer(), ownScopesPlugin, signUpGate(env, origin)],
+    plugins: [bearer(), ownScopesPlugin, signUpGate(env, origin), passwordRules(env)],
   });
 }
 
@@ -1084,6 +1085,11 @@ function callerStillAllowedSql(roles: readonly StudioOrgRole[]): string {
   return `EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ? AND user_id = ? AND role IN (${roles.map(() => "?").join(", ")}))`;
 }
 
+/** Story 16.9: and that the session they asked with is not over, for a write that gives access. Goes last, with its bind. */
+const sessionOf = (caller: StudioCaller) => (caller.kind === "session" ? { callerSessionId: caller.sessionId } : {});
+const stillSignedIn = (session: string | undefined) =>
+  session === undefined ? { sql: "", binds: [] } : { sql: `AND EXISTS (SELECT 1 FROM "session" WHERE "id" = ?)`, binds: [session] };
+
 interface MemberWrite {
   orgId: string;
   userId: string;
@@ -1099,17 +1105,29 @@ interface MemberWrite {
  */
 export async function writeMemberRole(
   db: D1Like,
-  write: MemberWrite & { newRole: StudioOrgRole },
+  write: MemberWrite & { newRole: StudioOrgRole; callerSessionId?: string },
 ): Promise<{ changes: number; refusal: MemberChangeRefusal | null }> {
   const roles = allowedCallerRoles(write.expectedRole, write.newRole);
+  const signedIn = stillSignedIn(write.callerSessionId);
   const res = await db
     .prepare(
       `UPDATE studio_org_members SET role = ?
        WHERE org_id = ? AND user_id = ? AND role = ?
          AND (? = 'owner' OR role <> 'owner' OR (SELECT COUNT(*) FROM studio_org_members WHERE org_id = ? AND role = 'owner') > 1)
-         AND ${callerStillAllowedSql(roles)}`,
+         AND ${callerStillAllowedSql(roles)} ${signedIn.sql}`,
     )
-    .bind(write.newRole, write.orgId, write.userId, write.expectedRole, write.newRole, write.orgId, write.orgId, write.callerUserId, ...roles)
+    .bind(
+      write.newRole,
+      write.orgId,
+      write.userId,
+      write.expectedRole,
+      write.newRole,
+      write.orgId,
+      write.orgId,
+      write.callerUserId,
+      ...roles,
+      ...signedIn.binds,
+    )
     .run();
   const changes = res.meta.changes;
   return { changes, refusal: changes > 0 ? null : await explainMemberWriteMiss(db, write, roles) };
@@ -1492,11 +1510,12 @@ interface OrgInviteRow {
  */
 async function writeOrgInvite(
   db: D1Like,
-  write: { orgId: string; email: string; role: StudioOrgRole; callerUserId: string; nowIso: string },
+  write: { orgId: string; email: string; role: StudioOrgRole; callerUserId: string; nowIso: string; callerSessionId?: string },
   env: UsageLimitSettings,
 ): Promise<OrgInviteRow | LimitRefusal | null> {
   const roles = inviteCallerRoles(write.role);
   const owners: StudioOrgRole[] = ["owner"];
+  const signedIn = stillSignedIn(write.callerSessionId);
   const expiresAt = new Date(Date.parse(write.nowIso) + INVITE_TTL_MS).toISOString();
   const refresh = () =>
     db
@@ -1504,7 +1523,7 @@ async function writeOrgInvite(
         `UPDATE studio_org_invites SET role = ?, invited_by = ?, created_at = ?, expires_at = ?
          WHERE org_id = ? AND email = ? AND status = 'pending'
            AND ${callerStillAllowedSql(roles)}
-           AND (role <> 'owner' OR ${callerStillAllowedSql(owners)})
+           AND (role <> 'owner' OR ${callerStillAllowedSql(owners)}) ${signedIn.sql}
          RETURNING id`,
       )
       .bind(
@@ -1520,6 +1539,7 @@ async function writeOrgInvite(
         write.orgId,
         write.callerUserId,
         ...owners,
+        ...signedIn.binds,
       )
       .first<{ id: string }>();
   const refreshed = await refresh();
@@ -1530,8 +1550,21 @@ async function writeOrgInvite(
     names: ["invitationsPerPersonPerDay", "invitationsPerOrganizationPerDay"],
     insert: {
       sql: `INSERT OR IGNORE INTO studio_org_invites (id, org_id, email, role, invited_by, status, created_at, expires_at, issued_at)
-            SELECT ?, ?, ?, ?, ?, 'pending', ?, ?, ? WHERE ${callerStillAllowedSql(roles)}`,
-      binds: [id, write.orgId, write.email, write.role, write.callerUserId, write.nowIso, expiresAt, write.nowIso, write.orgId, write.callerUserId, ...roles],
+            SELECT ?, ?, ?, ?, ?, 'pending', ?, ?, ? WHERE ${callerStillAllowedSql(roles)} ${signedIn.sql}`,
+      binds: [
+        id,
+        write.orgId,
+        write.email,
+        write.role,
+        write.callerUserId,
+        write.nowIso,
+        expiresAt,
+        write.nowIso,
+        write.orgId,
+        write.callerUserId,
+        ...roles,
+        ...signedIn.binds,
+      ],
     },
     uses: [{ kind: "invitation", ref: id, made: { sql: "EXISTS (SELECT 1 FROM studio_org_invites WHERE id = ?)", binds: [id] } }],
   });
@@ -1870,7 +1903,7 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
   });
 
   // Public: which providers the sign-in page offers. Their names only.
-  router.get("/api/auth/methods", (c) => c.json({ social: Object.keys(githubSignIn(c.env)), ...signUpNeeds(c.env) }));
+  router.get("/api/auth/methods", (c) => c.json({ social: Object.keys(githubSignIn(c.env)), ...signUpNeeds(c.env), ...passwordHelp(c.env) }));
 
   router.get("/api/auth/me", async (c) => {
     const resolved = await resolveStudioCaller(c.env, c.req.raw);
@@ -2402,6 +2435,7 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
                 expectedRole: existing.role,
                 newRole: normalizedRole,
                 callerUserId: resolved.caller.userId,
+                ...sessionOf(resolved.caller),
               })
             ).refusal);
       if (refusal) {
@@ -2436,7 +2470,7 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
     const email = inviteEmail as string;
     const invite = await writeOrgInvite(
       db,
-      { orgId, email, role: normalizedRole, callerUserId: resolved.caller.userId, nowIso: new Date().toISOString() },
+      { orgId, email, role: normalizedRole, callerUserId: resolved.caller.userId, nowIso: new Date().toISOString(), ...sessionOf(resolved.caller) },
       c.env,
     );
     if (invite && "error" in invite) return c.json({ error: invite.error }, invite.status);
@@ -2795,6 +2829,7 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
               expectedRole: target.role,
               newRole: normalizedRole,
               callerUserId: resolved.caller.userId,
+              ...sessionOf(resolved.caller),
             })
           ).refusal);
     if (refusal) {
@@ -3105,12 +3140,13 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
       // Story 16.8: whoever made it may have deleted their account meanwhile, which finds such a token by the entry above.
       db
         .prepare(
-          "UPDATE studio_mcp_tokens SET revoked_at = ?1 WHERE id = ?2 AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ?3 AND user_id = ?4)",
+          `UPDATE studio_mcp_tokens SET revoked_at = ?1 WHERE id = ?2
+             AND (NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ?3 AND user_id = ?4) OR ${SESSION_OVER("?5")})`,
         )
-        .bind(nowIso, tokenId, orgId, resolved.caller.userId),
+        .bind(nowIso, tokenId, orgId, resolved.caller.userId, resolved.caller.sessionId),
     ]);
     if ((written.at(-1)?.meta.changes ?? 0) > 0)
-      return c.json({ error: { code: "FORBIDDEN_ORG", message: "Caller is not a member of this organization" } }, 403);
+      return c.json({ error: { code: "FORBIDDEN_ORG", message: "Your sign-in or your place in this organization ended meanwhile. No token was made." } }, 403);
 
     const tokenRecord = {
       id: tokenId,

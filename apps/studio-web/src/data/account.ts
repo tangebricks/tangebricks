@@ -8,6 +8,8 @@ export interface AccountFacts {
   justSignedIn: boolean;
   /** How to reach the people who run this Studio, when they set it. */
   contact: string | null;
+  /** The sign-in page can set a new password for somebody who forgot theirs. */
+  passwordReset: boolean;
   /** These go with the account. */
   onlyMemberOf: Named[];
 }

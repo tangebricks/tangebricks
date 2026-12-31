@@ -551,7 +551,7 @@ export const EXPORT_TABLES: Readonly<Record<string, TableExport>> = {
     },
     without: { email: "The address of your profile" },
   },
-  studio_sign_up_codes: { leftOut: "Codes for signing up, unreadable, for 15 minutes" },
+  studio_sign_up_codes: { leftOut: "Codes sent by email, unreadable, for 15 minutes" },
   studio_terms_acceptances: {
     person: {
       name: "acceptedTerms",

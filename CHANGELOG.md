@@ -365,6 +365,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A new password for people who forgot theirs.** Where Studio can send email, the sign-in page has "Forgot your password?":
+  a code by email, then a new password. **Your account** has a form to change the password. Both end every other sign-in of
+  the person and send an email about the change. See [A forgotten password](docs/sign-up-controls.md#a-forgotten-password).
 - **A Studio you run for other people can ask them to accept your terms.** Set the address and the version of your terms, and
   if you want the address of your privacy policy and a least age. The sign-in page links both, whoever makes an account ticks
   one box, and Studio writes down who accepted which version and when. Somebody who signs in with GitHub for the first time,

@@ -169,7 +169,8 @@ describe("a suspended person", () => {
     expect(done.status, done.text).toBe(200);
     expect(done.body.organizations).toContainEqual(expect.objectContaining({ id: org.id, onlyOwner: true, otherMembers: 0, stopped: true }));
 
-    const open = /^\/api\/(auth\/|sign-up\/|projects\/[^/]+\/telemetry\/webhook$)/;
+    // A forgotten password asks for no session; what a suspended person gets there is in password.test.ts.
+    const open = /^\/api\/(auth\/|sign-up\/|password\/|projects\/[^/]+\/telemetry\/webhook$)/;
     const routes = everyRoute({ orgId: org.id, project: org.project, userId: owner.id }).filter(([, path]) => path.startsWith("/api/") && !open.test(path));
     expect(routes.length).toBeGreaterThan(140);
     const answered: string[] = [];
