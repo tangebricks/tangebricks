@@ -5,7 +5,8 @@
 ## Middleware
 
 m1 *: inline eb2bc621
-m2 *: waitForWholeBody
+m2 *: waitForWholeBody(STUDIO_SIGNED_INGRESS_PATHS)
+    calls waitForWholeBody
 m3 *: oneSchemaCheckPerRequest
 m4 *: auditAddressCodes
 m5 *: createHttpGuard({ exemptPaths: STUDIO_SIGNED_INGRESS_PATHS })
@@ -706,6 +707,7 @@ GET /api/projects/:project/approvals
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls seesPrivateDetails
 POST /api/projects/:project/approvals/:approvalId/approve
     runs m1 m2 m3 m4 m5 m6 m7
     csrf refused
@@ -1005,6 +1007,7 @@ GET /api/orgs/:orgId/cloudflare-tokens
     refuses 401 if !resolved.ok
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "read") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls seesPrivateDetails
 GET /api/orgs/:orgId/cloudflare-tokens/:tokenRef/audit
     runs m1 m2 m3 m4 m5 m6 m7
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -1041,6 +1044,7 @@ GET /api/orgs/:orgId/cloudflare-tokens/funnel-events
     refuses 401 if !resolved.ok
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "read") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls seesPrivateDetails
 POST /api/orgs/:orgId/onboarding-events
     runs m1 m2 m3 m4 m5 m6 m7
     csrf refused
@@ -1057,6 +1061,7 @@ GET /api/orgs/:orgId/onboarding-events
     refuses 401 if !resolved.ok
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "read") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls seesPrivateDetails
 POST /api/onboarding/events
     runs m1 m2 m3 m4 m5 m6 m7
     csrf refused
@@ -1119,6 +1124,7 @@ POST /api/orgs/:orgId/cloudflare-tokens/:tokenRef/recheck
     guard refuseConnectingProject(db, orgId, requestedProject) -> exits if refusal with refusal.status [when requestedProject]
     refuses refusal.status if refusal [when requestedProject]
     calls recordStudioAuditLog
+    calls seesPrivateDetails
     guard verifySignInForRoute(c.env, tokenToVerify, { id: existingMeta.accountId, name: existingMeta.accountName, rights: existingMeta.scopes }, appOptions.deploy) -> exits if !recheckVerified.ok with its own answer [when existingMeta.signedIn]
     guard verifyDeployTokenForRoute(c.env, tokenToVerify, existingMeta.accountId, appOptions.deploy) -> exits if !recheckVerified.ok with its own answer [when not (existingMeta.signedIn)]
     calls completeTokenConnection
@@ -1208,12 +1214,14 @@ GET /api/orgs/:orgId/environments
     refuses 401 if !resolved.ok
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "read") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls seesPrivateDetails
 GET /api/projects/:project/environments
     runs m1 m2 m3 m4 m5 m6 m7
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls seesPrivateDetails
 POST /api/projects/:project/environments/:envName/plan
     runs m1 m2 m3 m4 m5 m6 m7
     csrf refused
@@ -1224,6 +1232,7 @@ POST /api/projects/:project/environments/:envName/plan
     calls buildEnvironmentPlanContext
     refuses ctx.status if !ctx.ok
     calls recordStudioAuditLog
+    calls seesPrivateDetails
 GET /api/projects/:project/environments/:envName/upgrades
     runs m1 m2 m3 m4 m5 m6 m7
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -1335,6 +1344,7 @@ POST /api/projects/:project/environments/:envName/check-drift
     guard authorizeProjectAccess(db, resolved.caller, project, bodyData?.simulateOutOfBand ? "mutate" : "read", bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     guard simulationHookRefusal(c.env, rawBody) -> exits if hookRefused with 400
+    calls seesPrivateDetails
 POST /api/projects/:project/environments/:envName/rollback
     runs m1 m2 m3 m4 m5 m6 m7 m13 m17
     csrf refused
@@ -1841,6 +1851,7 @@ handleApprovalDecision
     refuses { status: 403 } if fromPhone
     calls decideApprovalRequest
     refuses { status: decided.status } if !decided.ok
+    calls seesPrivateDetails
 handleExecuteWorkflowRun
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -2225,6 +2236,8 @@ verifyDeployTokenForRoute
 verifySignInForRoute
     body 8675fde2
     calls notVerified
+waitForWholeBody
+    guard resolveStudioCaller(c.env, new Request(raw.url, { headers: raw.headers })) -> no exit found on its result
 whyNot
     refuses its own answer if row?.suspended
     refuses "UNAUTHORIZED" if !row?.signed_in

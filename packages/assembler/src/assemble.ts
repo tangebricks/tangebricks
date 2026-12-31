@@ -541,7 +541,9 @@ export function assemble(input: unknown, catalog: Catalog, opts?: AssembleOption
       }
     }
     // Story 14.17: a misspelt column would leave the real one in every export, so an unknown one is refused.
+    // The catalog in the browser has a comment in place of each migration, so there it says nothing, like the check above.
     const sqlFiles = brick.manifest.migrations.map((path) => brick.files[path] ?? "");
+    if (sqlFiles.every((sql) => extractCreatedTables(sql).length === 0)) continue;
     for (const problem of unknownOmittedColumns(brick.manifest.privacy?.tables, sqlFiles)) errors.push(`${brick.id}: ${problem}`);
   }
   if (errors.length > 0) return { ok: false, errors };
