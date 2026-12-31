@@ -984,7 +984,13 @@
       "mw_invites": {
         "subject": "workspace",
         "erase": "delete",
-        "export": true
+        "export": true,
+        "exportOmit": [
+          {
+            "column": "token",
+            "reason": "The invite itself, only for the person it was sent to"
+          }
+        ]
       }
     }
   }

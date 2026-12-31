@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { applyMigration } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import migrationSql from "../migrations/0001_integration_connections.sql?raw";
+import savedForSql from "../migrations/0002_saved_for.sql?raw";
 import { createIntegrationConnectionsRoutes } from "../src/index.ts";
 import type { IntegrationConnectionsEnv, OAuthTokenExchangeResult } from "../src/index.ts";
 
@@ -74,7 +75,8 @@ describe("story 1.15: integration-connections OAuth hardening (A10, A11, A12)", 
   beforeEach(async () => {
     exchangeCalls = 0;
     exchangeResult = {};
-    await applyMigration(db, migrationSql);
+    for (const table of ["int_connections", "int_oauth_states"]) await db.prepare(`DROP TABLE IF EXISTS ${table}`).run();
+    for (const sql of [migrationSql, savedForSql]) await applyMigration(db, sql);
     await db.prepare("DELETE FROM int_connections").run();
     await db.prepare("DELETE FROM int_oauth_states").run();
   });

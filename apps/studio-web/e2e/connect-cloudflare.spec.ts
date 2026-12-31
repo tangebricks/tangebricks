@@ -178,7 +178,9 @@ test.describe("Story 5.2: Guided Connect Cloudflare Wizard & Per-Permission Veri
     // A viewer: no Connect, Replace token, Re-check or Disconnect, and the shell's open event opens no sheet
     const { viewer, close } = await asViewer(browser, `/p/${projectSlug}/connections`);
     await expect(viewer.getByTestId("view-connections")).toBeVisible({ timeout: 15_000 });
-    await expect(viewer.getByTestId("cloudflare-connected-account-name")).toHaveText("Acme Cloudflare Account");
+    // The account's name and the token's last characters are for owners and admins (story 14.15).
+    await expect(viewer.getByTestId("cloudflare-connected-account-name")).toHaveText(/^Account [0-9a-f]{6}$/);
+    await expect(viewer.getByTestId("cloudflare-connected-token-hint")).toHaveText("Shown to owners and admins");
     expect(
       await viewer
         .locator(

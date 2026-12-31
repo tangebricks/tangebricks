@@ -314,6 +314,9 @@ export function generateTokenRef(nowMs?: number): string {
   return `tok_${generateUuidV7(nowMs)}`;
 }
 
+/** What an account is called when nobody gave it a name. */
+export const unnamedAccount = (accountId: string): string => `Account ${accountId.slice(0, 6)}`;
+
 export function computeTokenLast4(plaintextToken: string): string {
   const trimmed = plaintextToken.trim();
   return trimmed.length >= 4 ? trimmed.slice(-4) : trimmed.padStart(4, "0");
@@ -523,7 +526,7 @@ export async function sealDeployToken(db: D1Like, input: SealDeployTokenInput, e
 
   const tokenRef = generateTokenRef();
   const nowIso = new Date().toISOString();
-  const accountName = input.accountName?.trim() || `Account ${accountId.slice(0, 6)}`;
+  const accountName = input.accountName?.trim() || unnamedAccount(accountId);
   const tokenLast4 = input.signIn ? "" : computeTokenLast4(plaintext);
   const scopes = input.scopes ?? ["workers_scripts:write", "d1:write", "queues:write", "account:read"];
   const lastVerifiedAt = input.pending ? null : input.lastVerifiedAt !== undefined ? input.lastVerifiedAt : nowIso;

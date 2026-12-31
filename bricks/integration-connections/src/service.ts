@@ -451,6 +451,8 @@ export async function completeWorkspaceOAuthCallback(
         status: "connected",
         expires_at: expiresAt,
         refresh_lock_until: null,
+        // New credentials: the step that uses them first notes their address again.
+        saved_for: null,
         updated_at: nowIso,
       },
       "provider = ?",

@@ -12,6 +12,9 @@
   - Invites that are open when you upgrade stay valid, for everybody who has their token. An owner can look through the list,
     revoke an `owner` invite that should only be known to owners, and make a new one.
 
+- A privacy export no longer has the `token` of an invite, and says that it is left out (`exportOmit` in the manifest). `upgrade`
+  rewrites the app's `src/privacy.generated.ts` when the app moves to this version.
+
 ### Added
 
 - `id` on each invite in that list. `DELETE /workspaces/:id/invites/<id>` revokes the invite and answers

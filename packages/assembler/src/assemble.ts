@@ -541,7 +541,9 @@ export function assemble(input: unknown, catalog: Catalog, opts?: AssembleOption
       }
     }
     // Story 14.17: a misspelt column would leave the real one in every export, so an unknown one is refused.
+    // The catalog in the browser has a comment in place of each migration, so there it says nothing, like the check above.
     const sqlFiles = brick.manifest.migrations.map((path) => brick.files[path] ?? "");
+    if (sqlFiles.every((sql) => extractCreatedTables(sql).length === 0)) continue;
     for (const problem of unknownOmittedColumns(brick.manifest.privacy?.tables, sqlFiles)) errors.push(`${brick.id}: ${problem}`);
   }
   if (errors.length > 0) return { ok: false, errors };
@@ -1956,20 +1958,6 @@ function extractCreatedTables(sqlContent: string): CreatedTableInfo[] {
   return results;
 }
 
-/**
- * Story 14.47: columns left out of every export besides a brick's own `exportOmit`: the token of an open invite is a way
- * into the workspace for the person it was sent to. From the brick's major version `since` on, so an app that upgrades the
- * brick sees `src/privacy.generated.ts` differ between the two versions, and `upgrade` rewrites it.
- */
-const NEVER_EXPORTED: Readonly<Record<string, { since: number; columns: ReadonlyArray<{ column: string; reason: string }> }>> = {
-  mw_invites: { since: 3, columns: [{ column: "token", reason: "The invite itself, only for the person it was sent to" }] },
-};
-
-function neverExported(table: string, version: string): ReadonlyArray<{ column: string; reason: string }> {
-  const entry = NEVER_EXPORTED[table];
-  return entry && Number.parseInt(version, 10) >= entry.since ? entry.columns : [];
-}
-
 function renderPrivacyGenerated(ordered: Chosen[], entities: Entity[]): string {
   const tables: Array<{
     table: string;
@@ -2002,7 +1990,7 @@ function renderPrivacyGenerated(ordered: Chosen[], entities: Entity[]): string {
     if (p?.tables) {
       const entries = Object.entries(p.tables).reverse();
       for (const [table, rule] of entries) {
-        for (const { column, reason } of [...(rule.exportOmit ?? []), ...(rule.export ? neverExported(table, brick.manifest.version) : [])]) {
+        for (const { column, reason } of rule.exportOmit ?? []) {
           if (!omitted.some((o) => o.table === table && o.column === column)) omitted.push({ table, column, reason });
         }
         if (rule.platformWide) {

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "integration-connections",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "trust": "first-party",
   "provides": [
     "connection-resolver"
@@ -11,7 +11,8 @@
     "workspace-context"
   ],
   "migrations": [
-    "migrations/0001_integration_connections.sql"
+    "migrations/0001_integration_connections.sql",
+    "migrations/0002_saved_for.sql"
   ],
   "routePrefixes": [
     "integrations",

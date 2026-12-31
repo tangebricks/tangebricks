@@ -2,7 +2,7 @@
 
 # Workspace Integration Connections
 
-`@tangebricks/integration-connections` · version 1.0.2 · beta tier · identity
+`@tangebricks/integration-connections` · version 1.1.0 · beta tier · identity
 
 > Per-workspace multi-tenant OAuth2 connections and token refresh.
 
@@ -37,10 +37,11 @@ The manifest declares no routes one by one; the brick serves everything under `/
 ## Migrations
 
 - `0001_integration_connections.sql`
+- `0002_saved_for.sql`
 
 ## Conformance
 
-Behaviour test `bricks/integration-connections/test/isolation.workerd.test.ts`: executed and passed; 9 tests run, 0 skipped, 74 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
+Behaviour test `bricks/integration-connections/test/isolation.workerd.test.ts`: executed and passed; 10 tests run, 0 skipped, 78 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
 
 Skipped conformance checks: none.
 

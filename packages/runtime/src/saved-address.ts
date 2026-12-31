@@ -4,7 +4,7 @@
 // What is kept: the API's base URL (scheme, host, port and path) and its allowed hosts. The path counts because some hosts serve
 // many customers under one name. A key fits an API with the same origin, the same path or one below it, and no host more.
 // An app of the shipped catalog has no address of its own here: a new version of the catalog may move it.
-import type { ConnectionUse } from "@tangebricks/sdk";
+import type { ConnectionUse, D1Like } from "@tangebricks/sdk";
 import { IntegrationCallError } from "./integration/errors.ts";
 
 /** Saved for an app of the shipped catalog, wherever the catalog says it is. */
@@ -63,7 +63,7 @@ export function fitsAddress(savedFor: string | null | undefined, use: Pick<Conne
 }
 
 /** Why a key is not used for an API, and what to do, in words for the person who runs the project. */
-export function otherAddress(ref: string, savedFor: string | null | undefined, use: ConnectionUse): string {
+export function otherAddress(ref: string, savedFor: string | null | undefined, use: ConnectionUse, again = "save the key again in Connections"): string {
   const now = addressText(savedForApi(use)) ?? use.baseUrl;
   const before = addressText(savedFor);
   const saved = before
@@ -71,7 +71,7 @@ export function otherAddress(ref: string, savedFor: string | null | undefined, u
     : savedFor === SAVED_FOR_CATALOG
       ? `was saved for the built-in app ${use.app}`
       : "was saved without an address";
-  return `the key "${ref}" ${saved}, and ${use.app} in this project now goes to ${now}. Nothing was sent. If you trust the new address, save the key again in Connections.`;
+  return `the key "${ref}" ${saved}, and ${use.app} in this project now goes to ${now}. Nothing was sent. If you trust the new address, ${again}.`;
 }
 
 /**
@@ -83,5 +83,41 @@ export function requireSavedFor(row: { ref: string; saved_for?: string | null },
   // A host that does not keep addresses (an app with connections of its own making) has rows without one.
   if (!required && (row.saved_for === undefined || row.saved_for === null)) return;
   const why = otherAddress(row.ref, row.saved_for, use);
+  throw new IntegrationCallError(`${CONNECTION_ADDRESS_CHANGED}: ${why}`, { code: CONNECTION_ADDRESS_CHANGED, retryable: false });
+}
+
+/**
+ * Story 14.15: the same for a workspace's connection in a deployed app (`int_connections`, integration-connections 1.1.0). Who
+ * connects a workspace signs in at a provider and names no API, so the address is noted when the API of that name first uses
+ * the connection. That is also how a connection made before the column existed goes on working. Only the API of the
+ * connection's own name counts; an API step that names another app's connection is refused before it gets here.
+ */
+export async function requireWorkspaceSavedFor(
+  db: D1Like,
+  row: { workspace_id: string; provider: string; sealed_credentials: string; saved_for?: string | null },
+  use: ConnectionUse | undefined,
+): Promise<void> {
+  // Without the column the app has not run the brick's migration yet.
+  if (!use || use.app.toLowerCase() !== row.provider || row.saved_for === undefined) return;
+  let savedFor = row.saved_for;
+  if (savedFor === null) {
+    try {
+      // Another run may have noted one since the row was read, or somebody connected again: these credentials' row only.
+      await db
+        .prepare("UPDATE int_connections SET saved_for = ? WHERE workspace_id = ? AND provider = ? AND sealed_credentials = ? AND saved_for IS NULL")
+        .bind(use.imported ? savedForApi(use) : SAVED_FOR_CATALOG, row.workspace_id, row.provider, row.sealed_credentials)
+        .run();
+      const now = await db
+        .prepare("SELECT saved_for FROM int_connections WHERE workspace_id = ? AND provider = ?")
+        .bind(row.workspace_id, row.provider)
+        .first<{ saved_for: string | null }>();
+      savedFor = now?.saved_for ?? null;
+    } catch {
+      return; // the next use notes it
+    }
+    if (savedFor === null) return;
+  }
+  if (fitsAddress(savedFor, use)) return;
+  const why = otherAddress(row.provider, savedFor, use, "connect the workspace's account again");
   throw new IntegrationCallError(`${CONNECTION_ADDRESS_CHANGED}: ${why}`, { code: CONNECTION_ADDRESS_CHANGED, retryable: false });
 }

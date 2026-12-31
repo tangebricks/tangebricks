@@ -113,7 +113,7 @@ export function createMarketplaceSplitsRoutes(): Hono<SplitsEnv> {
     const idempotency = idempotencyKeyOf(c, body.data.idempotencyKey);
     if ("refused" in idempotency) return idempotency.refused;
 
-    const result = await serviceOf(c).processSplit({ ...body.data, workspaceId: ctx.workspaceId, idempotencyKey: idempotency.key });
+    const result = await serviceOf(c).processSplit({ ...body.data, workspaceId: ctx.workspaceId, userId: ctx.userId, idempotencyKey: idempotency.key });
     if (!result.ok) return fail(c, 409, result.code, result.error);
     return c.json({ transaction: result.transaction }, result.duplicate ? 200 : 201);
   });
@@ -143,7 +143,7 @@ export function createMarketplaceSplitsRoutes(): Hono<SplitsEnv> {
     const idempotency = idempotencyKeyOf(c, body.data.idempotencyKey);
     if ("refused" in idempotency) return idempotency.refused;
 
-    const result = await serviceOf(c).requestPayout({ ...body.data, workspaceId: ctx.workspaceId, idempotencyKey: idempotency.key });
+    const result = await serviceOf(c).requestPayout({ ...body.data, workspaceId: ctx.workspaceId, userId: ctx.userId, idempotencyKey: idempotency.key });
     if (!result.ok) {
       const status = result.code === "VENDOR_NOT_FOUND" ? 404 : result.code === "IDEMPOTENCY_KEY_REUSED" ? 409 : 400;
       return fail(c, status, result.code, result.error);

@@ -259,7 +259,8 @@ to give workspaces that never paid a smaller, shared part of its daily AI cap).
   node), `op: "charger"` (`walletCharger.debit`), `op: "action"` with the action and quantity (charges), `op: "wallet"`
   (any other library call). A retry answers `duplicate: true` only when the row already under its key is the same
   operation: a deduction of the same amount with the same tags, a top-up of the same amount, or a transfer to the same
-  destination of the same amount. A row written before the tags existed matches nothing new. Any other reuse is 409 `IDEMPOTENCY_KEY_REUSED`
+  destination of the same amount. On the routes it must also be the same caller's: another member who sends the key gets the 409.
+  Your own code gets that rule with `onlyOwnRetry: true`. A row written before the tags existed matches nothing new. Any other reuse is 409 `IDEMPOTENCY_KEY_REUSED`
   (`idempotency_key_reused` / `IDEMPOTENCY_KEY_REUSED` from the library and `walletCharger`) and takes nothing.
 - **Operator grants (story 2.6).** `walletCharger.grant(db, ws, milli, key, reason, userId?)` adds credits as a top-up
   tagged `op: "grant"`, once per key (a retry of the same grant is a duplicate; any other use of the key is

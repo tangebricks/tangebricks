@@ -237,3 +237,58 @@ it("an export of the whole workspace lists its open invites without their tokens
   expect(all.$omitted_columns).toEqual([{ table: "mw_invites", column: "token", reason: expect.any(String) }]);
   expect(JSON.stringify(await exportTenant(db, { workspaceId: WS, userId: "owner" }))).not.toContain("inv-token-1");
 });
+
+// Story 14.15: a retry is answered to the person who made the request, not to another member who sends the same key.
+describe("an idempotency key answers only its own caller", () => {
+  const other = { "Idempotency-Key": "key-1" };
+  const statuses = async (send: (user: string) => Promise<{ status: number; json: any }>, first: string, second: string) => {
+    const [made, again, others] = [await send(first), await send(first), await send(second)];
+    return [made.status, again.status, others.status, others.json.code ?? others.json.error?.code];
+  };
+
+  it("credit-wallet: spending, charging and transferring", async () => {
+    const call = appWith();
+    const wallet = createWallet(db, undefined);
+    await db.prepare("INSERT INTO mw_workspaces (id, name, owner_id) VALUES ('ws_other', 'Other', 'olga')").run();
+    for (const ws of [WS, "ws_other"]) await wallet.openWallet(ws, 100_000);
+    const deduct = (user: string) => call("POST", "/wallet/deduct", user, { amount: 1 }, other);
+    const charge = (user: string) => call("POST", "/wallet/charge", user, { action: "email.send", idempotencyKey: "key-2" });
+    const transfer = (user: string) => call("POST", "/wallet/transfer", user, { toWorkspaceId: "ws_other", amount: 1, idempotencyKey: "key-3" });
+    const refused = [200, 200, 409, "IDEMPOTENCY_KEY_REUSED"];
+    expect(await statuses(deduct, "mel", "max")).toEqual(refused);
+    expect(await statuses(charge, "mel", "max")).toEqual(refused);
+    expect(await statuses(transfer, "ada", "owner")).toEqual(refused);
+    expect((await deduct("mel")).json).toMatchObject({ duplicate: true, balanceAfter: 99 });
+    expect((await deduct("max")).json).not.toHaveProperty("balanceAfter");
+    expect(await wallet.getBalanceMilli(WS)).toBe(97_000);
+    // Also when the balance no longer covers it: the key is looked at before the amount.
+    await wallet.deduct({ workspaceId: WS, userId: "system", amountMilli: 97_000, reason: "Rest" });
+    expect(await statuses(deduct, "mel", "max")).toEqual(refused);
+  });
+
+  it("each API key is a caller of its own (public-api-keys names it `apikey:<id>`)", async () => {
+    const call = appWith();
+    await createWallet(db, undefined).openWallet(WS, 100_000);
+    const deduct = (user: string) => call("POST", "/wallet/deduct", user, { amount: 1 }, { ...other, "x-key-role": "member" });
+    expect(await statuses(deduct, "apikey:one", "apikey:two")).toEqual([200, 200, 409, "IDEMPOTENCY_KEY_REUSED"]);
+    expect(await createWallet(db, undefined).getBalanceMilli(WS)).toBe(99_000);
+  });
+
+  it("marketplace-splits: recording a split and paying out", async () => {
+    const call = appWith();
+    await call("POST", "/marketplace/contracts", "ada", { vendorId: "shop-1", escrowDays: 0 });
+    const split = (user: string) => call("POST", "/marketplace/splits", user, { vendorId: "shop-1", orderId: "o1", grossAmountCents: 1000 }, other);
+    const payout = (user: string) => call("POST", "/marketplace/payouts", user, { vendorId: "shop-1", amountCents: 900 }, other);
+    const refused = [201, 200, 409, "IDEMPOTENCY_KEY_REUSED"];
+    expect(await statuses(split, "ada", "owner")).toEqual(refused);
+    expect(await statuses(payout, "ada", "owner")).toEqual(refused);
+    expect((await split("ada")).json.transaction).not.toHaveProperty("key_owner");
+    const { results } = await db.prepare("SELECT key_owner FROM split_transactions UNION ALL SELECT key_owner FROM split_ledger WHERE type = 'payout'").all();
+    expect(results).toEqual([{ key_owner: expect.stringMatching(/^[0-9a-f]{64}$/) }, { key_owner: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
+    // Recorded before keys had an owner: a retry is answered as before.
+    await db.prepare("UPDATE split_transactions SET key_owner = NULL").run();
+    await db.prepare("UPDATE split_ledger SET key_owner = NULL").run();
+    for (const send of [split, payout]) expect((await send("owner")).status).toBe(200);
+    expect((await call("GET", "/marketplace/balances/shop-1", "ada")).json.balance).toMatchObject({ available_cents: 0, paid_out_cents: 900 });
+  });
+});

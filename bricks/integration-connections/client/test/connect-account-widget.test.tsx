@@ -8,6 +8,7 @@ import { createSqliteD1 } from "../../../credit-wallet/client/test/support/sqlit
 import mwMigration from "../../../multi-workspace/migrations/0001_multi_workspace.sql?raw";
 import { stubIdentity } from "../../../multi-workspace/test/support/stub-identity.ts";
 import intMigration from "../../migrations/0001_integration_connections.sql?raw";
+import savedForMigration from "../../migrations/0002_saved_for.sql?raw";
 import { createIntegrationConnectionsRoutes } from "../../src/index.ts";
 import { ConnectAccountWidget, createIntegrationConnectionsClient } from "../index.ts";
 
@@ -53,6 +54,7 @@ beforeEach(async () => {
   }
   await applyMigration(db, mwMigration);
   await applyMigration(db, intMigration);
+  await applyMigration(db, savedForMigration);
   for (const [id, user] of [
     ["ws-a", "alice"],
     ["ws-b", "bob"],

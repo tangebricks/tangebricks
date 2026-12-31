@@ -5,6 +5,7 @@ import { looksLikeSignInStandIn } from "../security/cloudflare-stand-in.ts";
 import { cloudflareSignInClient, disconnectDeployToken, endUnfinishedSignIns } from "../security/cloudflare-sign-in.ts";
 import { z } from "zod";
 import { authorizeOrgTokenCustody } from "../org-token-custody.ts";
+import { accountAsSeen, seesPrivateDetails, withoutPrivateDetails } from "../audit-details.ts";
 import { recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { ENVIRONMENT_OF_PROJECT_ORG, refuseOtherOrgProject } from "../project-org.ts";
 import { FunnelMetadataSchema } from "../security/funnel-metadata.ts";
@@ -149,7 +150,8 @@ export function createCloudflareTokenRoutes() {
 
     await sweepExpiredPendingDeployTokens(db, orgId);
     await endUnfinishedSignIns(c.env, orgId);
-    const tokens = await listOrgDeployTokens(db, orgId);
+    const details = seesPrivateDetails(resolved.caller, authz.role);
+    const tokens = (await listOrgDeployTokens(db, orgId)).map((token) => accountAsSeen(token, details));
     return c.json({ orgId, tokens, ...(cloudflareSignInClient(c.env) ? { signIn: true } : {}) }, 200);
   });
 
@@ -367,7 +369,7 @@ export function createCloudflareTokenRoutes() {
       projectId: projectIdParam,
     });
 
-    return c.json({ orgId, events }, 200);
+    return c.json({ orgId, events: seesPrivateDetails(resolved.caller, authz.role) ? events : withoutPrivateDetails(events) }, 200);
   });
 
   return router;

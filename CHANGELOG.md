@@ -152,6 +152,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   approval request name the secrets of Preview that Production gets. With nothing on Preview it deploys the draft directly, as before.
   While something is on Preview, a `rev` other than its revision is refused (`PRODUCTION_SHIPS_PREVIEW`), and an approval for
   Production that an agent asked for before this release and has not used yet is asked for again.
+- **Studio: the names of Cloudflare accounts are for owners and admins,** and so are a token's last characters. An account's name
+  is often its owner's email address. Builders, viewers and agents now see `Account` and the first characters of the account's id, in
+  the lists of accounts and environments, in the plan of a deploy, in a drift check, and in the approvals list.
+  The connect events leave both out, as the activity log does. Connecting, checking and choosing an account work as before.
+- **An idempotency key answers only the caller who used it.** In credit-wallet (`/wallet/deduct`, `/wallet/charge`,
+  `/wallet/transfer`) and marketplace-splits (`/marketplace/splits`, `/marketplace/payouts`) a retry by the same person is answered
+  as before. When another member sends the same key with the same request, the answer is 409 `IDEMPOTENCY_KEY_REUSED` and nothing is
+  taken; before, it was the first person's result. marketplace-splits has a migration, `0003_key_owner.sql`.
+- **A deployed app uses a workspace's connection only for the address it is for** (integration-connections 1.1.0). When a workflow
+  step of an API first uses the connection, the app notes the API's address. If the app later calls that API at another address, the
+  step fails with `CONNECTION_ADDRESS_CHANGED` and nothing is sent, until the workspace connects again. Existing connections keep working:
+  the first use after the update notes the address the app has then. This matters for apps that give the brick a provider of their own.
+- **Studio reads at most 1 MiB of a request before it knows who sends it.** The rest, up to 32 MiB, is read for a known sign-in or
+  agent token; otherwise the answer is 401. Imports work as before.
+- **Studio no longer lists an issue that is none** for a project with a brick that leaves a column out of its privacy export
+  (mcp-oauth, and now multi-workspace). The browser's catalog has no migrations to look the column up in.
 - **Studio: a saved key is used only for the address it was saved for.** This is about APIs you imported into a project. When
   such an API gets another address (another base URL, or one more allowed host), its steps stop with
   `CONNECTION_ADDRESS_CHANGED` before anything is sent. The message names both addresses; save the key again in Connections if

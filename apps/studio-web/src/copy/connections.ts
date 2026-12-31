@@ -45,6 +45,8 @@ export const CONNECTIONS_COPY = {
     account: "Account",
     accountId: "Account id",
     token: "Token",
+    // A token's last characters are for owners and admins (story 14.15).
+    tokenHidden: "Shown to owners and admins",
     recheck: "Re-check",
     replace: "Replace token",
     disconnect: "Disconnect",

@@ -13,7 +13,8 @@
   ],
   "migrations": [
     "migrations/0001_marketplace_splits.sql",
-    "migrations/0002_payout_ledger.sql"
+    "migrations/0002_payout_ledger.sql",
+    "migrations/0003_key_owner.sql"
   ],
   "routePrefixes": [
     "marketplace"

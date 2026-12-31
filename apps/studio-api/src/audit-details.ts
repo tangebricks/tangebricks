@@ -1,5 +1,6 @@
 // Story 16.9: what a log entry's details say to somebody who does not manage the organization. The members page shows invited
 // addresses to owners and admins only, and the activity log follows it.
+import { unnamedAccount } from "./security/token-vault.ts";
 import { canManageOrg, type StudioCaller, type StudioOrgRole } from "./auth.ts";
 
 /** Fields that hold an address, a hint of a key, or the name of a Cloudflare account, which is often its owner's address. */
@@ -9,6 +10,29 @@ const ADDRESS = /[^\s@"<>(),;:\\/[\]{}]+@[^\s@"<>(),;:\\/[\]{}]*\.(?:xn--[a-z0-9
 
 /** An agent never sees them: the members page takes no agent token either. */
 export const seesPrivateDetails = (caller: StudioCaller, role: StudioOrgRole | null): boolean => caller.kind === "session" && canManageOrg(role);
+
+interface WithAccount {
+  accountId?: unknown;
+  accountName?: unknown;
+  tokenLast4?: unknown;
+  target?: { accountId?: unknown };
+}
+
+/**
+ * A saved Cloudflare token, an environment or a summary that names an account, as this caller sees it (story 14.15). Without
+ * the details the account has the name Studio gives one without a name, by its id, so two accounts can still be told apart, and
+ * a token's last characters are left empty. The id itself is no private detail: a deploy and its approval show where it goes.
+ */
+export function accountAsSeen<T extends object | null>(row: T, privateDetails: boolean): T {
+  if (privateDetails || !row) return row;
+  const { accountId, accountName, tokenLast4, target }: WithAccount = row;
+  const id = accountId ?? target?.accountId;
+  return {
+    ...row,
+    ...(typeof accountName === "string" ? { accountName: typeof id === "string" ? unnamedAccount(id) : "" } : {}),
+    ...(typeof tokenLast4 === "string" ? { tokenLast4: "" } : {}),
+  };
+}
 
 /** `value` without those fields, and without addresses in the rest. */
 export function withoutPrivateDetails<T>(value: T): T {

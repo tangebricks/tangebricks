@@ -77,7 +77,8 @@ export interface Wallet {
    * Takes `amountMilli` once per key. Every deduction records an operation tag in its metadata: `op` ("wallet" unless
    * `match` says otherwise, e.g. "deduct", "node", "charger", "action") plus the rest of `match`. A key already on the
    * ledger answers `duplicate: true` only when that row is a deduction of the same amount carrying the same tags; any
-   * other row, including one written before tags existed, is `idempotency_key_reused` and nothing is taken.
+   * other row, including one written before tags existed, is `idempotency_key_reused` and nothing is taken. With
+   * `onlyOwnRetry` the row must also be of this `userId`: the routes set it, so a member's key answers only them.
    */
   deduct(input: {
     workspaceId: string;
@@ -87,6 +88,7 @@ export interface Wallet {
     metadata?: Record<string, unknown>;
     idempotencyKey?: string;
     match?: IdempotencyMatch;
+    onlyOwnRetry?: boolean;
   }): Promise<DeductResult>;
   /**
    * Adds `amountMilli` once per key (a top-up row). Story 2.6: `match` tags the row like a deduction's (e.g. `{ op: "grant" }`),
@@ -106,6 +108,7 @@ export interface Wallet {
   /**
    * Story 2.5: moves `amountMilli` from one workspace's wallet to another's in one D1 batch, idempotent per (source
    * workspace, key). The caller has already decided that `userId` may spend the source workspace's credits.
+   * `onlyOwnRetry` as for a deduction.
    */
   transfer(input: {
     fromWorkspaceId: string;
@@ -114,6 +117,7 @@ export interface Wallet {
     amountMilli: number;
     idempotencyKey: string;
     note?: string;
+    onlyOwnRetry?: boolean;
   }): Promise<TransferResult>;
   createOrder(input: { workspaceId: string; userId: string; amount: number }): Promise<{ orderId: string; paymentSessionId: string }>;
   getOrder(orderId: string): Promise<OrderRow | null>;
@@ -180,9 +184,11 @@ export function createWallet(db: D1Like, gateway: PaymentGateway | undefined, op
 
   async function ledgerRowFor(workspaceId: string, key: string) {
     return db
-      .prepare("SELECT type, amount_milli, balance_after_milli, transfer_code, metadata FROM credit_ledger WHERE workspace_id = ? AND idempotency_key = ?")
+      .prepare(
+        "SELECT type, user_id, amount_milli, balance_after_milli, transfer_code, metadata FROM credit_ledger WHERE workspace_id = ? AND idempotency_key = ?",
+      )
       .bind(workspaceId, key)
-      .first<{ type: string; amount_milli: number; balance_after_milli: number; transfer_code: string | null; metadata: string | null }>();
+      .first<{ type: string; user_id: string; amount_milli: number; balance_after_milli: number; transfer_code: string | null; metadata: string | null }>();
   }
 
   // This operation's own ledger row, found by its id and workspace: the newest row for the workspace could be
@@ -195,23 +201,35 @@ export function createWallet(db: D1Like, gateway: PaymentGateway | undefined, op
   }
 
   // Whether the row already under `key` is this very operation: same type, same signed amount, and every `match` value
-  // in its metadata. "none" when the key is free.
-  async function sameOperation(workspaceId: string, key: string, type: string, signedMilli: number, match: IdempotencyMatch = {}) {
+  // in its metadata, and with `by` the same user. "none" when the key is free.
+  async function sameOperation(workspaceId: string, key: string, type: string, signedMilli: number, match: IdempotencyMatch = {}, by?: string) {
     const row = await ledgerRowFor(workspaceId, key);
     if (!row) return { verdict: "none" as const };
     const meta = parseMetadata(row.metadata);
     // A row with no readable metadata object (or none of the tags) is never the same operation.
-    const same = meta !== null && row.type === type && row.amount_milli === signedMilli && Object.entries(match).every(([k, v]) => meta[k] === v);
+    const same =
+      meta !== null &&
+      row.type === type &&
+      row.amount_milli === signedMilli &&
+      (by === undefined || row.user_id === by) &&
+      Object.entries(match).every(([k, v]) => meta[k] === v);
     return same ? { verdict: "same" as const, balanceAfterMilli: row.balance_after_milli } : { verdict: "different" as const };
   }
 
   // The answer to a transfer whose key is already on the source's ledger: the earlier transfer, or a refusal when the
-  // key was used for something else, or for a transfer to another workspace or of another amount.
-  async function earlierTransfer(fromWorkspaceId: string, toWorkspaceId: string, amountMilli: number, key: string): Promise<TransferResult | null> {
+  // key was used for something else, for a transfer to another workspace or of another amount, or (with `by`) by another user.
+  async function earlierTransfer(
+    fromWorkspaceId: string,
+    toWorkspaceId: string,
+    amountMilli: number,
+    key: string,
+    by?: string,
+  ): Promise<TransferResult | null> {
     const row = await ledgerRowFor(fromWorkspaceId, key);
     if (!row) return null;
     const to = parseMetadata(row.metadata)?.to_workspace_id;
-    if (row.type !== "transfer_out" || !row.transfer_code || to !== toWorkspaceId || -row.amount_milli !== amountMilli) {
+    const another = by !== undefined && row.user_id !== by;
+    if (another || row.type !== "transfer_out" || !row.transfer_code || to !== toWorkspaceId || -row.amount_milli !== amountMilli) {
       return { ok: false, reason: "idempotency_key_reused", balanceMilli: null };
     }
     return { ok: true, transferCode: row.transfer_code, amountMilli, balanceAfterMilli: row.balance_after_milli, duplicate: true };
@@ -254,7 +272,7 @@ export function createWallet(db: D1Like, gateway: PaymentGateway | undefined, op
       await db.prepare("INSERT OR IGNORE INTO credit_wallets (workspace_id, balance_milli) VALUES (?, ?)").bind(workspaceId, initialBalanceMilli).run();
     },
 
-    async deduct({ workspaceId, userId, amountMilli, reason, metadata = {}, idempotencyKey, match }) {
+    async deduct({ workspaceId, userId, amountMilli, reason, metadata = {}, idempotencyKey, match, onlyOwnRetry }) {
       if (!isWholeAmount(amountMilli)) throw new RangeError("amountMilli must be a positive whole number of thousandths");
       // Every deduction records who made it (an operation tag, "wallet" by default), and a retry is honoured only when the
       // row under its key carries the same tags: one caller's key can never be answered with another caller's deduction.
@@ -280,7 +298,7 @@ export function createWallet(db: D1Like, gateway: PaymentGateway | undefined, op
       } catch (error) {
         // The balance is checked before the key, so an overdraw may hide a retry whose first attempt committed.
         if (idempotencyKey && (isOverdraw(error) || isDuplicateKey(error))) {
-          const earlier = await sameOperation(workspaceId, idempotencyKey, "deduction", -amountMilli, tags);
+          const earlier = await sameOperation(workspaceId, idempotencyKey, "deduction", -amountMilli, tags, onlyOwnRetry ? userId : undefined);
           if (earlier.verdict === "same") return { ok: true, balanceAfterMilli: earlier.balanceAfterMilli, duplicate: true };
           if (earlier.verdict === "different") return { ok: false, reason: "idempotency_key_reused", balanceMilli: null };
         }
@@ -317,7 +335,8 @@ export function createWallet(db: D1Like, gateway: PaymentGateway | undefined, op
       }
     },
 
-    async transfer({ fromWorkspaceId, toWorkspaceId, userId, amountMilli, idempotencyKey, note }) {
+    async transfer({ fromWorkspaceId, toWorkspaceId, userId, amountMilli, idempotencyKey, note, onlyOwnRetry }) {
+      const by = onlyOwnRetry ? userId : undefined;
       if (!isWholeAmount(amountMilli)) throw new RangeError("amountMilli must be a positive whole number of thousandths");
       if (typeof idempotencyKey !== "string" || idempotencyKey.length === 0 || idempotencyKey.length > 200) {
         throw new RangeError("idempotencyKey must be 1 to 200 characters");
@@ -326,7 +345,7 @@ export function createWallet(db: D1Like, gateway: PaymentGateway | undefined, op
 
       // A retry whose transfer already committed is answered from the ledger first, because the balance check would
       // otherwise refuse a retry that the first attempt left too little for.
-      const earlier = await earlierTransfer(fromWorkspaceId, toWorkspaceId, amountMilli, idempotencyKey);
+      const earlier = await earlierTransfer(fromWorkspaceId, toWorkspaceId, amountMilli, idempotencyKey, by);
       if (earlier) return earlier;
       const sourceBalance = await getBalanceMilli(fromWorkspaceId);
       if (sourceBalance === null) return { ok: false, reason: "source_wallet_not_found", balanceMilli: null };
@@ -398,7 +417,7 @@ export function createWallet(db: D1Like, gateway: PaymentGateway | undefined, op
         ]);
       } catch (error) {
         if (isOverdraw(error) || isDuplicateKey(error)) {
-          const settled = await earlierTransfer(fromWorkspaceId, toWorkspaceId, amountMilli, idempotencyKey);
+          const settled = await earlierTransfer(fromWorkspaceId, toWorkspaceId, amountMilli, idempotencyKey, by);
           if (settled) return settled;
           if (isOverdraw(error)) return { ok: false, reason: "insufficient_balance", balanceMilli: await getBalanceMilli(fromWorkspaceId) };
         }

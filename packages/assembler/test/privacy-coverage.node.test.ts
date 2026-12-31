@@ -70,9 +70,9 @@ describe("Privacy & GDPR coverage enforcement in assembler (UC9.2)", () => {
 describe("exportOmit: columns a privacy export leaves out (story 14.17)", () => {
   const REASON = "What the call cost the app's owner, not data about you";
   const rule = { subject: "user", userColumn: "user_id", erase: "delete", export: true };
-  const emit = (exportOmit: unknown, exportInvites = true) => {
+  const emit = (exportOmit: unknown, omitToken = true) => {
     const copy = structuredClone(catalog) as Catalog;
-    copy.bricks["multi-workspace"]!.manifest.privacy!.tables.mw_invites!.export = exportInvites;
+    if (!omitToken) delete copy.bricks["multi-workspace"]!.manifest.privacy!.tables.mw_invites!.exportOmit;
     Object.assign(copy.bricks["llm-gateway"]!.manifest.privacy!.tables.ai_generation_logs!, { exportOmit });
     return assemble({ project: "omit", bricks: ["multi-workspace", "credit-wallet", "llm-gateway"] }, copy);
   };
@@ -106,7 +106,7 @@ describe("exportOmit: columns a privacy export leaves out (story 14.17)", () => 
   });
 
   test("an app without such a column gets the export it had", () => {
-    // Story 14.47: exported invites always leave their token out, so this app does not export them.
+    // Story 14.47: multi-workspace's own rule for the invites' token is taken away here.
     const with_ = emit([{ column: "cost_micro", reason: REASON }], false);
     const without = emit(undefined, false);
     if (!with_.ok || !without.ok) throw new Error("expected both to assemble");

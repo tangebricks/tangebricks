@@ -8,6 +8,7 @@ import { applyMigration } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import { buildExecutorsFromCatalog, buildRegistryFromCatalog, resetConnectionRefreshLocksForTest, runGraph } from "@tangebricks/runtime";
 import migrationSql from "../migrations/0001_integration_connections.sql?raw";
+import savedForSql from "../migrations/0002_saved_for.sql?raw";
 import { createIntegrationConnectionsRoutes, unsealWorkspaceCredentials } from "../src/index.ts";
 import type { IntegrationConnectionsEnv } from "../src/index.ts";
 
@@ -130,9 +131,26 @@ describe("Story 10.3 — Case B bricks/integration-connections Multi-Tenant OAut
 
   beforeEach(async () => {
     resetConnectionRefreshLocksForTest();
-    await applyMigration(db, migrationSql);
+    for (const table of ["int_connections", "int_oauth_states"]) await db.prepare(`DROP TABLE IF EXISTS ${table}`).run();
+    for (const sql of [migrationSql, savedForSql]) await applyMigration(db, sql);
     await db.prepare("DELETE FROM int_connections").run();
     await db.prepare("DELETE FROM int_oauth_states").run();
+  });
+
+  // Story 14.15: the address noted for the old credentials is not one for the new ones.
+  it("connecting a workspace again clears the address its credentials were used for", async () => {
+    const app = createTestApp();
+    const headers = { "x-test-user": "user_alice", "x-workspace-id": "ws_A" };
+    const get = (path: string) =>
+      app.fetch(new Request(`https://app.example.test/api/integrations/google/${path}`, { headers }), { DB: db, PX_CONN_KEY: pxConnKey });
+    const connect = async () => {
+      const { state } = (await (await get("connect")).json()) as { state: string };
+      expect((await get(`callback?code=c1&state=${encodeURIComponent(state)}`)).status).toBe(200);
+      return db.prepare("SELECT saved_for FROM int_connections WHERE workspace_id = 'ws_A'").first();
+    };
+    expect(await connect()).toEqual({ saved_for: null });
+    await db.prepare("UPDATE int_connections SET saved_for = 'catalog'").run();
+    expect(await connect()).toEqual({ saved_for: null });
   });
 
   it("1. End-to-end Case B flow: Workspace A connects Google via /integrations/google/connect + /callback and executes integration.operation with Workspace A's token", async () => {
@@ -688,7 +706,8 @@ describe("story 0.9: no fabricated OAuth success (A7, A13)", () => {
   const alice = { "x-test-user": "user_alice", "x-workspace-id": "ws_A" };
 
   beforeEach(async () => {
-    await applyMigration(db, migrationSql);
+    for (const table of ["int_connections", "int_oauth_states"]) await db.prepare(`DROP TABLE IF EXISTS ${table}`).run();
+    for (const sql of [migrationSql, savedForSql]) await applyMigration(db, sql);
     await db.prepare("DELETE FROM int_connections").run();
     await db.prepare("DELETE FROM int_oauth_states").run();
   });

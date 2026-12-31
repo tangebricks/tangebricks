@@ -3,6 +3,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { authorizeOrgTokenCustody } from "../org-token-custody.ts";
+import { seesPrivateDetails, withoutPrivateDetails } from "../audit-details.ts";
 import { chooseSessionCreateOrg, recordStudioAuditLog, refuseNonPlatformOperator, resolveStudioCaller } from "../auth.ts";
 import { CohortProvisionRequestSchema, computeCohortBetaMetrics, provisionBetaCohortPartners } from "../beta-readiness.ts";
 import { refuseOtherOrgProject } from "../project-org.ts";
@@ -95,7 +96,7 @@ export function createOnboardingRoutes() {
       projectId: projectIdParam,
     });
 
-    return c.json({ orgId, events }, 200);
+    return c.json({ orgId, events: seesPrivateDetails(resolved.caller, authz.role) ? events : withoutPrivateDetails(events) }, 200);
   });
 
   router.post("/api/onboarding/events", async (c) => {
