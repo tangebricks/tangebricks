@@ -1,5 +1,5 @@
 {
-  "routeCount": 83,
+  "routeCount": 95,
   "honoRouteCount": 242,
   "specOnlyRoutes": [
     "GET /api/ai",
@@ -11,8 +11,6 @@
     "POST /api/audit",
     "GET /api/chat",
     "POST /api/chat",
-    "GET /api/checkout",
-    "POST /api/checkout",
     "GET /api/connect",
     "POST /api/connect",
     "POST /api/docs",
@@ -44,14 +42,14 @@
     "GET /api/webhooks",
     "POST /api/webhooks"
   ],
-  "cases": 2110,
+  "cases": 2097,
   "casesByAttack": {
-    "HEADER_B": 1132,
-    "QUERY_B": 283,
-    "BODY_B": 149,
+    "HEADER_B": 1124,
+    "QUERY_B": 281,
+    "BODY_B": 148,
     "ID_GUESS": 218,
     "ROLE_ESCALATION": 25,
-    "UNAUTH": 237,
+    "UNAUTH": 235,
     "NOT_OPERATOR": 66
   },
   "attacks": [
@@ -3934,18 +3932,6 @@
       "failures": []
     },
     {
-      "route": "/api/checkout",
-      "method": "GET",
-      "cases": 6,
-      "failures": []
-    },
-    {
-      "route": "/api/checkout",
-      "method": "POST",
-      "cases": 7,
-      "failures": []
-    },
-    {
       "route": "/api/connect",
       "method": "GET",
       "cases": 6,
@@ -4241,8 +4227,8 @@
     }
   ],
   "provenance": {
-    "generatedAt": "2026-12-31T01:52:48.756Z",
-    "gitSha": "dea79c8b9548c6869b5d1e67cddb884c3e7c1d1e",
+    "generatedAt": "2026-12-31T02:32:59.772Z",
+    "gitSha": "2b9dd4fff9d445321560e02f57ba7815e149331b",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"

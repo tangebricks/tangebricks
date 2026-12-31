@@ -188,9 +188,9 @@ Everything in this section is generated from the committed evidence by `pnpm rea
 | H3 | Executors cannot read secrets their manifest does not declare | pass | 4/4 checks | — | — | 4 | local re-measure 2026-12-31 |
 | H5 | The extracted wallet stays correct under concurrency | pass | 0 runs of 20 | ≤ 0 runs of 20 | ≥ 1 runs of 20 | 5 | local re-measure 2026-12-31; hosted D1 half: live run, **stale (run 2026-12-03)** |
 | H6 | Bricks compose from a blueprint without hand edits | pass | 5/5 checks | — | — | 5 | local re-measure 2026-12-31 |
-| H7 | Assembly is deterministic, offline and fast | pass | 0.58 seconds | < 5 seconds | > 30 seconds | 2 | local re-measure 2026-12-31 |
+| H7 | Assembly is deterministic, offline and fast | pass | 0.506 seconds | < 5 seconds | > 30 seconds | 2 | local re-measure 2026-12-31 |
 | H8 | An entity declaration yields tenant-safe CRUD | pass | 7/7 checks | — | — | 7 | local re-measure 2026-12-31 |
-| H9 | An MCP session builds the project at a fraction of the source tokens | pass | 5 percent | ≤ 15 percent | > 40 percent | 3 | local re-measure 2026-12-31; deployed MCP Worker half: live run, **stale (run 2026-10-21)** |
+| H9 | An MCP session builds the project at a fraction of the source tokens | pass | 4.2 percent | ≤ 15 percent | > 40 percent | 3 | local re-measure 2026-12-31; deployed MCP Worker half: live run, **stale (run 2026-10-21)** |
 | H10 | The project deploys to the owner's Cloudflare account over REST, idempotently | pass | 29.911 seconds | ≤ 120 seconds | > 600 seconds | 7 | live run, **stale (run 2026-12-03)** |
 | H11 | One Workflow class runs any graph stored in D1; edits need no re-upload | pass | 9/9 checks | — | — | 9 | live run, **stale (run 2026-12-03)** |
 | H12 | A brick's client layer works against its deployed API | pass | 4/4 checks | — | — | 4 | live run, **stale (run 2026-12-03)** |
@@ -223,7 +223,7 @@ Quarantined (7): hidden from the default catalog listing and from `list_bricks`;
 
 ### Cross-tenant attack suite
 
-From `evidence/cross-tenant-fuzz.json`: 2110 cases over 242 mounted routes (83 OpenAPI paths); by attack: HEADER_B 1132, QUERY_B 283, BODY_B 149, ID_GUESS 218, ROLE_ESCALATION 25, UNAUTH 237, NOT_OPERATOR 66.
+From `evidence/cross-tenant-fuzz.json`: 2097 cases over 242 mounted routes (95 OpenAPI paths); by attack: HEADER_B 1124, QUERY_B 281, BODY_B 148, ID_GUESS 218, ROLE_ESCALATION 25, UNAUTH 235, NOT_OPERATOR 66.
 Violations 0, failures 0; known failures matched 0; known-failures registry (`packages/assembler/test/attack-suite.known-failures.json`): 0 entries; route/attack pairs not attacked (no fitting row): 373.
 
 ### Tests

@@ -57,7 +57,7 @@ Skipped conformance checks: none.
 
 ## Attack tests
 
-Cross-tenant attack suite: 50 cases over 7 routes, 0 failures. What it attacks: [threat model](../threat-model.md).
+Cross-tenant attack suite: 37 cases over 5 routes, 0 failures. What it attacks: [threat model](../threat-model.md).
 
 | Method | Route | Cases | Failures |
 | :-- | :-- | --: | :-- |
@@ -66,8 +66,6 @@ Cross-tenant attack suite: 50 cases over 7 routes, 0 failures. What it attacks: 
 | GET | `/api/checkout/sessions/:id` | 9 | 0 |
 | GET | `/api/checkout/invoices` | 6 | 0 |
 | GET | `/api/checkout/invoices/:id` | 9 | 0 |
-| GET | `/api/checkout` | 6 | 0 |
-| POST | `/api/checkout` | 7 | 0 |
 
 Not attacked:
 
