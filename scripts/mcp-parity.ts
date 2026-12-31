@@ -691,6 +691,12 @@ export const STUDIO_ROUTE_PARITY_RULES: ReadonlyArray<UIRouteParityRule> = [
     rationale: "Joining Studio and confirming an email address are for a person (agent tokens are refused or have no part in it).",
   },
   {
+    method: "GET",
+    path: "/api/me/account",
+    category: "human_only_custody_or_transport",
+    rationale: "How a person signs in is asked by the page where they delete their account; every agent token is refused.",
+  },
+  {
     method: "POST",
     path: "/api/me/delete",
     category: "human_only_custody_or_transport",

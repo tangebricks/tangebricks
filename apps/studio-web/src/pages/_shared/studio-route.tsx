@@ -46,8 +46,9 @@ function useRenderedLocation(): ParsedLocation {
  * Signed out: the sign-in page, which brings the visitor back to this URL. Not yet known: nothing. Just signed out
  * from the account menu (story 7.14): the sign-in page with no URL to come back to. The session check got no answer
  * (offline, a 5xx): "Studio couldn't reach the server" with Retry, and no sign-in (story 7.14 review).
+ * `stay`: the page says what happened to an account that is deleted, so it needs no user any more (story 16.8).
  */
-export function RequireUser({ children }: { children: ReactNode }) {
+export function RequireUser({ children, stay = false }: { children: ReactNode; stay?: boolean }) {
   const user = useStudioStore((s) => s.user);
   const authChecked = useStudioStore((s) => s.authChecked);
   const unreachable = useStudioStore((s) => s.authUnreachable);
@@ -58,15 +59,15 @@ export function RequireUser({ children }: { children: ReactNode }) {
   const sentRef = useRef(false);
   const signedOut = !user && authChecked && !unreachable;
   useLayoutEffect(() => {
-    if (!signedOut) {
+    if (!signedOut || stay) {
       sentRef.current = false;
       return;
     }
     if (sentRef.current) return;
     sentRef.current = true;
     void router.navigate({ to: "/sign-in", search: isSigningOut() ? {} : { redirect: href }, replace: true });
-  }, [signedOut, href, router]);
-  if (user) return <>{children}</>;
+  }, [signedOut, stay, href, router]);
+  if (user || stay) return <>{children}</>;
   return unreachable && authChecked ? <SessionUnreachable /> : null;
 }
 

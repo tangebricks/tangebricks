@@ -1,6 +1,7 @@
-import { BellRingingIcon, EnvelopeSimpleIcon, SignOutIcon, UserCircleIcon } from "@phosphor-icons/react";
+import { BellRingingIcon, EnvelopeSimpleIcon, IdentificationCardIcon, SignOutIcon, UserCircleIcon } from "@phosphor-icons/react";
 import { useMatches, useRouter } from "@tanstack/react-router";
 import { useId, useLayoutEffect, useMemo, useState } from "react";
+import { ACCOUNT_COPY } from "../copy/account.ts";
 import { PHONE_COPY, PHONE_PUSH_COPY } from "../copy/phone.ts";
 import { INVITE_COPY } from "../copy/settings.ts";
 import { useApprovalClock, useApprovals } from "../data/approvals.ts";
@@ -173,6 +174,12 @@ export function PhoneFrame({ project = null, org, notice, onChooseDesktop, invit
                   ]
                 : []),
               ...(pushOrgId ? [{ label: PHONE_PUSH_COPY.entry, icon: BellRingingIcon, onSelect: () => setPushOpen(true), testId: "phone-account-push" }] : []),
+              {
+                label: ACCOUNT_COPY.menuItem,
+                icon: IdentificationCardIcon,
+                onSelect: () => void router.navigate({ to: "/account" }),
+                testId: "phone-account-own",
+              },
               { separator: true, key: "before-sign-out" },
               { label: PHONE_COPY.signOut, icon: SignOutIcon, onSelect: signOut, testId: "phone-sign-out" },
             ]}

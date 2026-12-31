@@ -461,6 +461,15 @@ export function releasePushOnSignOut(env: PushEnvironment = browserPushEnvironme
   return releasePush(env);
 }
 
+/** The organization is deleted, and its rows on the server with it: this device forgets it, and ends push when it was the last. */
+export async function forgetPushOf(orgId: string, env: PushEnvironment = browserPushEnvironment()): Promise<void> {
+  const record = readAnyRecord(env);
+  if (!record || !(orgId in record.orgs)) return;
+  const orgs = Object.fromEntries(Object.entries(record.orgs).filter(([id]) => id !== orgId));
+  if (Object.keys(orgs).length === 0) return releasePush(env);
+  writeRecord(env, { ...record, orgs });
+}
+
 async function releasePush(env: PushEnvironment): Promise<void> {
   try {
     const record = readAnyRecord(env);

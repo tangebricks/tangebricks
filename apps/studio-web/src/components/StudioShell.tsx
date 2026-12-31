@@ -228,6 +228,7 @@ export function StudioShell({ children }: StudioShellProps = {}) {
     setView({ settingsSection: "members" });
     setActiveNav("settings");
   };
+  const openAccount = () => void router?.navigate({ to: "/account" });
   const projectNames = Object.fromEntries(orgProjects.map((p) => [p.project, projectLabel(p)]));
   const queryClient = useContext(QueryClientContext) ?? null;
 
@@ -460,6 +461,7 @@ export function StudioShell({ children }: StudioShellProps = {}) {
               onSwitchOrg={selectOrg}
               onSignOut={handleSignOut}
               onOpenMembers={openMembers}
+              onOpenAccount={openAccount}
             />
           ) : (
             <AccountMenu
@@ -470,6 +472,7 @@ export function StudioShell({ children }: StudioShellProps = {}) {
               onSwitchOrg={selectOrg}
               onSignOut={handleSignOut}
               onOpenMembers={openMembers}
+              onOpenAccount={openAccount}
             />
           )
         }

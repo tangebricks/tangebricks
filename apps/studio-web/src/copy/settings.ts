@@ -19,7 +19,7 @@ export const SETTINGS_COPY = {
   title: "Settings",
   description: "Your project's name, who is in your organization, and how long Studio keeps your data.",
   sectionsLabel: "Settings sections",
-  sections: { project: "Project", members: "Members", retention: "Data retention", danger: "Danger zone" },
+  sections: { project: "Project", members: "Members", retention: "Data retention", danger: "Danger zone", organization: "Organization" },
 
   project: {
     heading: "Project",

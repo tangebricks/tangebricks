@@ -17,7 +17,7 @@ Set these on the `studio-api` Worker.
 | `PX_EMAIL_FROM` and an `EMAIL` binding | Studio sends its codes, and the invitations of its operators, through Cloudflare Email Sending. Set up the domain of the address there, and add `"send_email": [{ "name": "EMAIL" }]` to `wrangler.jsonc`. |
 | `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` (a secret) | A Cloudflare Turnstile bot check on sign-up and the waiting list. Sign-in with GitHub has no bot check of its own. Set it for any Studio that strangers can reach: without it, one person with many network addresses can use up the daily request limit below. |
 | `PX_STUDIO_LIMITS` | How much one person, one organization and the whole Studio may use. See [Usage limits](#usage-limits). |
-| `PX_STUDIO_CONTACT` | How a suspended person reaches you: an email address, a link or a short sentence. Studio shows it as text. Not needed: without it Studio only says that the account is suspended. |
+| `PX_STUDIO_CONTACT` | How a suspended person, or one who forgot their password and wants to delete their account, reaches you: an email address, a link or a short sentence. Studio shows it as text. Not needed: without it Studio only says that the account is suspended. |
 | `PX_STUDIO_CLOSED` | Any text but `off` closes Studio for everybody but its operators, for example while you put its database back. See [Close Studio](bad-days.md#close-studio). |
 | `PX_PLATFORM_OPERATORS` | The user ids, separated by commas, of the people who may use the operator routes below. |
 
@@ -164,7 +164,7 @@ Without the daily clean-up, such an entry goes only when somebody does something
 
 ### When an organization is deleted
 
-An owner deletes it with `DELETE /api/orgs/<id>`. At once, nobody can use it: its members, its agents, its live connections and its sandboxes. Members keep their accounts. Somebody who has no other organization gets their personal one. Everything in it is deleted, except what the table above says stays. A name of a project can be used again, and starts empty.
+An owner deletes it on the organization's page (account menu, **Your account**, then the organization), or with `DELETE /api/orgs/<id>`. The page asks for the organization's name first. At once, nobody can use it: its members, its agents, its live connections and its sandboxes. Members keep their accounts. Somebody who has no other organization gets their personal one. Everything in it is deleted, except what the table above says stays. A name of a project can be used again, and starts empty.
 
 - **Apps in the organization's own Cloudflare account keep running and are not deleted.** Studio deletes only its own copy of the tokens. Delete the apps, and the tokens, in Cloudflare if you don't want them any more. The answer lists the environments under `environmentsKept`.
 - **Sign-ins with Cloudflare end there too.** Studio asks Cloudflare once. If Cloudflare does not confirm it, the deletion goes on, and the answer says so (`cloudflareNotConfirmed`), also when the request is sent again: revoke Studio yourself under [Manage OAuth authorizations](https://dash.cloudflare.com/?to=/profile/access-management/authorization).
@@ -177,7 +177,7 @@ An owner deletes it with `DELETE /api/orgs/<id>`. At once, nobody can use it: it
 
 ### When a person deletes their account
 
-A signed-in person deletes their own account with `POST /api/me/delete` and `{"password": "..."}`. Somebody who has no password, because they sign in with GitHub, sends `{}` within ten minutes after signing in. An agent token can't do it, and neither can an operator for somebody else. Studio's pages have no button for it yet.
+A signed-in person deletes their own account in Studio: account menu, **Your account**, **Delete your account**. The page sends `POST /api/me/delete`, with the id of the account it shows as `account`: when the browser is signed in to another one meanwhile, the answer is 409 (`ACCOUNT_OTHER`) and nothing is deleted. It also sends the ids of the organizations it named as `organizations`: when another one would go too, the answer is 409 (`ACCOUNT_ORGANIZATIONS_CHANGED`). Without the page, send `{"password": "..."}`. Somebody who has no password, because they sign in with GitHub, sends `{}` within ten minutes after signing in. An agent token can't do it, and neither can an operator for somebody else. Studio can't reset a password, so somebody who forgot theirs can't delete the account; the page tells them to ask you, with `PX_STUDIO_CONTACT` if you set it.
 
 - **Organizations they are alone in are deleted too**, as described above.
 - **Where other people are in an organization and they are its only owner, the answer is 409 and nothing is deleted.** The answer lists these organizations. They make somebody else an owner there, or delete the organization, and try again.

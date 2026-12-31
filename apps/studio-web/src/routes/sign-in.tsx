@@ -2,6 +2,7 @@ import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { startGitHubSignIn } from "../api.ts";
 import { AuthScreen } from "../components/AuthScreen.tsx";
+import { ACCOUNT_COPY } from "../copy/account.ts";
 import { SESSION_COPY } from "../copy/session.ts";
 import { signInSearchSchema } from "../navigation.ts";
 import { SessionUnreachable } from "../pages/_shared/session-unreachable.tsx";
@@ -17,7 +18,7 @@ export const Route = createFileRoute("/sign-in")({
 });
 
 function SignInRoute() {
-  const { redirect, error } = Route.useSearch();
+  const { redirect, error, why } = Route.useSearch();
   // Kept here and taken off the address, so a reload does not show it again.
   const [providerError] = useState(error);
   const router = useRouter();
@@ -35,11 +36,11 @@ function SignInRoute() {
   }, [user, redirect, router]);
 
   useEffect(() => {
-    if (error && !user) void router.navigate({ to: "/sign-in", search: { redirect }, replace: true });
-  }, [error, user, redirect, router]);
+    if (error && !user) void router.navigate({ to: "/sign-in", search: { redirect, why }, replace: true });
+  }, [error, user, redirect, why, router]);
 
   const onGitHub = async () => {
-    await router.navigate({ href: await startGitHubSignIn(router.origin, redirect) });
+    await router.navigate({ href: await startGitHubSignIn(router.origin, redirect, why) });
   };
 
   if (!authChecked || user) return null;
@@ -47,19 +48,23 @@ function SignInRoute() {
   if (unreachable) return <SessionUnreachable />;
   return (
     <>
-      {sessionExpired() ? <SessionEndedNote /> : null}
+      {why ? (
+        <SignInNote title={ACCOUNT_COPY.signIn[why === "download" ? "downloadTitle" : "deleteTitle"]} body={ACCOUNT_COPY.signIn[why]} />
+      ) : sessionExpired() ? (
+        <SignInNote title={SESSION_COPY.endedTitle} body={SESSION_COPY.endedBody} />
+      ) : null}
       <AuthScreen onGitHub={onGitHub} providerError={providerError} />
     </>
   );
 }
 
-/** Story 13.6: why the sign-in form is showing, when the session ended mid-use; at the top of the page. */
-function SessionEndedNote() {
+/** Story 13.6: why the sign-in form is showing, when the session ended mid-use or must be new; at the top of the page. */
+function SignInNote({ title, body }: { title: string; body: string }) {
   return (
     <div role="status" data-testid="session-ended" className="fixed inset-x-0 top-4 z-10 flex justify-center px-4">
       <div className="w-full max-w-md rounded-md elev-3">
-        <Callout variant="info" title={SESSION_COPY.endedTitle}>
-          {SESSION_COPY.endedBody}
+        <Callout variant="info" title={title}>
+          {body}
         </Callout>
       </div>
     </div>

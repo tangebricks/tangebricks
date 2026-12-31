@@ -545,6 +545,11 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     sentence: "A deploy or rollback is running in an organization that would be deleted with your account. Nothing was deleted.",
     fix: "Wait for it to finish, then try again. One that was cut off stops counting after five minutes.",
   },
+  ACCOUNT_OTHER: { sentence: "This browser is signed in to another account now. Nothing was deleted.", fix: "Reload the page to see which one." },
+  ACCOUNT_ORGANIZATIONS_CHANGED: {
+    sentence: "More organizations would be deleted with your account than you were told. Nothing was deleted.",
+    fix: "Look at the list again, then try again.",
+  },
   ACCOUNT_CHANGED: { sentence: "Your account changed at the same moment. Nothing was deleted.", fix: "Try again." },
   INVALID_ACCOUNT_DELETION: { sentence: "That request to delete an account isn't valid. Nothing was deleted.", fix: "Reload the page and try again." },
   OWNER_DELETED: { sentence: "This was deleted while Studio worked on it, so your change was not saved.", fix: "Reload to see what is still there." },
