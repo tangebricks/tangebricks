@@ -34,6 +34,7 @@ import {
 } from "./suspensions.ts";
 import { auditAddressCode } from "./audit-address.ts";
 import { seesPrivateDetails, withoutPrivateDetails } from "./audit-details.ts";
+import { termsNote } from "./terms.ts";
 import { deleteOrganization } from "./organization-deletion.ts";
 import { AUDIT_LOG_NO_UPDATE_DDL, jsonWithoutAddress } from "./stored-data.ts";
 import { SUSPENDED_ORGS_OF_SESSION, orgStoppedSql, orgSuspendedSql, personSuspendedSql, tokenSuspendedSql } from "./suspension-sql.ts";
@@ -1918,6 +1919,7 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
         name: resolved.caller.displayName ?? resolved.caller.email,
         displayName: resolved.caller.displayName,
         ...(await confirmEmailNote(c.env, userId)),
+        ...(await termsNote(c.env, userId)),
       },
       session: {
         id: resolved.caller.sessionId,

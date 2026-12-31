@@ -6,7 +6,7 @@ import { sha256Hex } from "@tangebricks/assembler";
 type Env = { BETTER_AUTH_SECRET?: string };
 
 /** Nothing is known: the entry was made without a request, or Studio has no secret. Also the default of the column. */
-export const NO_ADDRESS_CODE = "sha256:local";
+const NO_ADDRESS_CODE = "sha256:local";
 
 /** Entries are recorded in many places that have the request and not the settings, so each request brings its own. */
 const settingsOf = new WeakMap<Request, Env>();

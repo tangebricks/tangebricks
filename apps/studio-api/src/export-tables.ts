@@ -552,6 +552,14 @@ export const EXPORT_TABLES: Readonly<Record<string, TableExport>> = {
     without: { email: "The address of your profile" },
   },
   studio_sign_up_codes: { leftOut: "Codes for signing up, unreadable, for 15 minutes" },
+  studio_terms_acceptances: {
+    person: {
+      name: "acceptedTerms",
+      what: "Which versions of the terms of this Studio you accepted, and when",
+      columns: ["version", "accepted_at"],
+    },
+    without: { user_id: INTERNAL },
+  },
   studio_switches: { leftOut: "What the people who run this Studio have stopped" },
   px_rate_limits: { leftOut: "Counts requests under an unreadable name, for about a day" },
   px_control_requests: { leftOut: "Ids of requests between Studio and apps, so that none is used twice" },

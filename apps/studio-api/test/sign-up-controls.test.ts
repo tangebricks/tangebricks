@@ -400,7 +400,7 @@ describe("operators", () => {
     await new Browser(INVITE_ONLY).start(waiting);
     await op.browser.send("POST", "/api/admin/sign-up/invite", { email: invited });
     const seen = (await op.browser.send("GET", "/api/admin/sign-up")).json;
-    expect(seen.settings).toEqual({ inviteOnly: true, verifiedEmail: true, botCheck: false, canSendEmail: true });
+    expect(seen.settings).toEqual({ inviteOnly: true, verifiedEmail: true, botCheck: false, canSendEmail: true, terms: "off" });
     expect(seen.waiting.map((p: { email: string }) => p.email)).toContain(waiting);
     expect(seen.invited.map((p: { email: string }) => p.email)).toContain(invited);
     expect((await op.browser.send("POST", "/api/admin/sign-up/remove", { email: waiting })).json).toEqual({ removed: true });

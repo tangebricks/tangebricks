@@ -19,6 +19,7 @@ Everything here is in the Cloudflare account of whoever runs the Studio. To see 
 | A sign-in with GitHub that was begun | `verification` | Minutes. The row goes a day later (clean-up) | At once with your account |
 | Your address on the waiting list, or invited to this Studio | `studio_sign_up_list` | 90 days waiting, 30 days invited | At once with your account |
 | Digests of codes sent by email | `studio_sign_up_codes` | 15 minutes | By itself |
+| Which version of the terms of this Studio you accepted, and when | `studio_terms_acceptances` | While you have the account | At once with your account |
 | Counters against too many requests, under a digest. For network and email addresses it is made with Studio's own secret | `px_rate_limits` | About two days | By itself |
 | Who used what of the [usage limits](sign-up-controls.md#usage-limits) | `studio_limit_uses` | Uses of a day: two days (clean-up). The rest: while the organization, project or sandbox is there | When your account goes, uses of a day and organizations that go on are kept under a digest of your address. Projects and sandboxes that go on keep your random id. When an organization goes, its uses of a day stay until their two days are over |
 | Who and what is suspended, why, and a digest of the person's address | `studio_suspensions` | Until it is undone | Not with an organization. A suspended person can't delete their account |
