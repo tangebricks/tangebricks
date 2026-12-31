@@ -3,7 +3,7 @@
 import type { Context, Next } from "hono";
 
 /** More than any route takes: an uploaded API description has 2 MiB, and the list for a restore grows with the Studio. */
-export const WHOLE_BODY_MAX_BYTES = 32 * 1024 * 1024;
+const WHOLE_BODY_MAX_BYTES = 32 * 1024 * 1024;
 
 async function readWhole(body: ReadableStream<Uint8Array>): Promise<Blob | null> {
   const parts: Uint8Array<ArrayBuffer>[] = [];
