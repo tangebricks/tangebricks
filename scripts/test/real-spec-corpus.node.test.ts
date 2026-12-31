@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const repoRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
-const manifestPath = resolve(repoRoot, "corpus/real-specs/manifest.json");
+const manifestPath = resolve(repoRoot, "proof/corpus/real-specs/manifest.json");
 const fetchScript = resolve(repoRoot, "scripts/fetch-real-specs.ts");
 const packageJsonPath = resolve(repoRoot, "package.json");
 

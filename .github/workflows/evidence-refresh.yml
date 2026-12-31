@@ -89,8 +89,8 @@ jobs:
         if: steps.stale.outputs.stale == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: corpus/real-specs/.cache
-          key: corpus-real-specs-${{ hashFiles('corpus/real-specs/manifest.json') }}
+          path: proof/corpus/real-specs/.cache
+          key: corpus-real-specs-${{ hashFiles('proof/corpus/real-specs/manifest.json') }}
 
       - name: Fetch and verify corpus
         if: steps.stale.outputs.stale == 'true'

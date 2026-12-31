@@ -21,7 +21,7 @@
     "packages/assembler/catalog.generated.ts",
     "packages/assembler/changelogs.generated.ts",
     "apps/studio-web/src/catalog-data.json",
-    "**/corpus/**",
+    "proof/corpus/**",
     "**/fixtures/**",
     "**/out/**",
     "**/node_modules/**",

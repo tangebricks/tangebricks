@@ -1,4 +1,4 @@
-// Renders PROOF.md deterministically from evidence/verdicts.json and hypotheses.json.
+// Renders PROOF.md deterministically from evidence/verdicts.json and proof/hypotheses.json.
 //
 // Usage: node scripts/generate-proof.ts [--root <dir>]
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -47,7 +47,7 @@ export function renderProofMarkdown(verdictsData: VerdictsFile, hypotheses: Read
   lines.push("## 1. Executive Summary");
   lines.push("");
   lines.push(
-    `This document is generated deterministically from \`evidence/verdicts.json\` and \`hypotheses.json\` across all ${totalCount} committed hypotheses (H0 through H12; H4 is retired, see docs/retired-hypotheses.md).`,
+    `This document is generated deterministically from \`evidence/verdicts.json\` and \`proof/hypotheses.json\` across all ${totalCount} committed hypotheses (H0 through H12; H4 is retired, see docs/retired-hypotheses.md).`,
   );
   lines.push("");
   lines.push("<!-- stats:proof:begin -->");
@@ -131,7 +131,7 @@ export function renderProofMarkdown(verdictsData: VerdictsFile, hypotheses: Read
   }
   lines.push("");
 
-  lines.push("4. **Hypothesis Caveats from `hypotheses.json`**:");
+  lines.push("4. **Hypothesis Caveats from `proof/hypotheses.json`**:");
   for (const h of hypotheses) {
     if (h.status === "live" && h.caveat) {
       lines.push(`   - **${h.id}**: ${h.caveat}`);
@@ -143,7 +143,7 @@ export function renderProofMarkdown(verdictsData: VerdictsFile, hypotheses: Read
   lines.push("## 4. Verification Commands");
   lines.push("");
   lines.push("- `pnpm poc:verify`: Runs the test suite, computes `inputsHash`, and writes `evidence/verdicts.json`.");
-  lines.push("- `pnpm proof:generate`: Regenerates `PROOF.md` from `evidence/verdicts.json` and `hypotheses.json`.");
+  lines.push("- `pnpm proof:generate`: Regenerates `PROOF.md` from `evidence/verdicts.json` and `proof/hypotheses.json`.");
   lines.push(
     "- `pnpm proof:check`: Re-runs offline verification into a temporary directory, checks `inputsHash` and `verdicts.json`, and verifies `PROOF.md` matches `proof:generate`.",
   );
@@ -163,7 +163,9 @@ export function runGenerateProofCli(argv: string[] = process.argv.slice(2)): num
   }
 
   const verdictsPath = join(targetRoot, "evidence", "verdicts.json");
-  const hypothesesPath = existsSync(join(targetRoot, "hypotheses.json")) ? join(targetRoot, "hypotheses.json") : join(repoRoot, "hypotheses.json");
+  const hypothesesPath = existsSync(join(targetRoot, "proof", "hypotheses.json"))
+    ? join(targetRoot, "proof", "hypotheses.json")
+    : join(repoRoot, "proof", "hypotheses.json");
   const proofPath = join(targetRoot, "PROOF.md");
 
   if (!existsSync(verdictsPath)) {

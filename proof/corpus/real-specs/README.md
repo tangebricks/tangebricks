@@ -29,13 +29,13 @@ Each spec in `manifest.json` defines:
 
 ### Fetching Specifications
 
-To populate the local cache (`corpus/real-specs/.cache/`), run:
+To populate the local cache (`proof/corpus/real-specs/.cache/`), run:
 
 ```bash
 pnpm fidelity:fetch
 ```
 
-- On the first run, it fetches GitHub specs over HTTPS and extracts Google Discovery snapshots from `corpus/real-specs/snapshots/`.
+- On the first run, it fetches GitHub specs over HTTPS and extracts Google Discovery snapshots from `proof/corpus/real-specs/snapshots/`.
 - Every spec is strictly validated against its pinned `sha256` and byte count.
 - If any byte does not match, the process exits non-zero with `CORPUS_HASH_MISMATCH: <id>`.
 - Subsequent runs are idempotent: when cache matches manifest, nothing is fetched (`8 cached, 0 fetched`).

@@ -1,6 +1,6 @@
 // Usage: node scripts/verify.ts [--out <dir>] [--offline] [H1 ...]
 // Runs the workerd test suite (or only the tests for the named hypotheses), turns the reports the
-// tests attached into verdicts using hypotheses.json, writes evidence/verdicts.json and prints a table.
+// tests attached into verdicts using proof/hypotheses.json, writes evidence/verdicts.json and prints a table.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -65,7 +65,7 @@ const deployedDir = existsSync(join(runDir, "deployed"))
 const rawPath = join(runDir, "raw-results.json");
 const verdictsPath = join(evidenceDir, "verdicts.json");
 
-const hypotheses = parseHypotheses(JSON.parse(readFileSync(join(root, "hypotheses.json"), "utf8"))).hypotheses;
+const hypotheses = parseHypotheses(JSON.parse(readFileSync(join(root, "proof", "hypotheses.json"), "utf8"))).hypotheses;
 const requested = positionalIds;
 for (const id of requested) {
   if (!hypotheses.some((h) => h.id === id)) {
@@ -198,9 +198,9 @@ const invoiceFlowChecked = isChecked(emittedRecords.get(INVOICE_FLOW_BLUEPRINT.p
 
 // Checks that need the real file system or git objects cannot run inside workerd, so they run here and join the
 // checks the tests reported. They are only computed for the hypotheses being verified.
-const portList = PortListSchema.parse(JSON.parse(readFileSync(join(root, "ported-tests.json"), "utf8")));
-const denialList = PortListSchema.parse(JSON.parse(readFileSync(join(root, "h6-denial-tests.json"), "utf8")));
-const entityList = PortListSchema.parse(JSON.parse(readFileSync(join(root, "h8-entity-tests.json"), "utf8")));
+const portList = PortListSchema.parse(JSON.parse(readFileSync(join(root, "proof", "ported-tests.json"), "utf8")));
+const denialList = PortListSchema.parse(JSON.parse(readFileSync(join(root, "proof", "h6-denial-tests.json"), "utf8")));
+const entityList = PortListSchema.parse(JSON.parse(readFileSync(join(root, "proof", "h8-entity-tests.json"), "utf8")));
 const DENIAL_TESTS = "packages/assembler/test/H6.denial.test.ts";
 const ENTITY_TESTS = "packages/assembler/test/H8.entities.test.ts";
 // A value of null deletes the check the tests reported, leaving it "not reported" (a fail): used when the evidence a reported
@@ -208,7 +208,7 @@ const ENTITY_TESTS = "packages/assembler/test/H8.entities.test.ts";
 const nodeSideChecks: Record<string, () => Record<string, boolean | null>> = {
   H5: () => {
     const check = checkPortedTests(portList, raw.testOutcomes);
-    for (const problem of check.problems) console.error(`ported-tests.json: ${problem}`);
+    for (const problem of check.problems) console.error(`proof/ported-tests.json: ${problem}`);
     return { portedTestsPass: check.ok };
   },
   H6: () => {
@@ -227,7 +227,7 @@ const nodeSideChecks: Record<string, () => Record<string, boolean | null>> = {
       denialList,
       raw.testOutcomes.filter((o) => o.file?.endsWith(DENIAL_TESTS)),
     );
-    for (const problem of attacks.problems) console.error(`h6-denial-tests.json: ${problem}`);
+    for (const problem of attacks.problems) console.error(`proof/h6-denial-tests.json: ${problem}`);
     const reported = raw.results.H6?.checks ?? {};
     return {
       crossTenantDenied: reported.crossTenantDenied === true && attacks.ok,
@@ -238,7 +238,7 @@ const nodeSideChecks: Record<string, () => Record<string, boolean | null>> = {
     };
   },
   H8: () => {
-    // Each check stands on its own listed tests (h8-entity-tests.json tags them): a test that FAILED makes its check false
+    // Each check stands on its own listed tests (proof/h8-entity-tests.json tags them): a test that FAILED makes its check false
     // (a safety failure, a kill); a test that is missing, renamed, skipped or duplicated leaves its check "not reported" (a
     // fail), because lost evidence is not evidence of a leak. The report test's own booleans must agree.
     const inFile = raw.testOutcomes.filter((o) => o.file?.endsWith(ENTITY_TESTS));
@@ -247,7 +247,7 @@ const nodeSideChecks: Record<string, () => Record<string, boolean | null>> = {
     for (const name of ["tenantACrud", "tenantBDenied", "bodyWorkspaceIgnored", "hostileInputsSafe", "walletStillDenied"]) {
       const mine = { ...entityList, tests: entityList.tests.filter((t) => t.supports === name) };
       const status = checkPortedTests(mine, inFile);
-      for (const problem of status.problems) console.error(`h8-entity-tests.json (${name}): ${problem}`);
+      for (const problem of status.problems) console.error(`proof/h8-entity-tests.json (${name}): ${problem}`);
       const anyFailed = status.problems.some((p) => p.startsWith("failed:"));
       const anyLost = status.problems.some((p) => !p.startsWith("failed:"));
       if (anyFailed) checks[name] = false;

@@ -92,7 +92,7 @@ const config: KnipConfig = {
     "coverage/**",
     "**/dist/**",
     "evidence/**",
-    "corpus/**",
+    "proof/corpus/**",
     "catalog.json",
     "**/catalog-*.json",
     ".agents/**",

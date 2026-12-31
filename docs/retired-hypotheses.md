@@ -1,6 +1,6 @@
 # Retired hypotheses
 
-A retired hypothesis is removed from `hypotheses.json`, the verdict logic and the generated proof documents. Its code and
+A retired hypothesis is removed from `proof/hypotheses.json`, the verdict logic and the generated proof documents. Its code and
 evidence stay in git history. This file records what each one measured last, why it was retired and how to restore it.
 
 ## H4: Dafthunk Bridge ("unmodified dafthunk nodes run behind a small adapter")
@@ -27,5 +27,5 @@ evidence stay in git history. This file records what each one measured last, why
 - **Licence:** Dafthunk's licence (MIT-style, `vendor/dafthunk/LICENSE`) imposes no obligation once the code is removed. The vendored code and its
   licence stay at that tag in the private pre-public history; they are not in this repository.
 - **To bring it back:** restore it from the `dafthunk-bridge-final` tag of the private pre-public history.
-  (then re-apply the edits to `hypotheses.json`, `scripts/verify.ts`, `scripts/poc-verdict.ts`, `scripts/proof-inputs.ts`,
+  (then re-apply the edits to `proof/hypotheses.json`, `scripts/verify.ts`, `scripts/poc-verdict.ts`, `scripts/proof-inputs.ts`,
   `vitest.workers.config.ts`, `package.json` and `.gitattributes` from the same tag), run `pnpm install` and `pnpm evidence:refresh`.

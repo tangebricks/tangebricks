@@ -6,7 +6,7 @@ import { catalog } from "@tangebricks/assembler/catalog";
 import { projectHash } from "../../mcp-server/src/index.ts";
 import type { CallRecord } from "./provisioner/cloudflare.ts";
 
-// The deployed MCP endpoint, measured (epic 5, story 9). The plan it follows is in H9's note in hypotheses.json and was committed
+// The deployed MCP endpoint, measured (epic 5, story 9). The plan it follows is in H9's note in proof/hypotheses.json and was committed
 // before this file existed. It is INFORMATION about H9, not a check: H9's pass was measured in Node and stays that. This answers a
 // different question, whether assembly fits a deployed Worker on the owner's plan, and it reports what it saw without judging it.
 //
