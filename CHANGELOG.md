@@ -83,6 +83,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the Workflows page of a deployed project, the deploy plan and the MCP tools now say so; so do the docs.
 - **An app's `openapi.json` lists the inbound webhook route only when the webhook-gateway brick is on.** A workflow with a
   webhook trigger listed it too, although the app had no such route.
+- **`upgrade` no longer holds a brick back because the summary of one of its workflow steps changed.** Every other change of a
+  step is treated as before.
 - **The workflows of the templates work.** Those of `ai-credits-saas`, `reference-ai-saas`, `b2b-workspace-app`, `marketplace`
   and the payment alert of `stripe-discord-ops` could not succeed. Existing projects are not changed; a new one gets:
   - `usage_entry_flow` in the two AI templates (it was `credit_grant_flow`): it writes a webhook's title and status as a usage entry.
