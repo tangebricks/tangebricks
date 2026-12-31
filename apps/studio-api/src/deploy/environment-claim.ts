@@ -207,7 +207,7 @@ function outdated(envName: string): StudioDeployRefusal {
   );
 }
 
-const isOfAnother = (state: PersistedDeployedState, accountId: string) => state.accountId !== undefined && state.accountId !== accountId;
+export const isOfAnother = (state: PersistedDeployedState, accountId: string) => state.accountId !== undefined && state.accountId !== accountId;
 
 function takenOver(envName: string): StudioDeployRefusal {
   return new StudioDeployRefusal(
@@ -315,7 +315,7 @@ export async function withLiveMigrations(
   if (!isOfAnother(state, environment.target.accountId) && !(await readMark(db, environment))?.changed_since) return state;
   const live = await read();
   if (!live) return null;
-  // That deploy recorded nothing, but it noted its field changes, and the build it shipped has the text of its bricks' migrations.
+  // That deploy recorded nothing, but it noted its field changes and custom migrations, and the build it shipped has the text of its bricks' migrations.
   const ofBuilds: Record<string, string> = {};
   for (const { name, sha256 } of live) {
     if (sql?.[name] !== undefined || state.appliedMigrationSql?.[name] !== undefined || name.includes('"')) continue;

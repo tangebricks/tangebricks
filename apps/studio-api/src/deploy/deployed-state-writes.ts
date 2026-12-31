@@ -51,23 +51,23 @@ export async function saveReconciled(
 }
 
 /**
- * Keeps the SQL of the field changes a deploy is about to run. If it fails after they ran, nothing else says what they did, and
- * a rollback's review could not tell that they only add. The record of a deploy that passes takes its place.
+ * Keeps the SQL of the field changes and custom migrations a deploy is about to run. If it fails after they ran, nothing else
+ * says what they did, and a rollback's review could not tell whether they only add. The record of a deploy that passes takes its place.
  */
-export async function noteFieldChanges(
+export async function noteMigrations(
   db: D1Like,
   environment: EnvironmentRead,
-  changes: ReadonlyArray<{ name: string; sql: string }>,
+  migrations: ReadonlyArray<{ name: string; sql: string }>,
   claim: EnvironmentClaim,
 ): Promise<void> {
-  if (changes.length === 0) return;
+  if (migrations.length === 0) return;
   await db
     .prepare(
       `UPDATE project_environments
        SET deployed_state_json = json_set(deployed_state_json, '$.fieldChangesTried', json_patch(COALESCE(json_extract(deployed_state_json, '$.fieldChangesTried'), '{}'), ?))
        WHERE ${SAME_ENVIRONMENT} AND ${CLAIM_IS_OURS} AND deployed_state_json IS NOT NULL`,
     )
-    .bind(JSON.stringify(Object.fromEntries(changes.map((m) => [m.name, m.sql]))), ...sameEnvironment(environment), ...claim.ours())
+    .bind(JSON.stringify(Object.fromEntries(migrations.map((m) => [m.name, m.sql]))), ...sameEnvironment(environment), ...claim.ours())
     .run();
 }
 

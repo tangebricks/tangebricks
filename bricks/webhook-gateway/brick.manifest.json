@@ -155,7 +155,17 @@
       "px_connections": {
         "subject": "workspace",
         "erase": "delete",
-        "export": true
+        "export": true,
+        "exportOmit": [
+          {
+            "column": "ciphertext_b64",
+            "reason": "The key of the connection, encrypted: only the app can open it"
+          },
+          {
+            "column": "iv_b64",
+            "reason": "A part of the encryption of the key, of no use to its reader"
+          }
+        ]
       }
     }
   }

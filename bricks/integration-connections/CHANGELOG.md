@@ -14,6 +14,11 @@
 - The runtime does the check, so upgrade `@tangebricks/runtime` with this brick (`upgrade` does both). A new
   runtime works without this migration, and an older one with it. As always, run the migration before the brick's new code.
 
+### Changed
+
+- A privacy export lists a workspace's connections without `sealed_credentials`, the encrypted key, and says so under
+  `$omitted_columns` with the reason. An erasure still deletes the whole row.
+
 ## 1.0.2 — hono 4.13.26
 
 ### Security

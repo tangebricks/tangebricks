@@ -1255,6 +1255,7 @@ POST /api/projects/:project/environments/:envName/deploy
     calls generateApprovedDeploySecrets
     refuses generated.status if !generated.ok [when generateSecrets.length > 0]
     calls executeEnvironmentDeployment
+    calls seesPrivateDetails
 POST /api/projects/:project/environments/:envName/promote
     runs m1 m2 m3 m4 m5 m6 m7 m12
     csrf refused
@@ -1268,6 +1269,7 @@ POST /api/projects/:project/environments/:envName/promote
     refuses ctx.status if !ctx.ok
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote", env: envName, blueprintRev: ctx.current.revision, planFingerprint: await computePlanFingerprint({ envName, action: ctx.plan.action, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, revision: ctx.current.revision, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}), ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}), extra: { accountId: ctx.envRecord.target.accountId, ...secretsFromPreview(ctx.plan), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})}}), summary: { accountId: ctx.envRecord.target.accountId, accountName: ctx.envRecord.accountName, planAction: ctx.plan.action, promotedFromEnv: "preview", ...secretsFromPreview(ctx.plan), revision: ctx.current.revision, deployedRev: ctx.envRecord.deployedRev, buildHash: ctx.buildHash, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, destructiveWarnings: ctx.plan.d1.destructiveWarnings.length, confirmDestructive: bodyData?.confirmDestructive === true, ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(ctx.upgradeBaseline, ctx.nextLock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData?.approvalId) -> exits if promoteGate with its own answer
     calls executeEnvironmentDeployment
+    calls seesPrivateDetails
 GET /api/projects/:project/environments/:envName/deployments
     runs m1 m2 m3 m4 m5 m6 m7
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -1332,6 +1334,7 @@ POST /api/projects/:project/sandbox/promote-to-byoc
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote_to_byoc", env: bodyData?.deployProduction ? "production" : "preview", target: byocDestination.accountId, blueprintRev: sandboxSummary.deployedRev, planFingerprint: await sha256Hex(JSON.stringify({ accountId: byocDestination.accountId, token: byocDestination.token, buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, confirmDestructive: bodyData?.confirmDestructive === true, confirmedMigrationNames: [...(bodyData?.confirmedMigrationNames ?? [])].sort(), migrations: move.digests})), summary: { accountId: byocDestination.accountId, accountName: inlineVerification?.accountName ?? existingByocToken?.accountName ?? null, token: byocDestination.token.startsWith("ref:") ? byocDestination.token : "inline token (sha256 bound)", buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, ...move.summary}}, bodyData?.approvalId) -> exits if byocGate with its own answer
     refuses ctx.status if !ctx.ok
     guard refuseChangedMove(c.req.raw, move, "preview", ctx) -> exits if changed with its own answer
+    calls seesPrivateDetails
     calls executeEnvironmentDeployment
     calls stoppedAtProduction
     guard refuseChangedMove(c.req.raw, move, "production", prodCtx) -> exits if changedProduction with its own answer [when bodyData?.deployProduction]
@@ -1373,6 +1376,7 @@ POST /api/projects/:project/environments/:envName/rollback
     guard claimEnvironment(db, envRecord, deployId, false) -> no exit found on its result
     calls prepareRealWorkerUpload
     calls failRealDeploy
+    calls seesPrivateDetails
     calls recordOnEnvironment
 GET /api/projects/:project/environments/:envName/data/workspaces
     runs m1 m2 m3 m4 m5 m6 m7

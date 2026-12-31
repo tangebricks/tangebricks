@@ -2053,6 +2053,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         envName,
         caller: resolved.caller,
         ctx: deployCtx,
+        privateDetails: seesPrivateDetails(resolved.caller, authz.role),
         actionOverride: "apply",
       },
       deployContext,
@@ -2258,6 +2259,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         envName,
         caller: resolved.caller,
         ctx,
+        privateDetails: seesPrivateDetails(resolved.caller, authz.role),
         actionOverride: "promote",
         promotedFromEnv: "preview",
         reusedCachedBuild,
@@ -3335,6 +3337,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           promoted,
           persistCustomMigrations: false,
           destination: moveDestination(authz.orgId, inlineVerification, existingByocToken),
+          destinationToken: inlineToken || undefined,
         },
         deployContext,
       ),
@@ -3445,6 +3448,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const assembleCalledDuringPromote = assembleCountAfter > assembleCountBefore;
     const reusedCachedBuild = ctx.reusedCachedBuild || !assembleCalledDuringPromote;
 
+    const privateDetails = seesPrivateDetails(resolved.caller, authz.role);
     // Step 3: Deploy the exact same build artifact to ByocCloudflareTarget (preview, and optionally production)
     const byocPreviewResult = await executeEnvironmentDeployment(
       {
@@ -3454,6 +3458,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         envName: "preview",
         caller: resolved.caller,
         ctx,
+        privateDetails,
         move: bodyData ?? {},
         actionOverride: "apply",
         reusedCachedBuild,
@@ -3468,7 +3473,11 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         stoppedAtProduction(
           db,
           c.req.raw,
-          { caller: resolved.caller, sandboxId: sandboxSummary.sandboxId, preview: { ...byocPreviewResult, environment: ctx.envRecord } },
+          {
+            caller: resolved.caller,
+            sandboxId: sandboxSummary.sandboxId,
+            preview: { ...byocPreviewResult, environment: accountAsSeen(ctx.envRecord, privateDetails) },
+          },
           reason,
         );
       try {
@@ -3496,6 +3505,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             envName: "production",
             caller: resolved.caller,
             ctx: prodCtx,
+            privateDetails,
             move: bodyData ?? {},
             actionOverride: "promote",
             promotedFromEnv: "preview",
@@ -3578,7 +3588,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         ...(byocProductionResult ? { byocProductionDeployment: byocProductionResult } : {}),
         previewEnvironment: byocPreviewResult.environment,
         environment: byocPreviewResult.environment,
-        environments: updatedEnvironments,
+        environments: updatedEnvironments.map((environment) => accountAsSeen(environment, privateDetails)),
       },
       200,
     );
@@ -4661,7 +4671,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           ...(reverted.studioVersionIds ? { studioVersionIds: reverted.studioVersionIds } : {}),
           ...(reverted.upload ? { liveCodeHash: reverted.upload.bundleSha } : {}),
         };
-        const unsaved = await saveRevert(db, envRecord, revertedState, reverted.applyResult, claim);
+        const unsaved = await saveRevert(db, envRecord, revertedState, reverted.applyResult, claim, seesPrivateDetails(resolved.caller, authz.role));
         await recordStudioAuditLog(db, {
           orgId: authz.orgId,
           projectId: project,
@@ -4779,6 +4789,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       },
       made: applyResult,
       claim,
+      privateDetails: seesPrivateDetails(resolved.caller, authz.role),
       ...(restorePoint && restoreOutcome
         ? {
             data: {
@@ -4980,7 +4991,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           status: "succeeded",
           reusedCachedBuild: reusedBuild,
         },
-        environment: enrichedEnv,
+        environment: accountAsSeen(enrichedEnv, seesPrivateDetails(resolved.caller, authz.role)),
       },
       200,
     );

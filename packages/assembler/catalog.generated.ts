@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "ff3fe3ac28ab6b64a546ca21b0b0a71a04b7702c0e2bc1374616154f73951c32",
+  "catalogVersion": "bf446d23d51e9eba6f63a42b9acbbeca0a05a136246f13a34378d5fb9264ef84",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -4457,7 +4457,13 @@ export const catalog: Catalog = {
             "int_connections": {
               "subject": "workspace",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "sealed_credentials",
+                  "reason": "The key of the connection, encrypted: only the app can open it"
+                }
+              ]
             },
             "int_oauth_states": {
               "subject": "user",
@@ -6558,7 +6564,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "oauth-server",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6606,7 +6612,13 @@ export const catalog: Catalog = {
             "oauth_clients": {
               "subject": "workspace",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "client_secret_hash",
+                  "reason": "The value the app checks the secret of the client with. The secret itself is not kept"
+                }
+              ]
             },
             "oauth_auth_codes": {
               "subject": "workspace",
@@ -6929,7 +6941,17 @@ export const catalog: Catalog = {
             "msg_channels": {
               "subject": "workspace",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "credentials_ciphertext",
+                  "reason": "The key of the channel, encrypted: only the app can open it"
+                },
+                {
+                  "column": "verify_code_hash",
+                  "reason": "A check value of a code that was sent, of no use to its reader"
+                }
+              ]
             },
             "msg_dispatches": {
               "subject": "workspace",
@@ -7588,7 +7610,13 @@ export const catalog: Catalog = {
             "key_api_keys": {
               "subject": "workspace",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "key_hash",
+                  "reason": "The value the app recognises the key by. The key itself is not kept"
+                }
+              ]
             }
           }
         },
@@ -11199,7 +11227,17 @@ export const catalog: Catalog = {
             "px_connections": {
               "subject": "workspace",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "ciphertext_b64",
+                  "reason": "The key of the connection, encrypted: only the app can open it"
+                },
+                {
+                  "column": "iv_b64",
+                  "reason": "A part of the encryption of the key, of no use to its reader"
+                }
+              ]
             }
           },
           "hookTables": [
