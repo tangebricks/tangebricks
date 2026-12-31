@@ -22,6 +22,7 @@ export const AUDIT_ACTION_WORDS: ReadonlyArray<[prefix: string, words: string]> 
   ["project.build", "Built the project"],
   ["proposal.", "Reviewed a suggested change"],
   ["approval.", "Decided an approval request"],
+  ["environment.plan", "Planned a deploy"],
   ["environment.deploy", "Deployed"],
   ["environment.promote", "Promoted to production"],
   ["environment.rollback", "Rolled back a deploy"],

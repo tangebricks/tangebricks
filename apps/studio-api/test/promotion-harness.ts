@@ -95,6 +95,7 @@ export async function startProject(name: string) {
   return {
     project,
     orgId,
+    token,
     call,
     ok,
     edit,

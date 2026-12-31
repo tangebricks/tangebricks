@@ -2864,6 +2864,7 @@ async function rollbackViaStudio(
           status: "succeeded",
           buildHash: body.buildHash ?? null,
           dataRestored: restored?.restored === true,
+          ...(typeof body.previous_bookmark === "string" ? { previous_bookmark: body.previous_bookmark } : {}),
         }),
     rollback,
     ...(dryRun ? timedJobsToConfirm(body.timedJobs) : {}),
@@ -2977,7 +2978,11 @@ const deployPlan: Tool = {
           typeof (body.error as { message?: unknown } | undefined)?.message === "string"
             ? String((body.error as { message: string }).message)
             : "Deploy plan blocked";
-        const actionable = buildDeployBlockerActionableIssue(errMsg, { connectionsUrl });
+        const ownFix = (body.error as { remediation?: unknown } | undefined)?.remediation;
+        const actionable = {
+          ...buildDeployBlockerActionableIssue(errMsg, { connectionsUrl }),
+          ...(errCode === "REVISION_NOT_DRAFT" || errCode === "PRODUCTION_SHIPS_PREVIEW" ? { suggestedFix: String(ownFix) } : {}),
+        };
         // Story 6.3: a refused upgrade (a setting the new version refuses, a downgrade) comes with the review as well
         const review =
           errCode === "UPGRADE_REFUSED" || errCode === "BRICK_DOWNGRADE_REFUSED"

@@ -168,7 +168,7 @@ export function createHttpCloudflareApiClient(options: HttpControlPlaneOptions):
     const has = (t: string) => tables.includes(t);
     const reads: D1Statement[] = [];
     if (has(MIGRATIONS_TABLE)) reads.push({ sql: `SELECT name, sha256, applied_at FROM ${MIGRATIONS_TABLE} ORDER BY rowid` });
-    if (has(STUDIO_STATE_TABLE)) reads.push({ sql: `SELECT key, value FROM ${STUDIO_STATE_TABLE}` });
+    if (has(STUDIO_STATE_TABLE)) reads.push({ sql: `SELECT key, value, updated_at FROM ${STUDIO_STATE_TABLE}` });
     if (has(GRAPH_TABLE)) reads.push({ sql: `SELECT workspace_id, id, graph, updated_at FROM ${GRAPH_TABLE}` });
     const results = reads.length > 0 ? await c.queryDatabase(db.uuid, reads) : [];
     // The entity tables, and every index, trigger and view: one may read a table through another. A trigger may have a table's name.
@@ -190,6 +190,7 @@ export function createHttpCloudflareApiClient(options: HttpControlPlaneOptions):
     const stateRows = has(STUDIO_STATE_TABLE) ? (results[i++]?.results ?? []) : [];
     const graphRows = has(GRAPH_TABLE) ? (results[i++]?.results ?? []) : [];
     const state = new Map(stateRows.map((r) => [String(r.key), String(r.value)]));
+    const recorded = stateRows.find((r) => r.key === "build_hash");
     const graphs: CloudflareD1DatabaseState["graphs"] = {};
     for (const row of graphRows) {
       const workspaceId = String(row.workspace_id);
@@ -209,6 +210,7 @@ export function createHttpCloudflareApiClient(options: HttpControlPlaneOptions):
       schedules,
       ...(state.get("graph_hash") ? { graphHash: state.get("graph_hash")! } : {}),
       ...(state.get("build_hash") ? { buildHash: state.get("build_hash")! } : {}),
+      ...(recorded ? { recordedAt: String(recorded.updated_at) } : {}),
       ...(state.get("code_hash") ? { codeHash: state.get("code_hash")! } : {}),
       tables,
     };

@@ -8,7 +8,7 @@ import type { PromotedBuild } from "./promoted-revision.ts";
 interface Refused {
   ok: false;
   status: 409;
-  error: { code: "NOTHING_ON_PREVIEW" | "PRODUCTION_SHIPS_PREVIEW"; message: string; remediation: string };
+  error: { code: "NOTHING_ON_PREVIEW" | "PRODUCTION_SHIPS_PREVIEW" | "REVISION_NOT_DRAFT"; message: string; remediation: string };
 }
 
 /** The build Preview runs, or null when nothing was deployed there. */
@@ -21,17 +21,27 @@ const shipsPreview = (what: string, remediation = "Deploy Preview first, then Pr
   return { ok: false, status: 409, error: { code: "PRODUCTION_SHIPS_PREVIEW", message, remediation } };
 };
 
-/** A promotion's plan, refused when Preview has nothing to promote, or runs another revision than the request names (`rev`). */
+/** The revision a request names, under either of its two names. */
+export type NamedRevision = { rev?: number | undefined; revision?: number | undefined } | undefined;
+
+/** Story 14.55: a request that names another revision than would ship is refused; an earlier one is not built again. */
+export function refuseOtherRevision(named: NamedRevision, ships: number, fromPreview: boolean): Refused | null {
+  const other = [named?.rev, named?.revision].find((r) => r !== undefined && r !== ships);
+  if (other === undefined) return null;
+  if (fromPreview) return shipsPreview(`revision ${other}`, `Preview runs revision ${ships}: name that one, or deploy Preview first.`);
+  const remediation = `Name r${ships} or no revision. To ship an earlier one, restore it in History first, or roll back to its deployment.`;
+  const message = `The project's draft is r${ships}, and a deploy ships the draft, not r${other}. Nothing was deployed. ${remediation}`;
+  return { ok: false, status: 409, error: { code: "REVISION_NOT_DRAFT", message, remediation } };
+}
+
+/** A promotion's plan, refused when Preview has nothing to promote, or runs another revision than the request names. */
 export function fromPreviewOnly<Planned extends { ok: true; current: { revision: number } } | { ok: false }>(
   preview: PromotedBuild | null,
   planned: Planned,
-  rev?: number,
+  named?: NamedRevision,
 ): Planned | Refused {
   if (!planned.ok) return planned;
-  if (preview)
-    return rev === undefined || rev === planned.current.revision
-      ? planned
-      : shipsPreview(`revision ${rev}`, `Preview runs revision ${planned.current.revision}: name that one, or deploy Preview first.`);
+  if (preview) return refuseOtherRevision(named, planned.current.revision, true) ?? planned;
   const remediation = "Deploy Preview first, then promote it.";
   return {
     ok: false,

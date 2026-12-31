@@ -52,8 +52,8 @@ export interface PersistedDeployedState {
   preMigrationBookmark?: string;
   /**
    * Story 6.4 review: a data restore whose outcome could not be verified (its answer was lost and the database could not
-   * be read back). Deploys and promotions are refused until a rollback review reads the database again and reconciles.
+   * be read back, or does not show it). Deploys and promotions are refused until a rollback review reads the database again and reconciles.
    */
   dataStateUnknown?: { since: string; reason: string };
-  lastDataRestore?: { deployId: string; at: string; bookmark: string; previousBookmark: string | null };
+  lastDataRestore?: { deployId: string; at: string; bookmark: string; previousBookmark: string | null; /** Absent: restored. */ outcome?: "unknown" };
 }

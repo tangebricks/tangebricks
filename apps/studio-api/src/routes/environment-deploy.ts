@@ -10,7 +10,7 @@ import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { secretsFromPreview } from "../secret-scope.ts";
 import type { DeployContext } from "../deploy/context.ts";
-import { AcknowledgeUpgradesSchema, ConfirmTimedJobsSchema } from "../deploy/request-schemas.ts";
+import { AcknowledgeUpgradesSchema, ConfirmTimedJobsSchema, readDeployBody } from "../deploy/request-schemas.ts";
 import { generateApprovedDeploySecrets } from "../deploy/approved-secrets.ts";
 import { executeEnvironmentDeployment } from "../deploy/execute.ts";
 import { approvedTimedJobs, timedJobsRefusal } from "../deploy/timed-jobs.ts";
@@ -85,19 +85,10 @@ export function createEnvironmentDeployRoutes(deployContext: DeployContext) {
     const db = c.env.STUDIO_DB;
     await ensureStudioD1Schema(db);
 
-    const rawBody = await c.req.json().catch(() => undefined);
-    const parsedBody = EnvironmentDeployBodySchema.safeParse(rawBody);
-    const bodyData = parsedBody.success ? parsedBody.data : undefined;
+    const { raw: rawBody, data: bodyData, orgId: namedOrg, refused } = await readDeployBody(c.req, EnvironmentDeployBodySchema);
 
     const customMigs = bodyData?.migrations ?? bodyData?.pendingMigrations;
-    const authz = await authorizeProjectAccess(
-      db,
-      resolved.caller,
-      project,
-      "mutate",
-      bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"),
-      "deploy",
-    );
+    const authz = await authorizeProjectAccess(db, resolved.caller, project, "mutate", namedOrg ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "deploy");
     if (!authz.ok) {
       await recordStudioAuditLog(db, {
         orgId: authz.orgId,
@@ -112,6 +103,7 @@ export function createEnvironmentDeployRoutes(deployContext: DeployContext) {
       });
       return c.json({ error: authz.error }, authz.status);
     }
+    if (refused) return c.json(refused, 400);
     const planned = await buildEnvironmentPlanContext(
       {
         env: c.env,
@@ -120,6 +112,7 @@ export function createEnvironmentDeployRoutes(deployContext: DeployContext) {
         envName,
         customMigrationsInput: customMigs,
         persistCustomMigrations: false,
+        named: bodyData,
         ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
       },
       deployContext,
@@ -341,18 +334,9 @@ export function createEnvironmentDeployRoutes(deployContext: DeployContext) {
     const db = c.env.STUDIO_DB;
     await ensureStudioD1Schema(db);
 
-    const rawBody = await c.req.json().catch(() => undefined);
-    const parsedBody = EnvironmentDeployBodySchema.safeParse(rawBody);
-    const bodyData = parsedBody.success ? parsedBody.data : undefined;
+    const { raw: rawBody, data: bodyData, orgId: namedOrg, refused } = await readDeployBody(c.req, EnvironmentDeployBodySchema);
 
-    const authz = await authorizeProjectAccess(
-      db,
-      resolved.caller,
-      project,
-      "mutate",
-      bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"),
-      "deploy",
-    );
+    const authz = await authorizeProjectAccess(db, resolved.caller, project, "mutate", namedOrg ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "deploy");
     if (!authz.ok) {
       await recordStudioAuditLog(db, {
         orgId: authz.orgId,
@@ -367,6 +351,7 @@ export function createEnvironmentDeployRoutes(deployContext: DeployContext) {
       });
       return c.json({ error: authz.error }, authz.status);
     }
+    if (refused) return c.json(refused, 400);
 
     const promoted = await previewBuild(db, authz.orgId, project);
     const assembleCountBefore = getProjectAssembleCount(project);
@@ -386,7 +371,7 @@ export function createEnvironmentDeployRoutes(deployContext: DeployContext) {
       },
       deployContext,
     );
-    const ctx = await asShown(rawBody, fromPreviewOnly(promoted, planned, bodyData?.rev));
+    const ctx = await asShown(rawBody, fromPreviewOnly(promoted, planned, bodyData));
 
     if (!ctx.ok) {
       await recordStudioAuditLog(db, {
@@ -394,7 +379,7 @@ export function createEnvironmentDeployRoutes(deployContext: DeployContext) {
         projectId: project,
         actorType: resolved.caller.author.type,
         actorId: resolved.caller.author.id,
-        action: "environment.deploy",
+        action: "environment.promote",
         status: "validation_failed",
         details: {
           envName,
@@ -428,6 +413,15 @@ export function createEnvironmentDeployRoutes(deployContext: DeployContext) {
       const allConfirmed = bodyData?.confirmDestructive === true && requiredMigrationNames.every((name) => confirmedSet.has(name));
 
       if (!allConfirmed) {
+        await recordStudioAuditLog(db, {
+          orgId: authz.orgId,
+          projectId: project,
+          actorType: resolved.caller.author.type,
+          actorId: resolved.caller.author.id,
+          action: "environment.promote",
+          status: "validation_failed",
+          details: { envName, code: "DESTRUCTIVE_MIGRATION_CONFIRMATION_REQUIRED", requiredMigrationNames },
+        });
         return c.json(
           {
             ok: false,

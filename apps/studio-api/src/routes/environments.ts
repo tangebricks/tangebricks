@@ -14,7 +14,7 @@ import { lastDeployOf } from "../deploy/environment-claim.ts";
 import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
 import type { DeployContext } from "../deploy/context.ts";
 import { accountPlanProbeCache } from "../deploy/account-plan-cache.ts";
-import { AcknowledgeUpgradesSchema } from "../deploy/request-schemas.ts";
+import { AcknowledgeUpgradesSchema, readDeployBody } from "../deploy/request-schemas.ts";
 import { deployedLockHistory, deployedLockOf, deployedLockUnreadable } from "../deploy/deployed-locks.ts";
 import type { PersistedDeployedState } from "../deploy/deployed-state.ts";
 import { computeCurrentBlueprintArtifactHashes, enrichEnvironmentWithDriftAndHistory } from "../deploy/environment-status.ts";
@@ -185,9 +185,7 @@ export function createEnvironmentRoutes(deployContext: DeployContext) {
     const db = c.env.STUDIO_DB;
     await ensureStudioD1Schema(db);
 
-    const rawBody = await c.req.json().catch(() => undefined);
-    const parsedBody = EnvironmentPlanBodySchema.safeParse(rawBody);
-    const bodyData = parsedBody.success ? parsedBody.data : undefined;
+    const { data: bodyData, orgId: namedOrg, refused } = await readDeployBody(c.req, EnvironmentPlanBodySchema);
 
     const customMigs = bodyData?.migrations ?? bodyData?.pendingMigrations;
     const authz = await authorizeProjectAccess(
@@ -197,12 +195,13 @@ export function createEnvironmentRoutes(deployContext: DeployContext) {
       // Story 16 (C1): planning a deploy is a builder-or-higher action (a viewer gets 403). A plan with custom migrations
       // needs the edit scope; a plain plan accepts any valid token scope, as before.
       "mutate",
-      bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"),
+      namedOrg ?? c.req.query("orgId") ?? c.req.header("x-org-id"),
       customMigs && customMigs.length > 0 ? "edit" : "any",
     );
     if (!authz.ok) {
       return c.json({ error: authz.error }, authz.status);
     }
+    if (refused) return c.json(refused, 400);
     // Story 11.4: Production is reached by promoting what Preview runs, so its plan is the promote's plan: Preview's
     // deployed build (its diff, majors, destructive migrations and notes), as POST promote ships it. With nothing on
     // Preview yet, the plan is of the head revision, as before.
@@ -215,6 +214,7 @@ export function createEnvironmentRoutes(deployContext: DeployContext) {
         envName,
         ...(promoted ? { promoted, allowPreviewScopedSecrets: true } : {}),
         customMigrationsInput: customMigs,
+        named: bodyData,
         persistCustomMigrations: Boolean(customMigs && customMigs.length > 0),
         ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
       },
@@ -227,7 +227,7 @@ export function createEnvironmentRoutes(deployContext: DeployContext) {
         projectId: project,
         actorType: resolved.caller.author.type,
         actorId: resolved.caller.author.id,
-        action: "environment.deploy",
+        action: "environment.plan",
         status: "validation_failed",
         details: {
           envName,

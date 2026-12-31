@@ -286,6 +286,10 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     sentence: "Production gets what Preview runs, and your draft is not what Preview runs, so nothing was deployed.",
     fix: "Deploy Preview, then promote it.",
   },
+  REVISION_NOT_DRAFT: {
+    sentence: "A deploy ships your draft, and that revision isn't the draft, so nothing was deployed.",
+    fix: "Deploy the draft, restore that revision in History first, or roll back to its deploy.",
+  },
   DATABASE_NOT_AS_RECORDED: {
     sentence: "The database is not as Studio had it on record. Nothing was deployed.",
     fix: "Plan again, look at what will change, then deploy.",
@@ -312,6 +316,7 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   ENVIRONMENT_STATE_UNKNOWN: { sentence: "Studio doesn't know what's live in this environment yet.", fix: "Deploy to it once, then try again." },
   INVALID_ENVIRONMENT_NAME: { sentence: "That environment doesn't exist.", fix: "Choose production, preview or sandbox." },
   INVALID_ROLLBACK_BODY: BAD_REQUEST,
+  INVALID_DEPLOY_BODY: BAD_REQUEST,
   ROLLBACK_TARGET_OTHER_ENVIRONMENT: { sentence: "That deploy belongs to another environment.", fix: "Pick a deploy from this environment's history." },
   ROLLBACK_TARGET_NOT_SUCCEEDED: { sentence: "That deploy didn't succeed, so there's nothing to go back to.", fix: "Pick a deploy that succeeded." },
   ROLLBACK_NEEDS_DATA_RESTORE: {
