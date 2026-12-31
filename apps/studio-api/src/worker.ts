@@ -5,11 +5,18 @@
 import { app } from "./index.ts";
 import type { StudioApiEnv } from "./blueprint-do.ts";
 import { runDailyCleanUp } from "./daily-clean-up.ts";
+import { isClosed } from "./closed.ts";
 
 export default {
   fetch: app.fetch,
-  /** Runs only with a cron trigger, which an operator sets (docs/running-a-studio.md). */
-  scheduled: (_event: unknown, env: StudioApiEnv): Promise<void> => runDailyCleanUp(env),
+  /**
+   * Runs only with a cron trigger, which an operator sets (docs/running-a-studio.md). Not while Studio is closed: right after a
+   * restore it would delete by what the database said back then.
+   */
+  scheduled: async (_event: unknown, env: StudioApiEnv): Promise<void> => {
+    if (isClosed(env)) console.log("daily clean-up left out: Studio is closed");
+    else await runDailyCleanUp(env);
+  },
 };
 export { BlueprintDO } from "./blueprint-do.ts";
 export { SandboxDO } from "./sandbox-do.ts";

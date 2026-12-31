@@ -88,6 +88,7 @@ import { createOnboardingRoutes } from "./routes/onboarding.ts";
 import { createTelemetryRoutes } from "./routes/telemetry.ts";
 import { createPinRoutes, createTestStepRoutes } from "./routes/test-step.ts";
 import { createHealthzRoutes } from "./routes/healthz.ts";
+import { createClosedGate } from "./closed.ts";
 import { createHealthRoutes } from "./routes/health.ts";
 import { createLogRoutes } from "./routes/logs.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
@@ -944,6 +945,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   // every route. Signed webhook ingress keeps its own signature check and is not Origin-checked.
   app.use("*", createHttpGuard({ exemptPaths: STUDIO_SIGNED_INGRESS_PATHS }));
 
+  app.route("/", createClosedGate()); // story 16.10: while Studio is closed only signing in and operators get further
   // AD-V8: a consumed approval whose action failed is given back (approval-gate.ts).
   app.route("/", createSignUpRoutes()); // in front: it may refuse any change (an unconfirmed address, stopped deploys)
   app.route("/", createApprovalReleaseMiddleware());

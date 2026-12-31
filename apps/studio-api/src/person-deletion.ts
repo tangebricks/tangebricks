@@ -137,8 +137,6 @@ function addressIn(text: string) {
 
 function deletePersonStatements(db: D1Like, caller: Person, at: string, nowMs: number, countsAs: string): D1Statement[] {
   const { sandbox, environment } = deployRunningSince(nowMs);
-  const gone = (sql: string) => db.prepare(`${sql} AND ${GONE}`).bind(caller.userId, at);
-  const log = `org_id IN (SELECT org_id FROM studio_person_closings WHERE person = ?1 UNION SELECT id FROM studio_deletions WHERE by_person = ?1 AND at = ?2 AND kind = 'organization')`;
   return [
     db
       .prepare(
@@ -152,6 +150,18 @@ function deletePersonStatements(db: D1Like, caller: Person, at: string, nowMs: n
     db
       .prepare(`INSERT OR REPLACE INTO studio_deletions (kind, id, at, by_person) SELECT 'organization', a.org_id, ?2, ?1 FROM (${ALONE_IN}) a WHERE ${GONE}`)
       .bind(caller.userId, at),
+    ...personGoesStatements(db, caller.userId, at, countsAs),
+  ];
+}
+
+/**
+ * Everything after the tombstones that a person wrote at `at`. Also for the operator who deletes somebody once more after the
+ * database was put back to before the deletion (restore-access.ts).
+ */
+export function personGoesStatements(db: D1Like, person: string, at: string, countsAs: string): D1Statement[] {
+  const gone = (sql: string) => db.prepare(`${sql} AND ${GONE}`).bind(person, at);
+  const log = `org_id IN (SELECT org_id FROM studio_person_closings WHERE person = ?1 UNION SELECT id FROM studio_deletions WHERE by_person = ?1 AND at = ?2 AND kind = 'organization')`;
+  return [
     // For the answer, read before they go: the organizations, and the Cloudflare accounts the person connected for the others.
     gone(
       `SELECT o.id, o.name, EXISTS (SELECT 1 FROM studio_deletions d WHERE d.kind = 'organization' AND d.id = o.id) AS goes
@@ -161,7 +171,7 @@ function deletePersonStatements(db: D1Like, caller: Person, at: string, nowMs: n
       `SELECT t.org_id AS orgId, t.account_name AS accountName FROM deploy_tokens t JOIN studio_org_members m ON m.org_id = t.org_id AND m.user_id = ?1
        WHERE t.created_by = ?1 AND t.status = 'active' AND t.pending_at IS NULL AND t.org_id NOT IN (SELECT id FROM studio_deletions WHERE kind = 'organization' AND by_person = ?1 AND at = ?2)`,
     ),
-    ...deleteOrganizationsStatements(db, caller.userId, at),
+    ...deleteOrganizationsStatements(db, person, at),
 
     // From here on only organizations that go on are left. The tokens are theirs and those they made for others, whose secret
     // they may know: the rule of a removed member (removeMember in auth.ts).
@@ -222,9 +232,7 @@ function deletePersonStatements(db: D1Like, caller: Person, at: string, nowMs: n
       ),
     ]),
     gone(`DELETE FROM studio_sign_up_list WHERE email = ${ADDRESS}`),
-    db
-      .prepare(`UPDATE studio_limit_uses SET person = ?3 WHERE person = ?1 AND kind IN ${COUNTED_AFTER_DELETION} AND ${GONE}`)
-      .bind(caller.userId, at, countsAs),
+    db.prepare(`UPDATE studio_limit_uses SET person = ?3 WHERE person = ?1 AND kind IN ${COUNTED_AFTER_DELETION} AND ${GONE}`).bind(person, at, countsAs),
     gone(`DELETE FROM "verification" WHERE (instr("value", ?1) > 0 OR instr(lower("value"), '"' || ${ADDRESS} || '"') > 0)`),
     gone(`DELETE FROM "session" WHERE "userId" = ?1`),
     gone(`DELETE FROM "account" WHERE "userId" = ?1`),

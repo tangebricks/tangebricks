@@ -21,7 +21,7 @@ import { firstRowOnCurrentSchema } from "./studio-schema-check.ts";
 import { orgStoppedSql } from "./suspension-sql.ts";
 
 /** What the id of a project made by a Studio that gave no ids starts with; it is given on first use. */
-const MADE_BEFORE_IDS = "before-";
+export const MADE_BEFORE_IDS = "before-";
 
 type SigningEnv = { STUDIO_DB: D1Like; PX_TELEMETRY_SECRET?: string; PX_TELEMETRY_SECRET_OLD?: string };
 /** `stopped`: its organization is suspended, or everybody in it is. */
