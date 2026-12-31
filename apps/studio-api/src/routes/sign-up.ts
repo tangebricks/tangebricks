@@ -5,8 +5,8 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
 import { effectiveRateLimit, hitRateLimit, rateLimit, rateLimitStorageKey } from "@tangebricks/sdk";
-import type { D1Like, RateLimitRule } from "@tangebricks/sdk";
-import { queryStudioAuditLogs, resolveStudioCaller } from "../auth.ts";
+import type { RateLimitRule } from "@tangebricks/sdk";
+import { queryStudioAuditLogs, resolveStudioCaller, studioDb } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { OPERATOR_LOG, asOperator, recorded } from "../operator-log.ts";
@@ -30,7 +30,6 @@ const SIGN_UP_RATE_LIMITS = {
   confirm: { bucket: "confirm-email-ip", limit: 10, windowSeconds: 3600, key: "ip", failClosed: true },
 } satisfies Record<string, RateLimitRule>;
 const PER_ACCOUNT = { bucket: "confirm-email-account", limit: 5, windowSeconds: 3600, key: "user" } satisfies RateLimitRule;
-const studioDb = { db: (env: Record<string, unknown>) => env.STUDIO_DB as D1Like | undefined };
 
 /** What makes a new sandbox or deploys an app, for people and (through the same routes) for agents. */
 const DEPLOY_PATH = /^\/api\/projects\/[^/]+\/(sandbox\/(deploy|promote-to-byoc)|environments\/[^/]+\/(deploy|promote|rollback))\/?$/;
@@ -169,7 +168,7 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
         db.prepare("SELECT email, state, created_at AS createdAt, expires_at AS expiresAt FROM studio_sign_up_list ORDER BY created_at LIMIT 1000"),
         db.prepare("SELECT name, stopped_at AS stoppedAt, stopped_by AS stoppedBy FROM studio_switches"),
       ]);
-      const log = await queryStudioAuditLogs(db, { orgId: OPERATOR_LOG, limit: 100 });
+      const log = await queryStudioAuditLogs(db, { orgId: OPERATOR_LOG, limit: 100, privateDetails: false });
       const people = (list?.results ?? []) as Array<{ email: string; state: string }>;
       return c.json({
         settings: {

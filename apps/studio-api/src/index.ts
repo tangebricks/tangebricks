@@ -39,6 +39,7 @@ import {
 } from "@tangebricks/mcp-server";
 import { studioMcpInitializeResult, studioMcpToolList } from "./mcp/connection.ts";
 import { computePlanFingerprint, releaseApproval, requireApproval, summarizePlanMigrations } from "./approvals.ts";
+import { auditAddressCodes } from "./audit-address.ts";
 import { inboxTargetOf } from "./inbox-events.ts";
 import { authorizeOrgTokenCustody } from "./org-token-custody.ts";
 import { DEPLOYMENT_OF_PROJECT_ORG, refuseConnectingProject } from "./project-org.ts";
@@ -940,6 +941,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   app.route("/", createHealthzRoutes()); // before everything that needs a session or the tables
 
   app.use("*", oneSchemaCheckPerRequest);
+  app.use("*", auditAddressCodes);
 
   // Story 0.14: CSRF (Origin check on cookie-authenticated writes) and the CORS allow-list (PX_ALLOWED_ORIGINS) for
   // every route. Signed webhook ingress keeps its own signature check and is not Origin-checked.

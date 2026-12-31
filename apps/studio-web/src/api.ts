@@ -3059,7 +3059,6 @@ export interface StudioAuditLogEntry {
   action: string;
   targetRef: string | null;
   metadata: Record<string, unknown>;
-  ipHash: string;
 }
 
 interface StudioAuditLogsResponse {

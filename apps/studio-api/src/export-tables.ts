@@ -498,7 +498,11 @@ export const EXPORT_TABLES: Readonly<Record<string, TableExport>> = {
       name: "whatYouDid",
       what: "What you did in Studio, from the activity logs. What your agents did is in the activity of the organization. For an organization you can no longer open: only what and when",
       columns: ["ts", "action", "status"],
-      also: ifStillIn("org_id", "project_id", "target_ref", "details_json"),
+      also: {
+        ...ifStillIn("org_id", "project_id", "target_ref"),
+        // Story 16.9: without the name of a Cloudflare account, which the activity log shows to owners and admins only.
+        details_json: `CASE WHEN ${STILL_IN} AND json_valid(t.details_json) THEN json_remove(t.details_json, '$.accountName') END`,
+      },
       where: "t.actor_id = ?1",
       by: "ts",
       page: 1000,
