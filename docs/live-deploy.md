@@ -339,6 +339,33 @@ says that it is the plan's limit and lists the requests under `overCpuLimit`.
 
 `scripts/test/live-safe-deploys.node.test.ts` rehearses all of it offline with the real app on the fake Cloudflare.
 
+### The timed jobs drill (`--blueprint timed-jobs`)
+
+```
+node --env-file=<path-outside-repo>/.env scripts/live-studio-deploy.ts --state-dir <path-outside-repo>/studio-state --blueprint timed-jobs
+node --env-file=<path-outside-repo>/.env scripts/live-studio-deploy.ts --state-dir <path-outside-repo>/studio-state --blueprint timed-jobs --resume
+```
+
+It shows that Cloudflare's own Cron Trigger runs the timed jobs of apps that Studio deployed. A new trigger can take up to
+15 minutes to begin, so the drill is two commands: run the second about ten minutes after the first. In between both apps
+stay deployed, and the state folder holds Studio's own database for that run. The second command removes everything; so does
+a step that fails, and `--teardown`. It makes six resources and needs two of the account's Cron Triggers.
+
+1. **Preview is a new app.** Nobody is asked. A schedule is due each minute, and the plan has credits due. Each slot must run
+   once with none left out, and the credits must be added once.
+2. **Production is an app from before its jobs ran.** It gets preview's build without the line that marks it, so its jobs are
+   left off, and its rows are made months old. In all the minutes until the second command nothing may run.
+3. **Production gets the current build.** Without `confirmTimedJobs` it must be refused with `TIMED_JOBS_CONFIRMATION_REQUIRED`
+   and nothing uploaded. With it, the overdue slot must not be made up for, the next ones must run, and one period of credits
+   must be added.
+4. It writes `evidence/deployed/studio-timed-jobs-result.json` and `studio-timed-jobs-calls.json`, with the outcome and CPU time
+   of each run and the database's queries by the minute.
+
+The schedules call the app's own address, and no email, payment or model is involved. On a `workers.dev` address Cloudflare
+answers such a call with 404 (error 1042), so the history says `failure: HTTP 404`: the slot ran and its call was refused.
+
+`scripts/test/live-timed-jobs.node.test.ts` rehearses it offline.
+
 ### Another run's resources on the same account (`--foreign-ledger`)
 
 The run refuses to start when the account holds a `px-tangebricks-test-*` resource its own ledger does not list. When a

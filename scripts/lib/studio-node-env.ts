@@ -159,14 +159,21 @@ function createNodeDurableObjectNamespace(
  * A Studio environment for an in-process run: fresh local databases and freshly generated keys for Studio's own secrets
  * (session signing, vault, token key-encryption). `rootSecret` is Studio's PX_TELEMETRY_SECRET: the deployed Workers get
  * only values derived from it. No PX_DEPLOY_CLIENT: the real Cloudflare client is the default.
- * `projectDbPath` names the file of a project's own storage; without it, it is in memory.
+ * `projectDbPath` names the file of a project's own storage; without it, it is in memory. `key` gives Studio's own secrets
+ * by name instead of fresh ones, for a run that opens its files again.
  */
-export function createNodeStudioEnv(options: { rootSecret: string; studioDbPath?: string; projectDbPath?: (name: string) => string; environment?: string }): {
+export function createNodeStudioEnv(options: {
+  rootSecret: string;
+  studioDbPath?: string;
+  projectDbPath?: (name: string) => string;
+  environment?: string;
+  key?: (name: string) => string;
+}): {
   env: StudioApiEnv;
   close(): void;
 } {
   const studioDb = createNodeSqliteD1(options.studioDbPath);
-  const key = () => randomBytes(32).toString("hex");
+  const key = options.key ?? (() => randomBytes(32).toString("hex"));
   let env!: StudioApiEnv;
   const durableObjects = createNodeDurableObjectNamespace(() => env, options.projectDbPath);
   const sandboxes = createNodeSandboxDurableObjectNamespace();
@@ -174,10 +181,10 @@ export function createNodeStudioEnv(options: { rootSecret: string; studioDbPath?
     STUDIO_DB: studioDb,
     BLUEPRINT_DO: durableObjects.namespace,
     SANDBOX_DO: sandboxes.namespace,
-    BETTER_AUTH_SECRET: key(),
-    PX_VAULT_KEY: key(),
-    PX_CONN_KEY: key(),
-    PX_TOKEN_KEK: key(),
+    BETTER_AUTH_SECRET: key("BETTER_AUTH_SECRET"),
+    PX_VAULT_KEY: key("PX_VAULT_KEY"),
+    PX_CONN_KEY: key("PX_CONN_KEY"),
+    PX_TOKEN_KEK: key("PX_TOKEN_KEK"),
     PX_TOKEN_KEK_VERSION: "1",
     PX_TELEMETRY_SECRET: options.rootSecret,
     ...(options.environment ? { PX_ENVIRONMENT: options.environment } : {}),
