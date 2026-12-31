@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { applyMigration, type D1Like } from "@tangebricks/sdk";
 import m0001 from "../migrations/0001_marketplace_splits.sql?raw";
 import m0002 from "../migrations/0002_payout_ledger.sql?raw";
+import m0003 from "../migrations/0003_key_owner.sql?raw";
 import { MarketplaceSplitsService, createMarketplaceSplitsRoutes } from "../src/index.ts";
 
 // Issue #154: the money rules of payouts, in workerd with real D1.
@@ -55,6 +56,7 @@ beforeEach(async () => {
   await drop();
   await applyMigration(db, m0001);
   await applyMigration(db, m0002);
+  await applyMigration(db, m0003);
 });
 
 describe("payouts under concurrency", () => {
@@ -282,6 +284,7 @@ describe("migration 0002 on a database written by 1.0.0", () => {
     await paid("y6", "partial", 250, "eur", "failed");
 
     await applyMigration(db, m0002);
+    await applyMigration(db, m0003);
 
     const opened = (await db.prepare("SELECT vendor_id, currency, available_cents FROM split_balances ORDER BY vendor_id, currency").all()).results;
     expect(opened).toEqual([
@@ -308,6 +311,7 @@ describe("migration 0002 on a database written by 1.0.0", () => {
     const mark = () => db.prepare("UPDATE split_transactions SET status = 'paid_out' WHERE workspace_id = ? AND id = 't1'").bind(WS).run();
     await mark();
     await applyMigration(db, m0002);
+    await applyMigration(db, m0003);
 
     // What the old Worker sends next: more marks, or the payout row, its last statement.
     await expect(mark()).rejects.toThrow(/no such column/);

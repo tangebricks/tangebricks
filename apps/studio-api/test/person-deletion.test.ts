@@ -488,6 +488,27 @@ describe("something about somebody else that was under way", () => {
     }
   });
 
+  // Story 14.15: the same when its maker is only removed from the organization. Before the token is stored, before its entry
+  // in the log, which the removal finds it by, and after the check at its start.
+  test("a token for a colleague is refused when its maker is removed meanwhile", async () => {
+    for (const moment of [/SELECT org_id FROM projects WHERE project_id/, /INSERT INTO studio_mcp_tokens/, /INSERT INTO studio_audit_logs/]) {
+      const [maker, friend] = [await person("removed-maker"), await person("removed-friend")];
+      const team = await organization(friend);
+      await join(friend, team.id, maker, "admin");
+      const colleague = await person("removed-colleague");
+      await join(friend, team.id, colleague, "builder");
+      const made = await maker.send(
+        "POST",
+        `/api/orgs/${team.id}/mcp-tokens`,
+        { projectId: team.project, clientName: "Agent", scopes: ["read"], userId: colleague.id },
+        before(moment, async () => expect((await friend.send("DELETE", `/api/orgs/${team.id}/members/${maker.id}`)).status).toBe(200)),
+      );
+      expect(codeOf(made), String(moment)).toEqual([403, "FORBIDDEN_ORG"]);
+      expect(made.body, String(moment)).not.toHaveProperty("token");
+      expect(await one("SELECT COUNT(*) AS n FROM studio_mcp_tokens WHERE org_id = ? AND revoked_at IS NULL", team.id)).toEqual({ n: 0 });
+    }
+  });
+
   test("an invitation to them leaves no address in the log", async () => {
     const [leaver, friend] = [await person("asked"), await person("asks")];
     const team = await organization(friend);

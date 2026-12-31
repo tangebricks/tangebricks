@@ -107,6 +107,8 @@ export interface ChargeActionInput {
   /** A whole number of units, 1 to 10000. Default 1. */
   quantity?: number;
   idempotencyKey: string;
+  /** The key answers only the user who used it first (`userId`); for anybody else it is a reused key. */
+  onlyOwnRetry?: boolean;
   reason?: string;
   defaults?: ReadonlyMap<string, number>;
 }
@@ -130,10 +132,13 @@ export async function chargeAction(db: D1Like, workspaceId: string, input: Charg
   // The row already under this key: the same charge (a deduction recorded with this action and quantity) answers as a
   // duplicate; anything else is a reused key and takes nothing.
   const earlier = async (): Promise<ChargeActionResult | null> => {
-    const row = await scoped(db, workspaceId).first<{ type: string; amount_milli: number; metadata: string | null }>("credit_ledger", "idempotency_key = ?", [
-      idempotencyKey,
-    ]);
+    const row = await scoped(db, workspaceId).first<{ type: string; user_id: string; amount_milli: number; metadata: string | null }>(
+      "credit_ledger",
+      "idempotency_key = ?",
+      [idempotencyKey],
+    );
     if (!row) return null;
+    if (input.onlyOwnRetry && row.user_id !== userId) return { ok: false, code: "IDEMPOTENCY_KEY_REUSED" };
     let parsed: unknown = null;
     try {
       parsed = JSON.parse(row.metadata ?? "null");

@@ -1,8 +1,10 @@
 // Story 14.48: where a stored key may be used: at the runtime, for a project's own APIs and for apps of the catalog.
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
+import { applyMigration } from "@tangebricks/sdk";
 import type { ConnectionUse, D1Like } from "@tangebricks/sdk";
 import { ensurePxConnectionsTable, fitsAddress, resolveCaseAConnection, savedForApi, upsertSealedConnection, validateAndBuildTargetUrl } from "../src/index.ts";
+import { sealWorkspaceCredentialsWithAad } from "../src/connections.ts";
 import { continueFromPageUrl, initPaginationState, updatePaginationOnPage } from "../src/integration/pagination.ts";
 
 const db = (env as unknown as { DB: D1Like }).DB;
@@ -122,5 +124,81 @@ describe("the address a key is saved for", () => {
     expect(next("https://api.pets.example/v1/pets?page=2", true)).toBe(true);
     expect(() => next("https://api.pets.example/v2/pets", true)).toThrow("INTEGRATION_HOST_FORBIDDEN");
     expect(next("https://api.pets.example/v2/pets", false)).toBe(true);
+  });
+});
+
+// Story 14.15: a workspace's connection in a deployed app, with the integration-connections brick's own tables.
+describe("a workspace's connection", () => {
+  const sql = import.meta.glob("../../../bricks/integration-connections/migrations/*.sql", { query: "?raw", import: "default", eager: true }) as Record<
+    string,
+    string
+  >;
+  const migrations = Object.keys(sql).sort();
+  const shipped: ConnectionUse = { ...home, imported: false };
+  const migrate = async (files: string[]) => {
+    for (const file of files) await applyMigration(db, sql[file]!);
+  };
+  const connect = async (credentials: Record<string, unknown> = { accessToken: "workspace-token-01" }) =>
+    db
+      .prepare("INSERT INTO int_connections (id, workspace_id, provider, sealed_credentials, expires_at) VALUES ('c1', 'ws', 'pets', ?, ?)")
+      .bind(await sealWorkspaceCredentialsWithAad(credentials as never, "ws", KEY), (credentials.expiresAt as number) ?? null)
+      .run();
+  const use = (api?: ConnectionUse, app = "pets") =>
+    resolveCaseAConnection({ scope: "workspace", app }, { db, connKey: KEY, workspaceId: "ws", oauthFetcher, ...(api ? { use: api } : {}) });
+  const noted = () => db.prepare("SELECT saved_for FROM int_connections").first();
+  const works = { accessToken: "workspace-token-01" };
+
+  beforeEach(async () => {
+    for (const table of ["int_connections", "int_oauth_states"]) await db.prepare(`DROP TABLE IF EXISTS ${table}`).run();
+  });
+
+  it("made before the app was updated goes on working, and is then for the address the app has", async () => {
+    await migrate(migrations.slice(0, 1));
+    await connect();
+    await expect(use(home), "before the brick's migration").resolves.toMatchObject(works);
+    await migrate(migrations.slice(1));
+    expect(await noted()).toEqual({ saved_for: null });
+    await expect(use(home)).resolves.toMatchObject(works);
+    expect(await noted()).toEqual({ saved_for: saved });
+    await expect(use(home)).resolves.toMatchObject(works);
+    await expect(use(away)).rejects.toThrow(/^CONNECTION_ADDRESS_CHANGED.*api\.pets\.example\/v1.*connect the workspace's account again/);
+    await expect(use({ ...away, imported: false })).rejects.toThrow("CONNECTION_ADDRESS_CHANGED");
+  });
+
+  it("is not renewed for another address, and keeps its address when it is renewed", async () => {
+    await migrate(migrations);
+    await connect({ ...expired, tokenUrl: "https://login.pets.example/token" });
+    await db.prepare("UPDATE int_connections SET saved_for = ?").bind(saved).run();
+    await expect(use(away)).rejects.toThrow("CONNECTION_ADDRESS_CHANGED");
+    expect(asked).toEqual([]);
+    await expect(use(home)).resolves.toMatchObject({ accessToken: "renewed-token-0001" });
+    expect(await noted()).toEqual({ saved_for: saved });
+  });
+
+  it("of an app of the catalog follows the catalog", async () => {
+    await migrate(migrations);
+    await connect();
+    await expect(use(shipped)).resolves.toMatchObject(works);
+    expect(await noted()).toEqual({ saved_for: "catalog" });
+    await expect(use({ ...away, imported: false })).resolves.toMatchObject(works);
+    await expect(use(home)).rejects.toThrow("CONNECTION_ADDRESS_CHANGED");
+  });
+
+  it("used by a step of another API, or by a brick's own code, notes nothing", async () => {
+    await migrate(migrations);
+    await connect();
+    await expect(use({ ...away, app: "vets" })).resolves.toMatchObject(works);
+    await expect(use()).resolves.toMatchObject(works);
+    expect(await noted()).toEqual({ saved_for: null });
+  });
+
+  it("is still used when the address can't be noted, which the next use does", async () => {
+    await migrate(migrations);
+    await connect();
+    await db.prepare("CREATE TRIGGER stuck BEFORE UPDATE ON int_connections BEGIN SELECT RAISE(ABORT, 'busy'); END").run();
+    await expect(use(home)).resolves.toMatchObject(works);
+    await db.prepare("DROP TRIGGER stuck").run();
+    await use(home);
+    expect(await noted()).toEqual({ saved_for: saved });
   });
 });

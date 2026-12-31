@@ -1,6 +1,6 @@
 import type { ConnectionLookupSelector, ConnectionUse, D1Like, D1Statement } from "@tangebricks/sdk";
 import { collectSecretStringsFromValue, insertStructuredLog } from "@tangebricks/telemetry";
-import { addressText, requireSavedFor } from "./saved-address.ts";
+import { addressText, requireSavedFor, requireWorkspaceSavedFor } from "./saved-address.ts";
 
 const OAUTH_REFRESH_BUFFER_MS = 60_000;
 const REFRESH_LOCK_DURATION_MS = 15_000;
@@ -698,6 +698,8 @@ interface IntConnectionD1Row {
   refresh_lock_until: number | null;
   created_at: string;
   updated_at: string;
+  /** The address the credentials are for (saved-address.ts); missing without integration-connections 1.1.0. */
+  saved_for?: string | null;
 }
 
 /**
@@ -727,9 +729,8 @@ export async function resolveCaseBWorkspaceConnection(
   try {
     row = await db
       .prepare(
-        `SELECT id, workspace_id, provider, external_account_id, account_label,
-                sealed_credentials, scopes, status, expires_at, refresh_lock_until, created_at, updated_at
-         FROM int_connections
+        // All columns: an app that has not run the brick's migration 0002 yet has no `saved_for`.
+        `SELECT * FROM int_connections
          WHERE workspace_id = ? AND provider = ?
          LIMIT 1`,
       )
@@ -750,6 +751,8 @@ export async function resolveCaseBWorkspaceConnection(
   if (row.status === "revoked") {
     throw new Error(`CONNECTION_EXPIRED: Workspace connection for provider "${provider}" in workspace "${workspaceId}" has been revoked`);
   }
+
+  await requireWorkspaceSavedFor(db, row, options.use);
 
   // Unseal verifying AES-GCM AAD === workspaceId
   const decrypted = await unsealWorkspaceCredentialsWithAad(row.sealed_credentials, workspaceId, options.connKey);

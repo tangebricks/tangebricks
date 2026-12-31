@@ -17,10 +17,19 @@
 
 - `MarketplaceSplitsService.listPayouts(workspaceId, vendorId)` with a blank `vendorId` gives no payouts. Before, it gave
   everybody's. Leave the vendor id out to list all.
+- An idempotency key answers only the caller who used it. `POST /marketplace/splits` and `/marketplace/payouts` answer a retry by
+  the same person as before. The same key from another person is 409 `IDEMPOTENCY_KEY_REUSED`, also for the same request, and
+  records nothing.
+
+### Added
+
+- Migration `0003_key_owner.sql`: the column `key_owner` on `split_transactions` and `split_ledger`, a hash of the workspace, the key and
+  the caller. What was recorded before has none and answers a retry by anybody, as before.
+- `userId` on `MarketplaceSplitsService.processSplit` and `.requestPayout`, optional: whose key it is.
 
 ### Not changed
 
-- Setting terms, recording a split and paying out. No migration.
+- Setting terms, and who may record a split and pay out.
 
 ## 2.0.0 — atomic payouts, permissions and 404s (issue #154)
 

@@ -339,6 +339,7 @@ export function createWalletRoutes(options: WalletRoutesOptions): Hono<WalletEnv
         reason: body.data.reason,
         idempotencyKey,
         match: { op: "deduct" },
+        onlyOwnRetry: true,
       });
       if (result.ok) {
         await loggerFor(c, ctx.workspace.id)?.info("Credits deducted from wallet", {
@@ -460,6 +461,7 @@ export function createWalletRoutes(options: WalletRoutesOptions): Hono<WalletEnv
         action: body.data.action,
         quantity: body.data.quantity,
         idempotencyKey: body.data.idempotencyKey,
+        onlyOwnRetry: true,
         ...(body.data.reason ? { reason: body.data.reason } : {}),
         defaults: defaultCosts,
       });
@@ -523,6 +525,7 @@ export function createWalletRoutes(options: WalletRoutesOptions): Hono<WalletEnv
         userId: ctx.user.uid,
         amountMilli: body.data.amount,
         idempotencyKey: body.data.idempotencyKey,
+        onlyOwnRetry: true,
         ...(body.data.note ? { note: body.data.note } : {}),
       });
       if (result.ok) {

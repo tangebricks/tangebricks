@@ -5,6 +5,7 @@ import { applyMigration } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import m0001 from "../migrations/0001_marketplace_splits.sql?raw";
 import m0002 from "../migrations/0002_payout_ledger.sql?raw";
+import m0003 from "../migrations/0003_key_owner.sql?raw";
 import { MarketplaceSplitsService, createMarketplaceSplitsRoutes } from "../src/index.ts";
 import type { SplitsEnv } from "../src/middleware.ts";
 import { stubWorkspaceContext } from "../../multi-workspace/test/support/stub-workspace-context.ts";
@@ -21,6 +22,7 @@ async function resetDb(): Promise<void> {
   await db.prepare("DROP TABLE IF EXISTS split_contracts").run();
   await applyMigration(db, m0001);
   await applyMigration(db, m0002);
+  await applyMigration(db, m0003);
 }
 
 beforeEach(async () => {

@@ -18,8 +18,15 @@
 - A caller who may not transfer credits or set a price still gets 403: the code is now
   `FORBIDDEN_PERMISSION` with the `permission`, before it was `FORBIDDEN_ROLE` with `role` and `requiredRole`.
 
+- An idempotency key answers only the caller who used it. `POST /wallet/deduct`, `/wallet/charge` and `/wallet/transfer` answer a
+  retry by the same person as before. The same key from another member is 409 `IDEMPOTENCY_KEY_REUSED`, also for the same amount,
+  and takes nothing. If several people of a workspace send one key on purpose, treat this 409 as "somebody did it already".
+  An API key counts as the person it acts for.
+
 ### Added
 
+- `onlyOwnRetry` on `createWallet(...).deduct`, `.transfer` and `chargeAction`: the same rule for your own code. Without it a retry is
+  matched as before, whoever makes it (`walletCharger` and the workflow node do not set it).
 - The permissions `credits.spend` (`POST /wallet/deduct` and `/wallet/charge`) and `topups.create`
   (`POST /payments/create-order`) for every member, and `credits.transfer` and `costs.manage`, which owners and
   admins have. An API key still never transfers credits.
@@ -29,7 +36,7 @@
 ### Not changed
 
 - Every member sees the balance (`GET /wallet`) and the prices (`GET /wallet/costs`).
-- Amounts, idempotency keys, limits and payment checks.
+- Amounts, limits and payment checks.
 
 ## 2.1.2 — the balance read retries a temporary D1 error (story 4.29)
 

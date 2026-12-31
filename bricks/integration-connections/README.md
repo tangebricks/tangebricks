@@ -23,6 +23,13 @@ When initiating an OAuth connect flow (`startWorkspaceOAuthConnect` / `GET /api/
    - No mock or fallback URLs (such as `https://{slug}.example.com/...`) are ever generated.
    - No OAuth state token or database record is written when an unknown provider is requested.
 
+## The address a connection is for
+
+`int_connections.saved_for` holds the address of the API that a workspace's credentials are used for. The first workflow step of the
+API with the provider's name writes it. When that API is at another address later, its steps fail with `CONNECTION_ADDRESS_CHANGED` and
+send nothing; an owner or admin of the workspace connects again to allow it. An app of the shipped catalog is noted as `catalog` and may
+move. A step that names another provider's connection, such as one sign-in used by several APIs, is not checked.
+
 ## Unmanifested Providers (Notion, Linear, HubSpot, etc.)
 
 Integrations that do not currently have a manifest in `integrations/` (such as Notion, Linear, or HubSpot) are not available out-of-the-box. To enable end-user OAuth for these providers, operators must either:

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.0 — a connection is used only for the address it is for (story 14.15)
+
+### Added
+
+- Migration `0002_saved_for.sql`: the column `int_connections.saved_for`. The first workflow step of the provider's own API that uses a
+  workspace's connection notes the API's address there. A later step of that API at another address fails with
+  `CONNECTION_ADDRESS_CHANGED`, and nothing is sent. Another address is another host, port or path, or an API with an extra allowed
+  host. Connecting the workspace again clears the note.
+- Existing connections keep working: their address is noted at the first use after the update. An app of the shipped catalog may move
+  with a new version of the catalog. A step that names another provider's connection uses it as before.
+- The runtime does the check, so upgrade `@tangebricks/runtime` with this brick (`upgrade` does both). In whichever order they
+  arrive, connections work.
+
 ## 1.0.2 — hono 4.13.26
 
 ### Security

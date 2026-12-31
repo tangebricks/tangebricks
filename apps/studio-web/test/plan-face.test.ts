@@ -3,6 +3,7 @@
 // data to confirm (story 11.4), and a finished deploy's steps. Nothing is assumed to pass: a check no answer carries is not made up.
 import { describe, expect, it } from "vitest";
 import type { CloudflareTokenMetadataSummary, DeployExecutionResponse, DeployPlanPayload } from "../src/api.ts";
+import { addTokenOptions } from "../src/pages/connected/connected-face.ts";
 import {
   deployedSteps,
   destructiveStep,
@@ -370,5 +371,25 @@ describe("deployedSteps", () => {
       { id: "1-d1_database", title: "Set up the database", sentence: "db: Already up to date.", state: "done" },
       { id: "2-worker_bundle", title: "Upload your app", sentence: "px-acme: Created.", state: "done", elapsedMs: 1200 },
     ]);
+  });
+});
+
+// Story 14.15: people who are neither owner nor admin get the account's neutral name, and no last characters.
+describe("a token whose last characters are not shown", () => {
+  const hidden = { accountName: "Account acct01", tokenLast4: "" };
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  const sentence = (overrides: Partial<CloudflareTokenMetadataSummary>) => tokenLine("tok_1", [token({ ...hidden, ...overrides })], now).sentence;
+  const failed = { at: "2026-12-10T11:58:00Z", ok: false, status: "active", isGlobalApiKey: false, missingPermissions: ["D1: Edit"] };
+
+  it("is still called a token, not a sign-in", () => {
+    expect(sentence({})).toBe("The Cloudflare token for Account acct01 works.");
+    expect(sentence({ signedIn: true })).toBe("The Cloudflare sign-in for Account acct01 works.");
+    expect(sentence({ status: "expired" })).toBe("The Cloudflare token for Account acct01 has expired. Connect a new one in Connections.");
+    expect(sentence({ lastCheck: failed } as never)).toContain("Connect a token with it in Connections.");
+    expect(sentence({ lastCheck: { ...failed, isGlobalApiKey: true } } as never)).toMatch(/^The Cloudflare key for Account acct01 is a Global API Key/);
+  });
+
+  it("is listed by its account alone", () => {
+    expect(addTokenOptions([token(hidden), token({ tokenRef: "tok_2" })]).map((option) => option.label)).toEqual(["Account acct01", "Acme (…4411)"]);
   });
 });

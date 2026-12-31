@@ -546,20 +546,57 @@ describe("a request that is being written while the new password comes", () => {
   });
 });
 
-it("reads no more than 32 MiB of a request before it asks who sends it", async () => {
-  const part = new Uint8Array(1024 * 1024);
-  let sent = 0;
-  const body = new ReadableStream<Uint8Array>({
-    pull(controller) {
-      sent += 1;
-      if (sent > 64) controller.close();
-      else controller.enqueue(part);
-    },
+describe("a request with a large body", () => {
+  /** Sends up to `mib` MiB, one at a time, and counts what was taken. */
+  const upload = async (mib: number, headers: Record<string, string>, path = "/api/orgs") => {
+    const part = new Uint8Array(1024 * 1024).fill(32);
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent === mib) return controller.close();
+        sent += 1;
+        controller.enqueue(part);
+      },
+    });
+    const request = new Request(ORIGIN + path, { method: "POST", headers: { origin: ORIGIN, ...headers }, body, duplex: "half" } as RequestInit);
+    const res = await studioApp.fetch(request, STUDIO);
+    const answer = (await res.json().catch(() => null)) as { error?: { code?: string } } | null;
+    return { status: res.status, code: answer?.error?.code, sent };
+  };
+  const cookieOf = (browser: Browser) => [...browser.jar].map(([k, v]) => `${k}=${v}`).join("; ");
+
+  it("is read for 1 MiB when nobody known sends it", async () => {
+    const strangers: Array<Record<string, string>> = [
+      { cookie: "a=b" },
+      { cookie: "better-auth.session_token=made-up.sig" },
+      { authorization: "Bearer pxmcp_made_up" },
+    ];
+    for (const headers of strangers) {
+      const answer = await upload(64, headers);
+      expect([answer.status, answer.code], JSON.stringify(headers)).toEqual([401, "UNAUTHORIZED"]);
+      expect(answer.sent).toBeLessThan(5);
+    }
   });
-  const request = new Request(`${ORIGIN}/api/orgs`, { method: "POST", headers: { origin: ORIGIN, cookie: "a=b" }, body, duplex: "half" } as RequestInit);
-  const res = await studioApp.fetch(request, STUDIO);
-  expect([res.status, ((await res.json()) as { error: { code: string } }).error.code]).toEqual([413, "REQUEST_TOO_LARGE"]);
-  expect(sent).toBeLessThan(40);
+
+  it("is read for 32 MiB when somebody signed in sends it, and arrives whole below that", async () => {
+    const { browser } = await account();
+    const cookie = cookieOf(browser);
+    const tooMuch = await upload(64, { cookie });
+    expect([tooMuch.status, tooMuch.code]).toEqual([413, "REQUEST_TOO_LARGE"]);
+    expect(tooMuch.sent).toBeLessThan(40);
+    // The route reads it and finds no JSON: only spaces.
+    const read = await upload(3, { cookie, "content-type": "application/json" });
+    expect([read.status, read.sent]).toEqual([400, 3]);
+    const name = `Big ${crypto.randomUUID().slice(0, 8)}`;
+    const made = await browser.send("POST", "/api/orgs", { name, padding: "x".repeat(3 * 1024 * 1024) });
+    expect([made.status, made.json.name]).toEqual([201, name]);
+  });
+
+  it("goes to a webhook's own check, whatever its Authorization says", async () => {
+    const answer = await upload(3, { authorization: "Basic c29tZWJvZHk6ZWxzZQ==" }, "/api/projects/no-such-project/telemetry/webhook");
+    expect(answer.status).toBeGreaterThanOrEqual(400);
+    expect(answer.code).not.toBe("UNAUTHORIZED");
+  });
 });
 
 describe("changing the password", () => {

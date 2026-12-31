@@ -1,4 +1,4 @@
-import { scoped, type D1Like, type D1Statement } from "@tangebricks/sdk";
+import { scoped, sha256HexString, type D1Like, type D1Statement } from "@tangebricks/sdk";
 
 // Every change to a vendor's balance is one D1 batch, and no balance is read into JavaScript and written back. The rules
 // are constraints in migration 0002: CHECK (available_cents >= 0) refuses an overdraw, and UNIQUE (workspace_id,
@@ -67,6 +67,8 @@ export interface ProcessSplitInput {
   grossAmountCents: number;
   currency?: string | undefined;
   idempotencyKey: string;
+  /** Who asks: a key they used answers only them. Without it, the key is nobody's and answers whoever repeats the request. */
+  userId?: string | undefined;
 }
 
 export interface RequestPayoutInput {
@@ -75,6 +77,8 @@ export interface RequestPayoutInput {
   amountCents: number;
   currency?: string | undefined;
   idempotencyKey: string;
+  /** Who asks: a key they used answers only them. Without it, the key is nobody's and answers whoever repeats the request. */
+  userId?: string | undefined;
 }
 
 export interface SetContractInput {
@@ -98,6 +102,12 @@ const currencyOf = (currency = "usd") => currency.toLowerCase();
 function requireKey(key: string): void {
   if (typeof key !== "string" || key.length === 0 || key.length > 128) throw new RangeError("idempotencyKey must be 1 to 128 characters");
 }
+
+/** What `key_owner` (migration 0003) holds for a caller; null when none is named. */
+const keyOwner = async (workspaceId: string, key: string, userId: string | undefined) =>
+  userId ? await sha256HexString(JSON.stringify([workspaceId, key, userId])) : null;
+/** Whether a caller may get what was recorded under a key. A row without an owner answers everybody. */
+const ownsKey = (recorded: string | null, owner: string | null) => recorded === null || recorded === owner;
 
 const KEY_REUSED = { ok: false, code: "IDEMPOTENCY_KEY_REUSED", error: "This idempotency key was used for a different request" } as const;
 
@@ -210,6 +220,7 @@ export class MarketplaceSplitsService {
     const orderId = input.orderId.trim();
     const currency = currencyOf(input.currency);
     const contract = await this.getVendorContract(workspaceId, vendorId);
+    const owner = await keyOwner(workspaceId, idempotencyKey, input.userId);
 
     const platformFeeCents = Math.round(grossAmountCents * (contract.platform_fee_percent / 100));
     const now = new Date();
@@ -218,8 +229,8 @@ export class MarketplaceSplitsService {
 
     const insert = this.db
       .prepare(
-        `INSERT INTO split_transactions (id, workspace_id, vendor_id, order_id, gross_amount_cents, platform_fee_cents, vendor_amount_cents, currency, escrow_state, available_at, created_at, idempotency_key)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'in_escrow', ?, ?, ?)`,
+        `INSERT INTO split_transactions (id, workspace_id, vendor_id, order_id, gross_amount_cents, platform_fee_cents, vendor_amount_cents, currency, escrow_state, available_at, created_at, idempotency_key, key_owner)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'in_escrow', ?, ?, ?, ?)`,
       )
       .bind(
         newId("stx"),
@@ -233,6 +244,7 @@ export class MarketplaceSplitsService {
         availableAt,
         nowIso,
         idempotencyKey,
+        owner,
       );
 
     let duplicate = false;
@@ -243,11 +255,13 @@ export class MarketplaceSplitsService {
       duplicate = true;
     }
 
-    const transaction = await scoped(this.db, workspaceId)
-      .raw(`SELECT ${TRANSACTION_COLUMNS} FROM split_transactions WHERE workspace_id = ? AND idempotency_key = ?`, [workspaceId, idempotencyKey])
-      .first<SplitTransaction>();
-    if (!transaction) throw new Error("the recorded split was not found");
+    const row = await scoped(this.db, workspaceId)
+      .raw(`SELECT ${TRANSACTION_COLUMNS}, key_owner FROM split_transactions WHERE workspace_id = ? AND idempotency_key = ?`, [workspaceId, idempotencyKey])
+      .first<SplitTransaction & { key_owner: string | null }>();
+    if (!row) throw new Error("the recorded split was not found");
+    const { key_owner: recorded, ...transaction } = row;
     const same =
+      ownsKey(recorded, owner) &&
       transaction.vendor_id === vendorId &&
       transaction.order_id === orderId &&
       transaction.gross_amount_cents === grossAmountCents &&
@@ -285,10 +299,18 @@ export class MarketplaceSplitsService {
   }
 
   /** The payout already made under `key`, a refusal when the key was used for a different one, or null when it is free. */
-  private async earlierPayout(workspaceId: string, vendorId: string, amountCents: number, currency: string, key: string): Promise<PayoutResult | null> {
+  private async earlierPayout(
+    workspaceId: string,
+    vendorId: string,
+    amountCents: number,
+    currency: string,
+    key: string,
+    owner: string | null,
+  ): Promise<PayoutResult | null> {
     const db = scoped(this.db, workspaceId);
-    const entry = await db.first<{ payout_id: string }>("split_ledger", "idempotency_key = ?", [`payout:${key}`]);
+    const entry = await db.first<{ payout_id: string; key_owner: string | null }>("split_ledger", "idempotency_key = ?", [`payout:${key}`]);
     if (!entry) return null;
+    if (!ownsKey(entry.key_owner, owner)) return KEY_REUSED;
     const payout = await this.payoutById(workspaceId, entry.payout_id);
     if (!payout || payout.vendor_id !== vendorId || payout.amount_cents !== amountCents || payout.currency !== currency) return KEY_REUSED;
     return { ok: true, payout, duplicate: true };
@@ -306,7 +328,8 @@ export class MarketplaceSplitsService {
 
     if (!(await this.vendorExists(workspaceId, vendorId))) return { ok: false, code: "VENDOR_NOT_FOUND", error: "Vendor not found" };
     // First, so a retry is answered from its own payout even when the balance no longer covers it.
-    const earlier = await this.earlierPayout(workspaceId, vendorId, amountCents, currency, idempotencyKey);
+    const owner = await keyOwner(workspaceId, idempotencyKey, input.userId);
+    const earlier = await this.earlierPayout(workspaceId, vendorId, amountCents, currency, idempotencyKey, owner);
     if (earlier) return earlier;
 
     const contract = await this.getVendorContract(workspaceId, vendorId);
@@ -331,16 +354,16 @@ export class MarketplaceSplitsService {
           .bind(payoutId, amountCents, contract.payout_method, nowIso, nowIso, ...scope),
         this.db
           .prepare(
-            `INSERT INTO split_ledger (id, workspace_id, vendor_id, currency, type, amount_cents, balance_after_cents, payout_id, idempotency_key, created_at)
-             SELECT ?, workspace_id, vendor_id, currency, 'payout', ?, available_cents, ?, ?, ? ${balanceRow}`,
+            `INSERT INTO split_ledger (id, workspace_id, vendor_id, currency, type, amount_cents, balance_after_cents, payout_id, idempotency_key, created_at, key_owner)
+             SELECT ?, workspace_id, vendor_id, currency, 'payout', ?, available_cents, ?, ?, ?, ? ${balanceRow}`,
           )
-          .bind(newId("sled"), -amountCents, payoutId, `payout:${idempotencyKey}`, nowIso, ...scope),
+          .bind(newId("sled"), -amountCents, payoutId, `payout:${idempotencyKey}`, nowIso, owner, ...scope),
       ]);
       if (debit!.meta.changes === 0) return this.insufficient(workspaceId, vendorId, amountCents, currency);
     } catch (error) {
       if (!isOverdraw(error) && !isDuplicatePayout(error)) throw error;
       // The balance is checked before the key, so an overdraw may hide a retry whose first attempt just committed.
-      const raced = await this.earlierPayout(workspaceId, vendorId, amountCents, currency, idempotencyKey);
+      const raced = await this.earlierPayout(workspaceId, vendorId, amountCents, currency, idempotencyKey, owner);
       if (raced) return raced;
       if (!isOverdraw(error)) throw error;
       return this.insufficient(workspaceId, vendorId, amountCents, currency);

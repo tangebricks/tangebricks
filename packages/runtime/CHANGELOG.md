@@ -21,6 +21,10 @@
 - A refresh that a provider answers with an `error` and HTTP 200 is a failed one. Before, the old token was kept as if renewed.
 - Runs share a refresh under way only when they read the same stored credential, not only the same project and reference.
 
+- A workspace's connection (`int_connections`) keeps the address of the API it is for, when integration-connections 1.1.0 is in the app.
+  The provider's own API notes it at its first use; at another address the step fails with `CONNECTION_ADDRESS_CHANGED`. Without the
+  brick's new column nothing is checked.
+
 ## Story 4.2 — built tarball
 
 - The packed tarball carries `dist/` (JavaScript and `.d.ts`, built by `pnpm pack`'s `prepack`) and its `exports`

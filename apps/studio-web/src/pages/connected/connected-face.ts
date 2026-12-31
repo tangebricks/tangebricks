@@ -61,8 +61,9 @@ function isAnalyticsOnlyToken(token: { scopes: string[] }): boolean {
   return token.scopes.includes("analytics:read") && token.scopes.every((scope) => scope.startsWith("analytics:"));
 }
 
-/** The account, and how it is connected: the token's last characters, or signed in (which has none). */
+/** The account, and how it is connected: the token's last characters if this person may see them, or signed in (which has none). */
 function tokenName(token: CloudflareTokenMetadataSummary): string {
+  if (!token.signedIn && !token.tokenLast4) return token.accountName;
   return `${token.accountName} (${token.signedIn ? CLOUDFLARE_SIGN_IN_COPY.signedInShort : `…${token.tokenLast4}`})`;
 }
 

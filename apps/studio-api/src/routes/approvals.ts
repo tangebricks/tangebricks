@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import { decideApprovalRequest, listApprovalRequests, sessionReviewerRefusal } from "../approvals.ts";
 import type { ApprovalStatus } from "../approvals.ts";
+import { accountAsSeen, seesPrivateDetails } from "../audit-details.ts";
 import { authorizeProjectAccess, canMutateProject, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { inboxTargetOf } from "../inbox-events.ts";
@@ -31,7 +32,8 @@ export function createApprovalRoutes() {
     const allowedStatuses: readonly ApprovalStatus[] = ["pending", "approved", "rejected", "consumed", "expired"];
     const status = allowedStatuses.find((s) => s === statusParam);
     const approvals = await listApprovalRequests(c.env.STUDIO_DB, authz.orgId, project, status);
-    return c.json({ project, approvals }, 200);
+    const details = seesPrivateDetails(resolved.caller, authz.role);
+    return c.json({ project, approvals: approvals.map((approval) => ({ ...approval, summary: accountAsSeen(approval.summary, details) })) }, 200);
   });
 
   const handleApprovalDecision =
@@ -113,7 +115,8 @@ export function createApprovalRoutes() {
       if (!decided.ok) {
         return Response.json(decided.body, { status: decided.status });
       }
-      return Response.json({ project, approval: decided.approval, ...recorded }, { status: 200 });
+      const summary = accountAsSeen(decided.approval.summary, seesPrivateDetails(caller, authz.role));
+      return Response.json({ project, approval: { ...decided.approval, summary }, ...recorded }, { status: 200 });
     };
 
   router.post("/api/projects/:project/approvals/:approvalId/approve", handleApprovalDecision("approved"));

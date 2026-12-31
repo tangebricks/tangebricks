@@ -1161,7 +1161,7 @@ export interface CloudflareTokenMetadataSummary {
   orgId: string;
   accountId: string;
   accountName: string;
-  /** Empty for an account connected by signing in at Cloudflare. */
+  /** Empty for an account connected by signing in at Cloudflare, and for people who are neither owner nor admin. */
   tokenLast4: string;
   /** Story 16.6: connected by signing in at Cloudflare, not with a pasted token. */
   signedIn?: true;

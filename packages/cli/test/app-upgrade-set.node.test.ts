@@ -199,7 +199,11 @@ describe("what the wiring needs besides its lines", () => {
 
   test("an app that moves to multi-workspace 3.0.0 gets the privacy export without the invites' token (story 14.47)", () => {
     const now = installed["multi-workspace"]!;
-    const older = { ...now, manifest: { ...now.manifest, version: "2.2.0" } };
+    // As released: 2.x says nothing about the token.
+    const { exportOmit, ...invites } = now.manifest.privacy!.tables.mw_invites!;
+    expect(exportOmit?.map(({ column }) => column)).toEqual(["token"]);
+    const privacy = { ...now.manifest.privacy, tables: { ...now.manifest.privacy!.tables, mw_invites: invites } };
+    const older = { ...now, manifest: { ...now.manifest, version: "2.2.0", privacy } };
     const before = assemble({ project: "small", identity: "stub", bricks: ids }, { ...catalog, bricks: { ...catalog.bricks, "multi-workspace": older } });
     if (!before.ok) throw new Error(before.errors.join("\n"));
     expect(before.files[PRIVACY]).not.toContain("PRIVACY_EXPORT_OMITTED");

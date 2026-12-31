@@ -93,6 +93,7 @@ import { createClosedGate } from "./closed.ts";
 import { createHealthRoutes } from "./routes/health.ts";
 import { createLogRoutes } from "./routes/logs.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
+import { accountAsSeen, seesPrivateDetails } from "./audit-details.ts";
 import { waitForWholeBody } from "./whole-body.ts";
 import { createSignUpRoutes } from "./routes/sign-up.ts";
 import { createProjectListRoutes } from "./routes/project-list.ts";
@@ -941,7 +942,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
   app.route("/", createHealthzRoutes()); // before everything that needs a session or the tables
 
-  app.use("*", waitForWholeBody);
+  app.use("*", waitForWholeBody(STUDIO_SIGNED_INGRESS_PATHS));
   app.use("*", oneSchemaCheckPerRequest);
   app.use("*", auditAddressCodes);
 
@@ -1442,13 +1443,14 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     });
     const tokens = await listOrgDeployTokens(db, orgId);
     const activeToken = tokens.find((t) => isUsableDeployToken(t)) ?? null;
+    const details = seesPrivateDetails(resolved.caller, authz.role);
 
     return c.json(
       {
         orgId,
-        activeToken,
-        tokens,
-        environments,
+        activeToken: accountAsSeen(activeToken, details),
+        tokens: tokens.map((token) => accountAsSeen(token, details)),
+        environments: environments.map((environment) => accountAsSeen(environment, details)),
       },
       200,
     );
@@ -1495,14 +1497,15 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const sandbox = await loadProjectSandboxSummary(db, project, () => studioSandboxPlatformFor(c.env, project));
+    const details = seesPrivateDetails(resolved.caller, authz.role);
 
     return c.json(
       {
         project,
         orgId: authz.orgId,
         currentRevision: current.revision,
-        activeToken,
-        environments: enrichedEnvironments,
+        activeToken: accountAsSeen(activeToken, details),
+        environments: enrichedEnvironments.map((environment) => accountAsSeen(environment, details)),
         ...saved.repair,
         sandbox,
       },
@@ -1707,8 +1710,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         assembleCount: ctx.assembleCount,
         liveWithoutRedeploy: ctx.plan.action === "hot_apply_graphs",
         identity: ctx.current.state.identity,
-        preflight: ctx.preflight,
-        environment: ctx.envRecord,
+        preflight: { ...ctx.preflight, tokenPermissions: accountAsSeen(ctx.preflight.tokenPermissions, seesPrivateDetails(resolved.caller, authz.role)) },
+        environment: accountAsSeen(ctx.envRecord, seesPrivateDetails(resolved.caller, authz.role)),
         // Story 6.1: what the deployed lock could move to under this Studio's catalog ("upgrade available").
         upgrades: upgradeSummary(
           {
@@ -3714,7 +3717,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         orgId: authz.orgId,
         envName,
         driftReport: enriched.driftReport,
-        environment: enriched,
+        environment: accountAsSeen(enriched, seesPrivateDetails(resolved.caller, authz.role)),
       },
       200,
     );

@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "1795ae1bc1ae879929a26f0a340baca51fbe30aeda33f28576a46142ae95d3ce",
+  "catalogVersion": "ff3fe3ac28ab6b64a546ca21b0b0a71a04b7702c0e2bc1374616154f73951c32",
   "bricks": {
     "agent-sandbox": {
       "manifestVersion": 2,
@@ -2776,7 +2776,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "integration-connections",
-      "version": "1.0.2",
+      "version": "1.1.0",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -2786,7 +2786,8 @@
         "workspace-context"
       ],
       "migrations": [
-        "migrations/0001_integration_connections.sql"
+        "migrations/0001_integration_connections.sql",
+        "migrations/0002_saved_for.sql"
       ],
       "routePrefixes": [
         "integrations",
@@ -3281,7 +3282,8 @@
       ],
       "migrations": [
         "migrations/0001_marketplace_splits.sql",
-        "migrations/0002_payout_ledger.sql"
+        "migrations/0002_payout_ledger.sql",
+        "migrations/0003_key_owner.sql"
       ],
       "routePrefixes": [
         "marketplace"
@@ -3830,7 +3832,13 @@
           "mw_invites": {
             "subject": "workspace",
             "erase": "delete",
-            "export": true
+            "export": true,
+            "exportOmit": [
+              {
+                "column": "token",
+                "reason": "The invite itself, only for the person it was sent to"
+              }
+            ]
           }
         }
       },
