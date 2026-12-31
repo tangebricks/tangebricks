@@ -362,6 +362,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   route encrypts them again with the new one, and says when the old one can go. `PX_TELEMETRY_SECRET_OLD` keeps the reports of
   deployed apps coming until each is deployed again. The docs also say what to do when a key leaked. A Studio without a second
   key works as before.
+- **What to do when something goes wrong with a Studio you run for others** ([docs](docs/bad-days.md)). A guide with the steps in
+  order, and what it needs: `PX_STUDIO_CLOSED` closes Studio for everybody but its operators; after its database was put back to an
+  earlier moment, one operator request takes access away again from everybody who had lost it since; and a check says what no
+  longer fits together, without changing anything. A Studio without the setting works as before.
 - **Sign-up controls for a Studio you run for other people** ([docs](docs/sign-up-controls.md)). Settings for invite-only sign-up with
   a waiting list, a confirmed email address, and a Turnstile bot check; operator routes to invite people, and to stop new
   accounts or new sandboxes and deploys at once. `PX_STUDIO_LIMITS` limits how many organizations, projects, sandboxes, sandbox
