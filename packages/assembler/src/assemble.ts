@@ -1473,24 +1473,18 @@ function renderEntry(
     if (schedules.length > 0) {
       footerLines.push(
         "",
-        "async function scheduled(controller: { scheduledTime?: number; cron?: string }, env: { DB: D1Like; PX_RUN_RETENTION_DAYS?: number | string; [key: string]: unknown }, ctx?: unknown): Promise<void> {",
-        "  const nowMs = controller?.scheduledTime ?? Date.now();",
-        "  const nowIso = new Date(nowMs).toISOString();",
-        "  const retentionDays = Math.max(7, Math.floor(Number(env.PX_RUN_RETENTION_DAYS ?? 14) || 14));",
-        "  const cutoffIso = new Date(nowMs - retentionDays * 86_400_000).toISOString();",
-        "  const db = env.DB as { prepare: (sql: string) => { bind: (...args: unknown[]) => { all: <T>() => Promise<{ results: T[] }>; run?: () => Promise<unknown> } } };",
-        '  await db.prepare("DELETE FROM px_step_events WHERE created_at < ? OR run_id IN (SELECT run_id FROM px_runs WHERE started_at < ?)").bind(cutoffIso, cutoffIso).run?.().catch(() => {});',
-        '  await db.prepare("DELETE FROM px_runs WHERE started_at < ?").bind(cutoffIso).run?.().catch(() => {});',
-        '  const dueCandidates = (await db.prepare("SELECT id, workspace_id, brick_id, schedule_id, cron_expression, payload_json, next_run_at FROM px_schedules WHERE active = 1 AND datetime(next_run_at) <= datetime(?)").bind(nowIso).all<{ id: string; workspace_id: string; brick_id: string; schedule_id: string; cron_expression: string; payload_json: string; next_run_at: string }>()).results;',
-        "  const dueRows: typeof dueCandidates = [];",
-        "  for (const row of dueCandidates) {",
-        "    const claimed = (await db.prepare(\"UPDATE px_schedules SET next_run_at = datetime(?, '+1 minute'), last_run_at = ? WHERE id = ? AND next_run_at = ? AND active = 1 RETURNING id\").bind(nowIso, nowIso, row.id, row.next_run_at).all<{ id: string }>().catch(() => ({ results: [] }))).results;",
-        "    if (claimed && claimed.length > 0) dueRows.push(row);",
-        "  }",
+        "async function scheduled(controller: AppScheduleController, env: AppScheduleEnv, ctx?: unknown): Promise<void> {",
+        "  await runAppSchedules({",
+        "    controller,",
+        "    env,",
+        "    ctx,",
+        "    jobs: [",
         ...schedules.map(
           (s, i) =>
-            `  await ${s.handler}({ controller, env, ctx, dueRows: dueRows.filter((r) => r.brick_id === ${JSON.stringify(s.brickId)})${scheduleOptions[i]!.length > 0 ? `, options: { ${scheduleOptions[i]!.join(", ")} }` : ""} });`,
+            `      { brickId: ${JSON.stringify(s.brickId)}, id: ${JSON.stringify(s.id)}, run: (input) => ${s.handler}(${scheduleOptions[i]!.length > 0 ? `{ ...input, options: { ${scheduleOptions[i]!.join(", ")} } }` : "input"}) },`,
         ),
+        "    ],",
+        "  });",
         "}",
       );
     }
@@ -1521,13 +1515,14 @@ function renderEntry(
     [
       "// Assembled by @tangebricks/assembler. Do not edit: change the blueprint and assemble again.",
       'import { Hono } from "hono";',
-      `import { ${mcp ? "createAppMcpHandler, " : ""}createHttpGuard, ${REQUEST_LOG_IMPORTS.join(", ")}${hasRateLimits ? ", rateLimit" : ""}${purgeEntities ? ", tableName" : ""}${mcp?.entityTools ? ", withEntityTools" : ""} } from "@tangebricks/sdk";`,
+      `import { ${mcp ? "createAppMcpHandler, " : ""}createHttpGuard, ${REQUEST_LOG_IMPORTS.join(", ")}${hasRateLimits ? ", rateLimit" : ""}${schedules.length > 0 ? ", runAppSchedules" : ""}${purgeEntities ? ", tableName" : ""}${mcp?.entityTools ? ", withEntityTools" : ""} } from "@tangebricks/sdk";`,
       ...importLines,
       ...(identityGuard ? [] : ['import { stubIdentity } from "./identity.stub.ts";']),
       ...(needsEntities ? ['import entities from "./entities.json";'] : []),
       ...(needsPrivacy ? ['import { eraseTenant, exportTenant } from "./privacy.generated.ts";'] : []),
-      // The D1 binding's type: the workspace-data purge and the scheduled and queue handlers take it.
-      ...(needsWorkspaceData || hasTriggers ? ['import type { D1Like } from "@tangebricks/sdk";'] : []),
+      // The D1 binding's type: the workspace-data purge and the queue handler take it.
+      ...(needsWorkspaceData || queues.length > 0 ? ['import type { D1Like } from "@tangebricks/sdk";'] : []),
+      ...(schedules.length > 0 ? ['import type { AppScheduleController, AppScheduleEnv } from "@tangebricks/sdk";'] : []),
       'import openapiSpec from "../openapi.json";',
       ...(mcp ? ['import mcpTools from "../mcp-tools.json";'] : []),
       "",

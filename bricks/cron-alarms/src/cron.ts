@@ -5,6 +5,8 @@ import { createPublicUrlFetch, isEgressForbiddenError, scoped, systemScope, type
  * can never fan out more than this, whatever its stored max_catch_up says.
  */
 export const MAX_CATCH_UP = 10;
+/** The most schedules one run moves on without running them. */
+export const MOVES_PER_RUN = 10;
 
 export interface ScheduleRecord {
   id: string;
@@ -64,41 +66,81 @@ export function validateCron(expression: string): boolean {
   return parts.every((p, idx) => patterns[idx]?.test(p) === true);
 }
 
-/**
- * Computes the next run date for a standard cron expression from a base date in UTC.
- */
-export function computeNextRun(expression: string, fromDate = new Date()): Date {
+/** The lowest and highest value of each field: minute, hour, day of month, month, day of week (0 is Sunday). */
+const FIELD_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [0, 59],
+  [0, 23],
+  [1, 31],
+  [1, 12],
+  [0, 6],
+];
+/** 29 February on a given weekday comes back within 40 years, also across a year like 2100 that has none. */
+const SEARCH_YEARS = 40;
+
+interface CronFields {
+  minute: ReadonlySet<number>;
+  hour: ReadonlySet<number>;
+  day: ReadonlySet<number>;
+  month: ReadonlySet<number>;
+  weekday: ReadonlySet<number>;
+  /** As in standard cron: when both day fields are restricted, a day that fits either of them counts. */
+  eitherDay: boolean;
+}
+
+function parseCron(expression: string): CronFields {
   if (!validateCron(expression)) throw new Error(`Invalid cron expression: ${expression}`);
-
   const parts = expression.trim().split(/\s+/);
-  const minPart = parts[0];
-  // validateCron above guarantees five fields; this only narrows the type.
-  if (minPart === undefined) throw new Error(`Invalid cron expression: ${expression}`);
+  const values = FIELD_RANGES.map(([min, max], i) => {
+    const part = parts[i]!;
+    const all = Array.from({ length: max - min + 1 }, (_, n) => min + n);
+    if (part === "*") return new Set(all);
+    if (part.startsWith("*/")) return new Set(all.filter((n) => (n - min) % Number(part.slice(2)) === 0));
+    const [from, to] = part.split("-").map(Number) as [number, number | undefined];
+    if (to === undefined) return new Set([from]);
+    // A range that ends before it starts goes round: 22-2 is 22, 23, 0, 1, 2.
+    return new Set(all.filter((n) => (from <= to ? n >= from && n <= to : n >= from || n <= to)));
+  });
+  const [minute, hour, day, month, weekday] = values as [Set<number>, Set<number>, Set<number>, Set<number>, Set<number>];
+  return { minute, hour, day, month, weekday, eitherDay: !parts[2]!.startsWith("*") && !parts[4]!.startsWith("*") };
+}
 
-  // Advance by 1 minute in UTC
-  const next = new Date(fromDate.getTime() + 60000);
+function dayFits(f: CronFields, at: Date): boolean {
+  if (!f.month.has(at.getUTCMonth() + 1)) return false;
+  const day = f.day.has(at.getUTCDate());
+  const weekday = f.weekday.has(at.getUTCDay());
+  return f.eitherDay ? day || weekday : day && weekday;
+}
+
+/** True when `at` is a minute the expression names, in UTC. */
+export function matchesCron(expression: string, at: Date): boolean {
+  const f = parseCron(expression);
+  return dayFits(f, at) && f.hour.has(at.getUTCHours()) && f.minute.has(at.getUTCMinutes());
+}
+
+/** The first minute after `fromDate` that a five-field cron expression names, in UTC; null when there is none (31 February). */
+export function nextRunOrNull(expression: string, fromDate = new Date()): Date | null {
+  const f = parseCron(expression);
+  const next = new Date(fromDate.getTime() + 60_000);
   next.setUTCSeconds(0, 0);
-
-  // If simple step interval (e.g. */5, */15, */1)
-  if (minPart.startsWith("*/")) {
-    const step = parseInt(minPart.substring(2), 10);
-    const remainder = next.getUTCMinutes() % step;
-    if (remainder !== 0) {
-      next.setUTCMinutes(next.getUTCMinutes() + (step - remainder));
-    }
-    return next;
+  const lastYear = next.getUTCFullYear() + SEARCH_YEARS;
+  while (next.getUTCFullYear() <= lastYear) {
+    if (!f.month.has(next.getUTCMonth() + 1)) {
+      next.setUTCMonth(next.getUTCMonth() + 1, 1);
+      next.setUTCHours(0, 0);
+    } else if (!dayFits(f, next)) {
+      next.setUTCDate(next.getUTCDate() + 1);
+      next.setUTCHours(0, 0);
+    } else if (!f.hour.has(next.getUTCHours())) next.setUTCHours(next.getUTCHours() + 1, 0);
+    else if (!f.minute.has(next.getUTCMinutes())) next.setUTCMinutes(next.getUTCMinutes() + 1);
+    else return next;
   }
+  return null;
+}
 
-  // Exact minute match (e.g. "0" or "30")
-  if (/^\d+$/.test(minPart)) {
-    const targetMin = parseInt(minPart, 10);
-    while (next.getUTCMinutes() !== targetMin) {
-      next.setUTCMinutes(next.getUTCMinutes() + 1);
-    }
-    return next;
-  }
-
-  // Default: next minute
+/** Computes the next run date for a five-field cron expression from a base date, in UTC. Throws when it never runs. */
+export function computeNextRun(expression: string, fromDate = new Date()): Date {
+  const next = nextRunOrNull(expression, fromDate);
+  if (!next) throw new Error(`The cron expression never runs: ${expression}`);
   return next;
 }
 
@@ -191,7 +233,8 @@ export class CronService {
       return { ok: false, error: `Workspace schedule limit (${this.maxSchedules}) reached`, code: 403 };
     }
 
-    const nextRun = computeNextRun(cron);
+    const nextRun = nextRunOrNull(cron);
+    if (!nextRun) return { ok: false, error: "This cron expression names a date that does not exist", code: 400 };
     const id = `cron_${crypto.randomUUID().replace(/-/g, "")}`;
     const now = new Date().toISOString();
     const catchUp = options.catchUp ?? "once";
@@ -478,10 +521,30 @@ export class CronService {
     return histRecord;
   }
 
+  /** Moves a schedule to `next` and runs nothing. One that has no next slot (31 February) is switched off. */
+  private async moveWithoutRunning(sched: DueRow, next: Date | null, nowIso: string): Promise<void> {
+    const to = next?.toISOString() ?? sched.next_run_at;
+    const active = next ? 1 : 0;
+    await this.db
+      .prepare("UPDATE cron_schedules SET next_run_at = ?, active = ? WHERE id = ? AND workspace_id = ? AND next_run_at = ? AND active = 1")
+      .bind(to, active, sched.id, sched.workspace_id, sched.next_run_at)
+      .run();
+    try {
+      await this.db
+        .prepare("UPDATE px_schedules SET next_run_at = ?, active = ?, last_run_at = ? WHERE id = ? AND workspace_id = ?")
+        .bind(to, active, nowIso, sched.id, sched.workspace_id)
+        .run();
+    } catch {
+      // Standalone unit tests may run without px_schedules.
+    }
+  }
+
   /**
-   * Triggers due schedules atomically, records execution history, and advances next_run_at.
+   * Triggers due schedules atomically, records execution history, and advances next_run_at. A slot before `firesFrom` (the
+   * app was not running its jobs then), and one that the expression does not name (cron-alarms 1 read only the minute), is
+   * not run: the schedule moves to its next slot, whatever its catch-up policy.
    */
-  async triggerDueSchedules(now = new Date(), allowedIds?: string[]): Promise<HistoryRecord[]> {
+  async triggerDueSchedules(now = new Date(), allowedIds?: string[], firesFrom?: string): Promise<HistoryRecord[]> {
     const sys = systemScope(this.db, "platform cron runner across all workspaces");
     const nowIso = now.toISOString();
 
@@ -513,12 +576,21 @@ export class CronService {
     }
 
     const history: HistoryRecord[] = [];
+    let moved = 0;
 
     for (const sched of candidates) {
       const policy = sched.catch_up ?? "once";
       // Rows written before the cap may hold more; they are clamped here.
       const maxCatchUp = Math.min(sched.max_catch_up ?? MAX_CATCH_UP, MAX_CATCH_UP);
       const scheduledTime = new Date(sched.next_run_at);
+      const next = nextRunOrNull(sched.cron_expression, now);
+
+      if (!next || (firesFrom !== undefined && scheduledTime.getTime() < Date.parse(firesFrom)) || !matchesCron(sched.cron_expression, scheduledTime)) {
+        // The rest stays due for the next run, a minute later: D1 allows a Worker on the Free plan 50 queries a run.
+        if (moved < MOVES_PER_RUN) await this.moveWithoutRunning(sched, next, nowIso);
+        moved += 1;
+        continue;
+      }
 
       // Check if this run is overdue (missed at least one whole interval)
       const nextSlotAfterDue = computeNextRun(sched.cron_expression, scheduledTime);
@@ -676,6 +748,8 @@ export interface ScheduledCronContext {
     payload_json: string;
     next_run_at: string;
   }>;
+  /** ISO time: a slot before it is not run (the app slept then). Given by the assembled app. */
+  firesFrom?: string;
 }
 
 export async function runScheduledCronAlarms(context: ScheduledCronContext): Promise<HistoryRecord[]> {
@@ -686,7 +760,8 @@ export async function runScheduledCronAlarms(context: ScheduledCronContext): Pro
     return service.triggerDueSchedules(
       now,
       context.dueRows.map((r) => r.schedule_id || r.id),
+      context.firesFrom,
     );
   }
-  return service.triggerDueSchedules(now);
+  return service.triggerDueSchedules(now, undefined, context.firesFrom);
 }

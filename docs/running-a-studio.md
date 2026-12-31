@@ -94,7 +94,7 @@ The same page has a switch for the input and output of steps in production, and 
 - A run whose step data was left out can't be run again from a later step. Run the whole workflow instead.
 - If the app that reports a run does not say whether it is preview or production, Studio treats it as production. Its logs then count as preview for how long they are kept. An app that Studio deploys says it from its next deploy on; another app says it with a variable `PX_ENV`.
 
-**These settings do not reach a deployed app.** It keeps its runs in its own database, in its owner's Cloudflare account, and Studio deletes nothing there. An app with scheduled jobs deletes its own runs after 14 days, or after the days in its variable `PX_RUN_RETENTION_DAYS` (7 or more). To leave step data and keys out there too, set `PX_CAPTURE_STEP_IO_IN_PROD` to `false`, with `PX_ENV` set to `production`, and `PX_ADDITIONAL_REDACT_KEYS` to the keys with commas between them.
+**These settings do not reach a deployed app.** It keeps its runs in its own database, in its owner's Cloudflare account, and Studio deletes nothing there. An app with scheduled jobs deletes its own runs after 14 days, or after the days in its variable `PX_RUN_RETENTION_DAYS` (7 or more), once they have ended. It does so once an hour, 250 step events at a time, because D1 on the Free plan writes 100,000 rows a day; an app with more than about 6,000 step events a day sets `PX_RUN_RETENTION_STEPS` higher (up to 5,000). An app without scheduled jobs deletes none. To leave step data and keys out there too, set `PX_CAPTURE_STEP_IO_IN_PROD` to `false`, with `PX_ENV` set to `production`, and `PX_ADDITIONAL_REDACT_KEYS` to the keys with commas between them.
 
 ## Is Studio up?
 

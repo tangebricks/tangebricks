@@ -3,6 +3,13 @@
 `@tangebricks/sdk` stays at 0.0.0: it is consumed from this repository or as a packed tarball, and not yet from the public npm
 registry. Notable changes are listed here.
 
+## Story 14.54 — an app's timed jobs
+
+- `runAppSchedules`: what an assembled app's `scheduled` handler calls. It claims the due rows of `px_schedules`, runs every job even when one
+  fails (then the run counts as failed), and gives each job `firesFrom`: after more than a day without a run, no slot from before it is run.
+- `deleteOldRuns`: once an hour instead of every minute, by an index, in pieces of 250 step events (`PX_RUN_RETENTION_STEPS`). Only
+  runs that ended are deleted.
+
 ## Story 16.9 — a secret for the request limit's keys
 
 - `rateLimit(rule, { secret })`: an optional function that gives a secret of the app; the stored keys are then made with it. Without
