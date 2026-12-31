@@ -3,6 +3,11 @@
 `@tangebricks/sdk` stays at 0.0.0: it is consumed from this repository or as a packed tarball, and not yet from the public npm
 registry. Notable changes are listed here.
 
+## Story 16.9 — a secret for the request limit's keys
+
+- `rateLimit(rule, { secret })`: an optional function that gives a secret of the app; the stored keys are then made with it. Without
+  it nothing changes, and apps that are made with tangebricks do not set it. Studio does.
+
 ## Story 15.11 — a table's routes, described as they answer
 
 - `entityOpenApi`: answers are `{ item }`, `{ items, total, limit, offset }` and `{ deleted }`; no `workspace_id`; optional fields

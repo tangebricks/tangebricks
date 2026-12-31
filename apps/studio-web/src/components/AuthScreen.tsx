@@ -4,8 +4,10 @@ import type { FormEvent } from "react";
 import { fetchAuthMe, fetchSignInMethods, fetchStudioOrgs, fetchStudioProjects, signInWithEmail, signUpWithEmail, startSignUp } from "../api.ts";
 import type { SignInMethods } from "../api.ts";
 import { AUTH_COPY, SIGN_UP_COPY } from "../copy/auth.ts";
+import { TERMS_COPY } from "../copy/terms.ts";
 import { BotCheck } from "./bot-check.tsx";
 import { BrandMark } from "./brand-mark.tsx";
+import { TermsBox, TermsLinks } from "./terms.tsx";
 import { nothingLeft } from "../session.ts";
 import { useStudioStore } from "../store.ts";
 import { Button } from "../ui/button.tsx";
@@ -36,6 +38,7 @@ const GITHUB_NOTES: Record<string, string> = {
   SIGN_UPS_STOPPED: SIGN_UP_COPY.stopped,
   ADDRESS_NOT_ACCEPTED: SIGN_UP_COPY.addressRefused,
   ACCOUNT_SUSPENDED: SIGN_UP_COPY.suspended,
+  TERMS_NOT_SET_UP: SIGN_UP_COPY.termsNotSetUp,
 };
 
 interface AuthScreenProps {
@@ -58,6 +61,8 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
   const [botToken, setBotToken] = useState<string | null>(null);
   const [botTry, setBotTry] = useState(0);
   const [code, setCode] = useState("");
+  /** The version of the terms whose box was ticked. */
+  const [accepted, setAccepted] = useState<string | null>(null);
   /** The address a code was asked for; the second step of a sign-up that needs one. */
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [startingGithub, setStartingGithub] = useState(false);
@@ -79,6 +84,8 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
   const signingUp = mode === "signup";
   /** The first step of such a sign-up: only the address. */
   const asking = signingUp && methods.signUp !== undefined && sentTo === null;
+  /** Asked in the step that makes the account. */
+  const terms = signingUp && !asking ? methods.terms : undefined;
   const checkingBot = signingUp && methods.botCheck !== undefined && sentTo === null;
 
   const handleGithub = async () => {
@@ -104,6 +111,10 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
       setError(SIGN_UP_COPY.botWait);
       return;
     }
+    if (terms && accepted !== terms.version) {
+      setError(TERMS_COPY.tick);
+      return;
+    }
     setError(null);
     setGithubError(null);
     setSubmitting(true);
@@ -116,7 +127,10 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
       const result =
         mode === "signin"
           ? await signInWithEmail({ email, password })
-          : await signUpWithEmail({ name: name || email.split("@")[0] || "Builder", email: sentTo ?? email, password }, { code, botToken });
+          : await signUpWithEmail(
+              { name: name || email.split("@")[0] || "Builder", email: sentTo ?? email, password },
+              { code, botToken, terms: terms?.version },
+            );
       // Says also whether the address has to be confirmed, and what is suspended (story 16.7).
       const answer = await fetchAuthMe();
       const me = answer.status === "signed-in" ? answer : null;
@@ -130,6 +144,8 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
       setProjects(projects, projects[0]?.project ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : AUTH_COPY.fallbackError);
+      // The terms may be new since this page was opened: then the box is there again, not ticked.
+      if (signingUp) void fetchSignInMethods().then((answer) => (answer.terms ? setMethods(answer) : undefined));
     } finally {
       setSubmitting(false);
       // A pass of the bot check works once.
@@ -141,6 +157,7 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
     setMode(next);
     setSentTo(null);
     setCode("");
+    setAccepted(null);
     setError(null);
     setGithubError(null);
   };
@@ -244,6 +261,7 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
               </Field>
             )}
             {checkingBot && methods.botCheck ? <BotCheck key={botTry} {...methods.botCheck} onToken={setBotToken} /> : null}
+            {terms ? <TermsBox terms={terms} checked={accepted === terms.version} onChange={(checked) => setAccepted(checked ? terms.version : null)} /> : null}
             <Button type="submit" variant="primary" reasonPlacement="tooltip" loading={submitting} data-testid="auth-submit-button" className="w-full">
               {mode === "signin" ? AUTH_COPY.signInSubmit : asking ? SIGN_UP_COPY.startSubmit : AUTH_COPY.signUpSubmit}
             </Button>
@@ -272,8 +290,10 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
               >
                 {AUTH_COPY.github}
               </Button>
+              {methods.terms ? <p className="type-caption text-text-secondary">{TERMS_COPY.githubNote}</p> : null}
             </>
           ) : null}
+          <TermsLinks terms={methods.terms} privacyUrl={methods.privacyUrl} />
         </div>
       </div>
     </main>

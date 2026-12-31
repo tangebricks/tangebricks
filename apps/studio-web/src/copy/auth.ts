@@ -59,6 +59,7 @@ export const SIGN_UP_COPY = {
   waitingTitle: "You are on the waiting list.",
   waiting: "This Studio is open to invited people. We keep your address for 90 days. If you get an invitation, sign in again.",
   stopped: "New accounts are stopped in this Studio for now. If you have an account, sign in the way you did before.",
+  termsNotSetUp: "This Studio takes no new accounts for now. If you have an account, sign in the way you did before.",
   botWait: "Finish the bot check above the button first.",
   tooMany: "You asked too often. Wait an hour, then try again.",
   signOut: "Sign out",

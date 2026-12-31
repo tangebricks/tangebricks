@@ -19,6 +19,7 @@ Set these on the `studio-api` Worker.
 | `PX_STUDIO_LIMITS` | How much one person, one organization and the whole Studio may use. See [Usage limits](#usage-limits). |
 | `PX_STUDIO_CONTACT` | How a suspended person, or one who forgot their password and wants to delete their account, reaches you: an email address, a link or a short sentence. Studio shows it as text. Not needed: without it Studio only says that the account is suspended. |
 | `PX_STUDIO_CLOSED` | Any text but `off` closes Studio for everybody but its operators, for example while you put its database back. See [Close Studio](bad-days.md#close-studio). |
+| `PX_TERMS_URL`, `PX_TERMS_VERSION`, `PX_PRIVACY_URL`, `PX_LEAST_AGE` | Your terms and privacy policy. See [Terms and privacy policy](#terms-and-privacy-policy). |
 | `PX_PLATFORM_OPERATORS` | The user ids, separated by commas, of the people who may use the operator routes below. |
 
 A value of `PX_SIGN_UP_MODE` that Studio does not know counts as `invite-only`, so a typing mistake does not open your Studio.
@@ -38,6 +39,36 @@ With GitHub there is no code: GitHub says that the address is confirmed. A perso
 Somebody who knows an invited address can ask for codes for it, or use up the five tries, but cannot read the code. If that happens to a person, they ask for a new code an hour later or sign in with GitHub.
 
 Two kinds of invitation work: yours (below), and the one an owner or admin of an organization gives on its members page. Anyone you let in can make an organization and invite others to it. [Usage limits](#usage-limits) say how many.
+
+## Terms and privacy policy
+
+Studio comes with no terms and no privacy policy. If you run it for other people, write your own and put them on a web page. Then set:
+
+| Setting | What it is |
+| --- | --- |
+| `PX_TERMS_URL` | The address of your terms. It starts with `https://`. |
+| `PX_TERMS_VERSION` | Which terms they are, for example `2027-01-15`. Up to 60 letters, digits, spaces and `. _ : + -`. |
+| `PX_PRIVACY_URL` | The address of your privacy policy. It starts with `https://`. Studio shows the link. Nobody has to accept it. It works without the others too. |
+| `PX_LEAST_AGE` | The least age in years, for example `16`. It becomes part of the sentence people accept. Not needed. |
+
+The sign-in page then links both. Whoever makes an account ticks one box: "I am at least 16 and I accept the terms". Studio refuses a sign-up without it, also when it does not come from the page. A sign-up without the page sends the version in the header `x-terms-accepted`.
+
+**People who sign in with GitHub are asked after GitHub.** Before that, Studio does not know who they are. Their account exists then, but it can't change anything until they accept.
+
+**A new version asks everybody once more.** Change `PX_TERMS_VERSION` when your terms change, and when you set or change `PX_LEAST_AGE`. People who made their account before you had terms are asked in the same way. Studio asks at their next visit. Until they accept, they can:
+
+- look at their projects and download their data;
+- delete projects, organizations and their account, and take away what belongs to an organization, such as members, agent tokens and Cloudflare accounts, if their role allows it;
+- change the role of a member, so that somebody else can be the owner, and decline an invitation;
+- sign in and out, change their password and end their other sessions.
+
+Everything else is refused with `TERMS_NOT_ACCEPTED`, also a deploy plan. Their agents and apps go on as before. Suspend a person if you want to stop those too.
+
+Operators (`PX_PLATFORM_OPERATORS`) are not asked, so a mistake here never locks you out. When you sign up yourself, you tick the box like everybody else.
+
+**If a value can't be used**, for example an address without `https://`, or terms without a version, Studio takes no new accounts until you correct it. People who have an account go on as before and are not asked. `settings.terms` in the answer of `GET /api/admin/sign-up` says `on`, `off` or `wrong`: look there after you change something.
+
+Studio writes down who accepted which version and when, and nothing else about it. Keep each version of your text yourself: Studio stores only its name.
 
 ## Operator routes
 
@@ -140,21 +171,22 @@ Not limited here, because it costs you little: deploys to a person's own Cloudfl
 
 ## What is stored about people
 
-People download what Studio keeps about them themselves: [Export your data](export-your-data.md) says what is in the file.
+People download what Studio keeps about them themselves: [Export your data](export-your-data.md) says what is in the file. [What Studio stores](what-studio-stores.md) is the list of every table. The table here has more about signing up and the operators.
 
 | What | Where | How long |
 | --- | --- | --- |
 | Email address on the waiting list | `studio_sign_up_list` | 90 days after the person last asked, or until they have an account or you remove it |
 | Email address you invited | `studio_sign_up_list` | 30 days, or until the person has an account or you remove it |
-| Email address invited to an organization | `studio_org_invites`, and the audit log of that organization | Until the organization is deleted, or the person with that address deletes their account, with or without these settings. Both take the address out of the audit log too. |
+| Email address invited to an organization | `studio_org_invites`, and the audit log of that organization | In the first, until 30 days after the invitation was answered, was withdrawn or ran out. In both, until the organization is deleted, or the person with that address deletes their account, with or without these settings. The activity log shows it to owners and admins only. |
 | A code, made for every address somebody asks with: a keyed digest of the address and of the code, and how many wrong tries | `studio_sign_up_codes` | Until it is used, or 15 minutes |
-| Operator actions: who, what, when, and a digest of the network address | `studio_audit_logs` | For good. It never holds the invited address. |
+| Operator actions: who, what, when, and a code for the network address | `studio_audit_logs` | For good. It never holds the invited address. |
+| Who accepted which version of your terms, and when | `studio_terms_acceptances` | Until the person deletes their account |
 | Who threw a switch and when | `studio_switches` | Until it is undone |
 | What was deleted: the id of the organization or project, when, or of the person, and for an organization the id of the person who deleted it and how many sign-ins Cloudflare did not confirm as ended. No email address. A project's id is the name in its address. | `studio_deletions` | For good. It refuses what a request that was still running would write. |
-| What was done in an organization: who (by id), what, when, and a digest of the network address | `studio_audit_logs`, `studio_audit_log` | For good, also when the organization is deleted. Nobody can open it in Studio then. |
+| What was done in an organization: who (by id), what, when, and a code for the network address | `studio_audit_logs`, `studio_audit_log` | For good, also when the organization is deleted. Nobody can open it in Studio then. |
 | Who is suspended: the id of the person or organization, the reason, which operator, when, a keyed digest of the person's address, and the ids of agent tokens they made | `studio_suspensions` | Until it is undone, also when the account is deleted |
 | Suspensions and undos: who did it, about which id, the reason | `studio_audit_logs` | For good |
-| Counters for the request limits, by digest | `px_rate_limits` | Until the daily clean-up after two days. Without it, a day or so after the window ends, while Studio is in use. |
+| Counters for the request limits, by digest. For network and email addresses it is made with Studio's own secret | `px_rate_limits` | Until the daily clean-up after two days. Without it, a day or so after the window ends, while Studio is in use. |
 | With usage limits: which person made an organization, project or sandbox, for which organization and when | `studio_limit_uses` | Until the organization is deleted, or the daily clean-up after the project or sandbox is gone. That a person made an organization that goes on after they deleted their account is kept under a keyed digest of their address, and counts for a new account with it. |
 | With usage limits: which person deployed to a sandbox or invited somebody (not whom), for which organization and when | `studio_limit_uses` | Two days, then until the daily clean-up. Deleting the organization does not shorten this. After the person deleted their account, these rows are kept under a keyed digest of their address, so that a new account with it starts with what was used. |
 

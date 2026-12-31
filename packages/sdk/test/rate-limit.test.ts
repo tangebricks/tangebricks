@@ -3,7 +3,7 @@
 import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { PX_RATE_LIMITS_DDL, applyMigration, rateLimit, rateLimitIpKey } from "../src/index.ts";
+import { PX_RATE_LIMITS_DDL, applyMigration, rateLimit, rateLimitIpKey, rateLimitStorageKey } from "../src/index.ts";
 import type { D1Like, RateLimitRule } from "../src/index.ts";
 
 const db = env.DB as unknown as D1Like;
@@ -25,6 +25,7 @@ function appWith(
   opts: {
     now?: () => number;
     sweepProbability?: number;
+    secret?: (env: Record<string, unknown>) => string | undefined;
     route?: string;
     workspace?: (c: { req: { header(n: string): string | undefined } }) => string | undefined;
   } = {},
@@ -38,7 +39,7 @@ function appWith(
     });
   }
   const route = opts.route ?? "/login";
-  app.post(route, rateLimit(rule, { now: opts.now, sweepProbability: opts.sweepProbability ?? 0 }), async (c) => {
+  app.post(route, rateLimit(rule, { now: opts.now, sweepProbability: opts.sweepProbability ?? 0, secret: opts.secret }), async (c) => {
     const body = await c.req.json().catch(() => null);
     return c.json({ ok: true, body });
   });
@@ -208,6 +209,24 @@ describe("@tangebricks/sdk rateLimit (story 0.21)", () => {
       expect(key).not.toContain("stored-victim");
       expect(key).not.toContain(ip);
     }
+  });
+
+  test("a secret goes into the stored key; without one, or with an empty one, the key stays the plain digest", async () => {
+    const headers = { "cf-connecting-ip": "198.51.100.78" };
+    const rule: RateLimitRule = { bucket: "t-secret", limit: 1, windowSeconds: 60, key: "ip" };
+    const plain = await rateLimitStorageKey(rule.bucket, "ip:198.51.100.78");
+    const keys = async () => (await db.prepare("SELECT key FROM px_rate_limits ORDER BY count, key").all<{ key: string }>()).results.map((r) => r.key);
+    await post(appWith(rule), "/login", {}, headers);
+    await post(appWith(rule, { secret: () => undefined }), "/login", {}, headers);
+    await post(appWith(rule, { secret: () => "" }), "/login", {}, headers);
+    expect(await keys()).toEqual([plain]);
+    const one = appWith(rule, { secret: () => "one" });
+    expect((await post(one, "/login", {}, headers)).status).toBe(200);
+    expect((await post(one, "/login", {}, headers)).status).toBe(429);
+    expect((await post(appWith(rule, { secret: () => "two" }), "/login", {}, headers)).status).toBe(200);
+    const all = await keys();
+    expect(new Set(all).size).toBe(3);
+    expect(all.every((key) => /^t-secret:[0-9a-f]{64}$/.test(key))).toBe(true);
   });
 
   test("a sweep deletes every key's windows older than a day, and nothing newer; without a sweep they stay", async () => {

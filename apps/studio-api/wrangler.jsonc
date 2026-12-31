@@ -13,7 +13,7 @@
   // unset, push is off and the rest of the API serves.
   // Story 16.10: for a Studio you run for other people (docs/running-a-studio.md). Off here: a Studio for yourself needs neither.
   // "triggers": { "crons": ["17 3 * * *"] },
-  // "observability": { "enabled": true, "issues": { "enabled": true } },
+  // "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false }, "issues": { "enabled": true } },
   // Story 11.2: the deploy kits, in Studio's own static assets (laid out by `pnpm kit:build -- --assets ./kit-assets`, which
   // the dev and deploy scripts run first; it also writes the pin of this Studio's own kit). Read only through the KITS
   // binding: every request runs the Worker first, so no kit is served at a public path. A fresh clone has an empty folder:

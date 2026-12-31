@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { D1Like } from "@tangebricks/sdk";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
+import { seesPrivateDetails } from "../audit-details.ts";
 import { authorizeProjectAccess, queryStudioAuditLogs, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
@@ -45,6 +46,7 @@ const handleGetProjectAuditLogs = async (c: import("hono").Context<{ Bindings: S
   const entries = await queryStudioAuditLogs(db, {
     orgId: authz.orgId,
     projectId: project,
+    privateDetails: seesPrivateDetails(resolved.caller, authz.role),
     ...(actionFilter ? { action: actionFilter } : {}),
     ...(limit && Number.isFinite(limit) ? { limit } : {}),
   });

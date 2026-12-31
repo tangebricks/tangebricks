@@ -365,6 +365,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A Studio you run for other people can ask them to accept your terms.** Set the address and the version of your terms, and
+  if you want the address of your privacy policy and a least age. The sign-in page links both, whoever makes an account ticks
+  one box, and Studio writes down who accepted which version and when. Somebody who signs in with GitHub for the first time,
+  and everybody after a new version, is asked before they can change anything; reading, downloading, deleting and signing out
+  work without it, and agents and apps go on. Studio brings no text of its own, and without the settings nothing changes. See
+  [Terms and privacy policy](docs/sign-up-controls.md#terms-and-privacy-policy).
 - **Connect Cloudflare by signing in, instead of pasting a token.** A person signs in at Cloudflare, comes back to the page
   they were on and chooses the account to deploy to. Studio checks the account's rights before it connects anything, renews
   the access by itself, and tells Cloudflare when the account is disconnected. When a deploy, a rollback or a drift check
@@ -490,6 +496,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Studio's activity log shows invited email addresses, hints of keys and names of Cloudflare accounts to owners and admins
+  only**, like the members page. Everybody else in the organization, and agents, see the same entries without them. The code
+  for a network address in the log is made with Studio's own secret. It is in no answer: `ipHash` is gone from the entries.
+- **An invitation to an organization is deleted 30 days after it was answered, was withdrawn or ran out**, when the
+  [daily clean-up](docs/running-a-studio.md#daily-clean-up) is on.
+- **[What Studio stores](docs/what-studio-stores.md)** lists every table, how long it is kept and when it is deleted. The docs also
+  say how to switch off Cloudflare's request logs.
 - **`openapi.json` describes a table's routes as they answer.** A record comes as `{ item }`, a list has `total`, `limit` and
   `offset`, a delete answers `{ deleted: true }`, an optional field can be null, and there is no `workspace_id`. The list's
   `limit` and `offset` and the error answers are described too, and `X-Workspace-Id` is no longer required, because an API
