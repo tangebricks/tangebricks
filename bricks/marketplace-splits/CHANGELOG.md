@@ -15,6 +15,9 @@
   - An API key follows its own role: a `member` key no longer reads them, an `admin` key does. A custom role does not count
     for a key.
 
+- `MarketplaceSplitsService.listPayouts(workspaceId, vendorId)` with a blank `vendorId` gives no payouts. Before, it gave
+  everybody's. Leave the vendor id out to list all.
+
 ### Not changed
 
 - Setting terms, recording a split and paying out. No migration.
