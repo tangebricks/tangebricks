@@ -304,6 +304,10 @@ jobs:
       - name: Run the assembled app's own pages
         run: pnpm deploy:e2e
 
+      # Story 15.12: the account screens `tangebricks account` adds to an app. About a minute.
+      - name: Run the account screens
+        run: pnpm account:e2e
+
   # The second half of `pnpm ci:e2e`: the parity scorecard needs every shard's results in one JSON report.
   e2e-report:
     needs: [scope, e2e]

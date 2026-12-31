@@ -12,26 +12,30 @@ import { ACCOUNT_SCRIPT, ASSETS_MODULE, accountCommand, assetsModule, wireAssets
 import { runNpm } from "./write.ts";
 
 /**
- * The groups of screens. To add one: put its files in screens/account/<folder>/ with a group.ts that exports `group`,
- * and add a line here. `needs` are routes the screens call, as openapi.json names them; an app whose bricks are too old
- * to describe their answers is told to upgrade first. The first group is the sign-in, which every other one needs.
+ * The groups of screens (screens/groups.json; this command itself knows no brick). To add one: put its files in
+ * screens/account/<folder>/ with a group.ts that exports `group`, and add an entry there. `needs` are routes the screens
+ * call, as openapi.json names them; an app whose bricks are too old to describe their answers is told to upgrade first.
+ * The first group is the sign-in, which every other one needs.
  */
-const SCREEN_GROUPS = [
-  {
-    brick: "core-auth",
-    folder: "sign-in",
-    needs: ["get /api/auth/methods", "get /api/auth/me", "get /api/auth/sessions", "post /api/auth/two-factor/verify", "post /api/auth/account/delete"],
-  },
-] as const;
+interface ScreenGroupEntry {
+  brick: string;
+  folder: string;
+  needs: string[];
+}
 
 const HEADER = "// Added by `npx @tangebricks/cli account`. This code is yours to edit.";
 const NAME = "__APP_NAME__";
 const BUILD = `node ${ACCOUNT_SCRIPT}`;
 const CHECK = `${BUILD} --check`;
 const BUILT = "public/account/js/";
+const HOME = "public/index.html";
+/** The app's own code answers its home page, so a file there would never be shown. */
+const HOME_ROUTE = /\.(?:get|all|on)\(\s*(?:"GET",\s*)?["'`]\/["'`]/;
 const GROUPS_FILE = "account/groups.ts";
 /** Beside src/ and beside dist/ alike. */
 const SCREENS = fileURLToPath(new URL("../screens/", import.meta.url));
+const GROUPS_LIST = "groups.json";
+const screenGroups = (): ScreenGroupEntry[] => JSON.parse(readFileSync(join(SCREENS, GROUPS_LIST), "utf8")) as ScreenGroupEntry[];
 
 type Json = Record<string, unknown>;
 
@@ -75,7 +79,7 @@ function groupsFile(folders: readonly string[]): string {
 function screenFiles(): Record<string, string> {
   const files: Record<string, string> = {};
   for (const entry of readdirSync(SCREENS, { recursive: true, withFileTypes: true }))
-    if (entry.isFile()) {
+    if (entry.isFile() && entry.name !== GROUPS_LIST) {
       const full = join(entry.parentPath, entry.name);
       files[full.slice(SCREENS.length).replaceAll("\\", "/")] = readFileSync(full, "utf8").replace(/\r\n/g, "\n");
     }
@@ -99,7 +103,8 @@ function withPages(text: string): { text: string; binding: string; notes: string
     out = withEntry(file, out, [], "assets", ours);
   }
   const build = config.build as { command?: unknown } | undefined;
-  if (!build) out = withEntry(file, out, [], "build", { command: BUILD, watch_dir: "account" });
+  // With a build command wrangler watches only these folders: without src, `npm run dev` would no longer see changes to the app.
+  if (!build) out = withEntry(file, out, [], "build", { command: BUILD, watch_dir: ["src", "account", "client"] });
   else if (!String(build.command).includes(BUILD)) notes.push(`${file} has a build command of its own: add \`${BUILD}\` to it, or the pages are not built`);
   return { text: out, binding: typeof assets?.binding === "string" ? assets.binding : ASSETS_BINDING, notes };
 }
@@ -133,9 +138,9 @@ function plan(folder: string): { files: Record<string, string>; kept: string[]; 
   if (!has("client/api.ts") || !has("client/api.types.ts")) throw new Error("this app has no typed client yet; run `npx @tangebricks/cli@latest client` first");
 
   const bricks = new Set(((JSON.parse(read("project.json")) as { bricks?: Array<{ id: string }> }).bricks ?? []).map((brick) => brick.id));
-  const groups = SCREEN_GROUPS.filter((group) => bricks.has(group.brick));
-  if (!groups.some((group) => group.brick === SCREEN_GROUPS[0].brick))
-    throw new Error("the screens sign people in with core-auth, and this app does not have that brick");
+  const every = screenGroups();
+  const groups = every.filter((group) => bricks.has(group.brick));
+  if (groups[0] !== every[0]) throw new Error(`the screens sign people in with ${every[0]!.brick}, and this app does not have that brick`);
   const paths = (JSON.parse(read("openapi.json")) as { paths?: Record<string, Record<string, { responses?: Json }>> }).paths ?? {};
   for (const group of groups)
     for (const need of group.needs) {
@@ -150,13 +155,13 @@ function plan(folder: string): { files: Record<string, string>; kept: string[]; 
   const kept: string[] = [];
   const appName = String((JSON.parse(read("package.json")) as { name?: unknown }).name ?? "My app").replace(/[^\w .-]/g, "");
   const mine = new Set<string>(groups.map((group) => group.folder));
-  const others = new Set<string>(SCREEN_GROUPS.map((group) => group.folder).filter((name) => !mine.has(name)));
+  const others = new Set<string>(every.map((group) => group.folder).filter((name) => !mine.has(name)));
   for (const [path, text] of Object.entries(screenFiles())) {
     if (others.has(path.split("/")[1]!)) continue;
     const ours = `${path.endsWith(".ts") ? `${HEADER}\n` : ""}${text.replaceAll(NAME, appName)}`;
     if (!has(path)) files[path] = ours;
     // Somebody who has a home page keeps it, without a word.
-    else if (path !== "public/index.html" && read(path) !== ours) kept.push(path);
+    else if (path !== HOME && read(path) !== ours) kept.push(path);
   }
   for (const [path, text] of Object.entries(accountCommand(HEADER))) if (!has(path)) files[path] = text;
 
@@ -182,18 +187,21 @@ function plan(folder: string): { files: Record<string, string>; kept: string[]; 
   files["tsconfig.json"] = withoutAccount(read("tsconfig.json"));
   const ignored = has(".gitignore") ? read(".gitignore") : "";
   if (!ignored.split("\n").includes(BUILT)) files[".gitignore"] = `${ignored}${ignored === "" || ignored.endsWith("\n") ? "" : "\n"}${BUILT}\n`;
+  const entry = read("src/index.ts");
   if (!has(ASSETS_MODULE)) {
-    const wired = wireAssets(read("src/index.ts"), pages.binding);
+    // Somebody with a not-found handler of their own has put the call in it already, as docs/account-screens.md shows.
+    const wired = entry.includes("serveAsset(") ? entry : wireAssets(entry, pages.binding);
     if (!wired)
       throw new Error(
-        "src/index.ts was changed so that this command cannot add the serving of public/ to it (a not-found handler of your own, for example). docs/account-screens.md says what to add",
+        "src/index.ts was changed so that this command cannot add the serving of public/ to it (a not-found handler of your own, for example). docs/account-screens.md says what to add, then run this again",
       );
     files["src/index.ts"] = wired;
     files[ASSETS_MODULE] = assetsModule(HEADER);
   }
-  // core-auth's emails link to the home page, with the token after the #.
-  if (has("public/index.html")) {
-    const pagesText = readdirSync(join(folder, "public"), { recursive: true, encoding: "utf8" })
+  // The app's emails link to the home page, with the token after the #.
+  if (HOME_ROUTE.test(entry)) delete files[HOME];
+  if (has(HOME) || HOME_ROUTE.test(entry)) {
+    const pagesText = (has("public") ? readdirSync(join(folder, "public"), { recursive: true, encoding: "utf8" }) : [])
       .filter((path) => /\.(?:html|m?js)$/.test(path) && !path.replaceAll("\\", "/").startsWith("account/"))
       .map((path) => read(join("public", path)));
     if (!pagesText.some((text) => text.includes("/account/links.js") || text.includes("reset-token")))

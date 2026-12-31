@@ -31,7 +31,7 @@ function finish(answer: ApiAnswer<unknown>, own: Record<string, string>): string
 }
 
 /** Sign-in with a code by email. It also makes the account of somebody who is new. */
-function codeForm(page: Page, methods: Methods, withName: boolean): HTMLElement {
+function codeForm(page: Page, methods: Methods, withName: boolean, first = ""): HTMLElement {
   const box = h("div", {});
   const askEmail = (typed = "") => {
     const name = { name: "name", label: "Your name", autocomplete: "name", maxLength: 120 };
@@ -41,8 +41,6 @@ function codeForm(page: Page, methods: Methods, withName: boolean): HTMLElement 
       const wrong = await send();
       if (wrong || !page.shown()) return wrong;
       box.replaceChildren(
-        // The same words for a new address and a known one.
-        text(`We sent a code to ${values.email}. It works for 5 minutes.`),
         form([{ name: "otp", label: "Code from the email", autocomplete: "one-time-code", digits: true, maxLength: 10 }], "Sign in", async ({ otp }) =>
           finish(
             await ask(
@@ -60,7 +58,7 @@ function codeForm(page: Page, methods: Methods, withName: boolean): HTMLElement 
         h(
           "div",
           { class: "row" },
-          button("Send a new code", async () => say((await send()) ?? "We sent a new code. The old one no longer works.")),
+          button("Send a new code", async () => say((await send()) ?? `We sent a new code to ${values.email}. The old one no longer works.`)),
           button("Use another email", () => {
             say("");
             box.replaceChildren(askEmail(values.email));
@@ -68,12 +66,13 @@ function codeForm(page: Page, methods: Methods, withName: boolean): HTMLElement 
           }),
         ),
       );
-      say("We sent the code.");
+      // The same words for a new address and a known one.
+      say(`We sent a code to ${values.email}. It works for 5 minutes.`);
       box.querySelector<HTMLInputElement>("input")?.focus();
       return undefined;
     });
   };
-  box.append(askEmail());
+  box.append(askEmail(first));
   return box;
 }
 
@@ -113,7 +112,10 @@ export const signIn: Screen = {
     if (!methods) return;
     sayRefusal();
     if (methods.passwords) {
-      page.add(
+      const typed = () => way.querySelector<HTMLInputElement>("input[type=email]")?.value ?? "";
+      const way = h(
+        "div",
+        {},
         form([EMAIL, { name: "password", label: "Password", type: "password", autocomplete: "current-password", maxLength: 256 }], "Sign in", async (typed) =>
           finish(await ask(api.post("/api/auth/login", { body: { email: typed.email!, password: typed.password! } })), {
             INVALID_CREDENTIALS: "The email or the password is not right.",
@@ -121,12 +123,18 @@ export const signIn: Screen = {
           }),
         ),
         h("p", {}, linkTo("forgot-password", "Forgotten your password?")),
+        methods.emailOtp &&
+          h(
+            "div",
+            { class: "row" },
+            button("Use a code by email instead", () => {
+              way.replaceChildren(codeForm(page, methods, false, typed()));
+              way.querySelector("input")?.focus();
+            }),
+          ),
       );
-    }
-    if (methods.emailOtp) {
-      if (methods.passwords) page.add(h("h2", {}, "Or without a password"));
-      page.add(codeForm(page, methods, false));
-    }
+      page.add(way);
+    } else if (methods.emailOtp) page.add(codeForm(page, methods, false));
     if (methods.magicLink && !methods.emailOtp)
       page.add(
         form([EMAIL], "Email me a link", async ({ email }) => {
@@ -200,7 +208,7 @@ export const secondStep: Screen = {
       text("Your account has two-factor sign-in. Open your authenticator app and type the code it shows."),
       form(
         [{ name: "code", label: "Code", autocomplete: "one-time-code", maxLength: 40, minLength: 6, hint: "No phone? Use one of your recovery codes." }],
-        "Go on",
+        "Sign in",
         async ({ code }) => {
           const answer = await ask(api.post("/api/auth/two-factor/verify", { body: { code: code!, challenge } }));
           if (answer.ok) {

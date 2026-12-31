@@ -37,17 +37,32 @@
 body {
   margin: 0 auto;
   max-width: var(--wide);
-  padding: 1.5rem 1rem 4rem;
+  padding: 1rem 1rem 4rem;
   background: var(--page);
   color: var(--text);
   font: 1rem/1.5 var(--font);
   overflow-wrap: anywhere;
 }
 
+header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 1rem;
+}
+
 header a {
+  padding: 0.6rem 0;
+}
+
+#home {
   color: var(--text);
   font-weight: 600;
   text-decoration: none;
+}
+
+[hidden] {
+  display: none;
 }
 
 h1 {
@@ -105,6 +120,10 @@ a {
   margin-bottom: 1rem;
 }
 
+.field .hint {
+  margin-top: 0.25rem;
+}
+
 label {
   display: block;
   margin-bottom: 0.25rem;
@@ -158,6 +177,7 @@ form {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
+  margin-bottom: 1rem;
 }
 
 .links,
@@ -201,7 +221,16 @@ form {
   font-family: ui-monospace, Consolas, monospace;
 }
 
+ol {
+  padding-left: 1.5rem;
+}
+
+ol li {
+  margin-bottom: 0.5rem;
+}
+
 .key {
+  display: block;
   font-size: 1.1rem;
   font-weight: 600;
 }

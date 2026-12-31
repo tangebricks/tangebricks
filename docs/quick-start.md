@@ -106,6 +106,9 @@ other table. Run `npm run dev` again to apply the migration locally, and `npm ru
 See [Add a table](add-a-table.md) for the field types and the same steps by hand. To call the new routes from a page or
 a script, use the app's [typed client](typed-client.md).
 
+To give people pages to sign up, sign in and manage their account, run `npx @tangebricks/cli@latest account` in the app's
+folder: [account screens](account-screens.md).
+
 ## Test it
 
 `npm test` runs the app's tests in the Workers runtime, on a local D1 database with the migrations applied; no login is

@@ -8,7 +8,7 @@ import { addAccount, withEntry } from "../src/add-account.ts";
 import { main as buildScreens } from "../src/account-screens.ts";
 import { main as writeTypes } from "../src/api-client.ts";
 import { pageOfThisApp } from "../screens/account/frame/address.ts";
-import { app, snapshot } from "./upgrade-fixture.ts";
+import { PATCH, app, fakeRegistry, patch, run, snapshot } from "./upgrade-fixture.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const read = (dir: string, path: string) => readFileSync(join(dir, path), "utf8");
@@ -39,7 +39,7 @@ test("the screens are added, type check and build; a second run changes nothing;
   expect(read(dir, "public/account/js/account/main.js")).toContain('from "./frame/app.js"');
 
   const wrangler = parse(read(dir, "wrangler.jsonc"));
-  expect(wrangler.build).toEqual({ command: "node scripts/account-screens.mjs", watch_dir: "account" });
+  expect(wrangler.build).toEqual({ command: "node scripts/account-screens.mjs", watch_dir: ["src", "account", "client"] });
   for (const config of [wrangler, wrangler.env.staging, wrangler.env.production])
     expect(config.assets).toMatchObject({ directory: "public", binding: "ASSETS" });
   expect(read(dir, "src/index.ts")).toContain("serveAsset(c.req.raw");
@@ -85,6 +85,50 @@ test("an app that cannot have the screens is told why, and nothing is written", 
       writeFileSync(join(dir, "src/index.ts"), entry.replace("const app = new Hono();\n", "const app = new Hono();\napp.notFound((c) => c.text('mine'));\n")),
     "not-found handler",
   );
+  // What docs/account-screens.md says to do then.
+  const docs = readFileSync(join(root, "docs/account-screens.md"), "utf8");
+  const [line, use] = [...docs.matchAll(/```ts\n([\s\S]*?)```/g)].map((block) => block[1]!);
+  const mine = entry.replace("const app = new Hono();\n", `const app = new Hono();\n${use}`).replace(/^/, line!);
+  writeFileSync(join(dir, "src/index.ts"), mine);
+  const { status, output } = add(dir);
+  expect(status, output).toBe(0);
+  expect(read(dir, "src/index.ts")).toBe(mine);
+  expect(existsSync(join(dir, "src/ejected-assets.ts"))).toBe(true);
+});
+
+test("an app that answers its home page itself gets no page there, and the line for emailed links", () => {
+  const dir = app();
+  writeTypes([], dir, () => undefined);
+  const entry = read(dir, "src/index.ts").replace("const app = new Hono();\n", 'const app = new Hono();\napp.get("/", (c) => c.html("mine"));\n');
+  writeFileSync(join(dir, "src/index.ts"), entry);
+  const { status, output } = add(dir);
+  expect(status, output).toBe(0);
+  expect(existsSync(join(dir, "public/index.html"))).toBe(false);
+  expect(output).toContain('add <script src="/account/links.js"></script>');
+});
+
+test("an upgrade keeps the screens, what the user changed in them, and the line in src/index.ts", () => {
+  const dir = made();
+  expect(add(dir).status).toBe(0);
+  writeFileSync(join(dir, "public/account/styles.css"), "/* mine */\n");
+  writeFileSync(join(dir, "account/settings.ts"), `${read(dir, "account/settings.ts")}// mine\n`);
+  const ours = (files: Record<string, string>) =>
+    Object.fromEntries(
+      Object.entries(files).filter(([path]) => /^(?:account|public)\/|^scripts\/account-|^src\/ejected-assets|^wrangler|^tsconfig|^\.gitignore/.test(path)),
+    );
+  const before = snapshot(dir);
+  const serving = read(dir, "src/index.ts")
+    .split("\n")
+    .filter((line) => /serveAsset|AssetFetcher/.test(line));
+  expect(serving).toHaveLength(3);
+  // audit-trail's new migration is a new line in src/index.ts, which the upgrade merges with what is there.
+  const upgraded = run(dir, ["--apply"], fakeRegistry({ [PATCH]: patch }));
+  expect(upgraded.code, upgraded.out).toBe(0);
+  expect(read(dir, "src/index.ts")).toContain("0099_fixture_notes");
+  for (const line of serving) expect(read(dir, "src/index.ts")).toContain(line);
+  expect(ours(snapshot(dir))).toEqual(ours(before));
+  expect(Object.keys(ours(before)).length).toBeGreaterThan(20);
+  expect(parse(read(dir, "package.json")).scripts).toMatchObject({ account: "node scripts/account-screens.mjs" });
 });
 
 test("an entry goes into wrangler.jsonc beside its comments", () => {

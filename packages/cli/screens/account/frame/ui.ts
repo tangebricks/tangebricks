@@ -113,6 +113,7 @@ export function form(
     event.preventDefault();
     void once(send, async () => {
       problem.textContent = "";
+      say("");
       const typed = Object.fromEntries(inputs.map(({ field, input }) => [field.name, field.type === "password" ? input.value : input.value.trim()]));
       const wrong = await submit(typed);
       const secrets = inputs.filter(({ field }) => field.type === "password" || field.autocomplete === "one-time-code");

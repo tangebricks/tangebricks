@@ -1219,6 +1219,9 @@ importers:
         specifier: 5.9.3
         version: 5.9.3
     devDependencies:
+      '@axe-core/playwright':
+        specifier: 4.14.0
+        version: 4.14.0(playwright-core@1.65.1)
       yaml:
         specifier: 2.9.1
         version: 2.9.1

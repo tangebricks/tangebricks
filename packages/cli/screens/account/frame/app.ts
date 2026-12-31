@@ -212,6 +212,8 @@ async function render(): Promise<void> {
     return page.add(failed(words(answer)));
   }
   page.person = person;
+  const account = document.getElementById("account");
+  if (account) account.hidden = !person || name === "";
   if (!person && screen.for === "signed-in") return sendTo("sign-in", said, window.location.hash.length > 2 ? here() : next());
   say(said);
   await screen.show(page);
