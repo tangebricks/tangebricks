@@ -62,6 +62,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     say how to set the same there.
   - A report of a run may name its environment (`envName`). A report that does not is treated as production.
 
+- **The timed jobs of an app that Studio deployed run now. Until this release they never did.** Studio registered the Cron
+  Trigger at Cloudflare, but the deployed app had no handler for it. So plan credits on a schedule, emails about a failed
+  renewal, the check of subscription checkouts, the schedules of cron-alarms and the clean-up of old runs did nothing. Apps
+  made with `npm create`, and ejected apps, were not affected.
+  - **They start only when a person says yes.** The first deploy, promotion, rollback or move that would start them in an app that is
+    live already lists each job with what it does, and waits for the confirmation. An app that is not deployed again stays as it is.
+    An agent sees the same list and passes `confirmTimedJobs`; its deploy needs a person's approval as before, and the approval shows the list.
+    Through the API the answer is 422 `TIMED_JOBS_CONFIRMATION_REQUIRED`.
+  - **Nothing is made up for.** Times that were missed are not run, and credits come for the current period only. Paid orders that
+    are still owed credits get them. [What each job does first](docs/upgrading-an-app.md#timed-jobs-in-an-app-that-studio-deployed).
+  - A failed job makes the cron run fail at Cloudflare, so you see it there; the other jobs still run.
+  - Going back to a version from before this release leaves the jobs off again. A queue handler of an app is still not called in a Studio deploy.
+- **cron-alarms 2.0.0: all five fields of a cron expression count.** Until now only the minute did: `0 9 * * *` ran every hour. It now
+  runs once a day at 09:00 UTC. Look at your schedules that have an hour, day, month or weekday.
+
 ### Removed
 
 - **The admin-console brick is retired; use [platform-admin](docs/bricks/platform-admin.md)** (#153). It was quarantined,
@@ -78,6 +93,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A subscription payment that waits for its checkout is no longer deleted** (subscription-plans, beta). A payment notice that no
+  workspace was linked to went after seven days, also when the customer's checkout was still unanswered. The plan then stayed off although it was paid.
+- **An app deletes old run data once an hour, by an index and in pieces**, and no longer reads for it every minute. Runs that never
+  ended go after 90 days without a new step.
 - **Studio, the MCP tools and the docs say what a trigger does in a deployed app.** They said that a webhook, a schedule or a
   new record starts a workflow. In a deployed app it doesn't yet; you can test the workflow in Studio. The trigger picker,
   the Workflows page of a deployed project, the deploy plan and the MCP tools now say so; so do the docs.

@@ -1640,6 +1640,7 @@ export async function promoteSandboxToByoc(
     token?: string;
     accountId?: string;
     accountName?: string;
+    confirmTimedJobs?: string[];
     /** What the sandbox ran when the move was confirmed; refused when it runs something else now. */
     shown?: ShownPlanPayload;
   } = {},
@@ -1678,7 +1679,9 @@ export async function promoteSandboxToByoc(
   });
   const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
   if (!res.ok || !data?.ok) {
-    const errObj = data?.error as { code?: string; message?: string } | undefined;
+    const errObj = data?.error as { code?: string; message?: string; timedJobs?: TimedJobPayload[] } | undefined;
+    if (errObj?.code === "TIMED_JOBS_CONFIRMATION_REQUIRED" && errObj.timedJobs)
+      throw new TimedJobsRefusal(res.status, errObj.code, errObj.message ?? "The app's timed jobs would start", errObj.timedJobs);
     if (errObj?.code === "PLAN_OUTDATED") throw new StudioApiError(res.status, errObj.code, errObj.message ?? "The sandbox changed");
     throw new Error(errObj?.message ?? `Failed to move the sandbox to your Cloudflare account (${res.status})`);
   }
@@ -1944,6 +1947,17 @@ export interface UpgradeRefusalPayload {
   message: string;
 }
 
+/** Story 14.54: a timed job of the app, in the server's words. */
+export interface TimedJobPayload {
+  id: string;
+  does: string;
+}
+/** The timed jobs of what is deployed; `confirm`: they have not run in this environment, so the request must name them. */
+export interface TimedJobsPlanPayload {
+  jobs: TimedJobPayload[];
+  confirm: boolean;
+}
+
 /** Story 6.2: what a plan, deploy, promote or rollback answers when it is refused (the `error` of a 4xx answer). */
 interface StudioActionErrorPayload {
   code?: string;
@@ -1952,6 +1966,7 @@ interface StudioActionErrorPayload {
   blockers?: DeployPlanBlockerPayload[];
   destructiveWarnings?: DestructiveMigrationWarningPayload[];
   requiredMigrationNames?: string[];
+  timedJobs?: TimedJobPayload[];
   refusals?: UpgradeRefusalPayload[];
   requiresAcknowledgement?: string[];
   /** Story 11.5: a rollback whose code went back while its data restore failed or is unknown. */
@@ -1983,6 +1998,7 @@ export interface ShownPlanPayload {
 }
 
 export interface DeployPlanPayload {
+  timedJobs?: TimedJobsPlanPayload;
   project?: string;
   orgId?: string;
   envName?: "preview" | "production";
@@ -2149,6 +2165,7 @@ export type DeployExecutionResponse =
         blockers?: DeployPlanBlockerPayload[];
         destructiveWarnings?: DestructiveMigrationWarningPayload[];
         requiredMigrationNames?: string[];
+        timedJobs?: TimedJobPayload[];
         refusals?: UpgradeRefusalPayload[];
         requiresAcknowledgement?: string[];
       };
@@ -2189,6 +2206,7 @@ export async function executeEnvironmentDeploy(
     orgId?: string;
     confirmDestructive?: boolean;
     confirmedMigrationNames?: string[];
+    confirmTimedJobs?: string[];
     migrations?: Array<{ name?: string; sql: string }>;
     /** Story 6.2: the major brick upgrades acknowledged (`<brick>@<major>`). */
     acknowledgeUpgrades?: string[];
@@ -2219,6 +2237,7 @@ export async function executeEnvironmentDeploy(
       blockers: errObj.blockers,
       destructiveWarnings: errObj.destructiveWarnings,
       requiredMigrationNames: errObj.requiredMigrationNames,
+      ...(errObj.timedJobs ? { timedJobs: errObj.timedJobs } : {}),
       ...(errObj.refusals ? { refusals: errObj.refusals } : {}),
       ...(errObj.requiresAcknowledgement ? { requiresAcknowledgement: errObj.requiresAcknowledgement } : {}),
     },
@@ -2233,6 +2252,7 @@ export async function promoteEnvironmentDeployment(
     orgId?: string;
     confirmDestructive?: boolean;
     confirmedMigrationNames?: string[];
+    confirmTimedJobs?: string[];
     migrations?: Array<{ name?: string; sql: string }>;
     /** Story 6.2: the major brick upgrades acknowledged (`<brick>@<major>`). */
     acknowledgeUpgrades?: string[];
@@ -2263,6 +2283,7 @@ export async function promoteEnvironmentDeployment(
       blockers: errObj.blockers,
       destructiveWarnings: errObj.destructiveWarnings,
       requiredMigrationNames: errObj.requiredMigrationNames,
+      ...(errObj.timedJobs ? { timedJobs: errObj.timedJobs } : {}),
       ...(errObj.refusals ? { refusals: errObj.refusals } : {}),
       ...(errObj.requiresAcknowledgement ? { requiresAcknowledgement: errObj.requiresAcknowledgement } : {}),
     },
@@ -2363,6 +2384,7 @@ export type RollbackExecutionResponse =
       plan: DeployPlanPayload;
       /** Story 6.4: code only (data kept) or with the data restore, its loss window, and whether older code fits the schema. */
       rollback?: RollbackReviewPayload;
+      timedJobs?: TimedJobsPlanPayload;
       /** Story 14.29: the secrets the rollback does not send, so the app keeps the value it has; `savedFor` null: no longer saved. */
       secretsLeft?: Array<{ name: string; ref: string; savedFor: string | null }>;
       /** Story 6.4: set when the data was restored (the bookmark it went back to). */
@@ -2376,6 +2398,7 @@ export type RollbackExecutionResponse =
       error: {
         code: string;
         message: string;
+        timedJobs?: TimedJobPayload[];
         refusals?: UpgradeRefusalPayload[];
         requiresAcknowledgement?: string[];
         /** Story 11.5: the code went back, but the data restore failed (false) or its outcome is unknown. */
@@ -2400,6 +2423,7 @@ export async function rollbackProjectEnvironment(
     orgId?: string;
     /** Story 6.2: the major brick upgrades a roll forward acknowledges (`<brick>@<major>`). */
     acknowledgeUpgrades?: string[];
+    confirmTimedJobs?: string[];
     /** Story 11.5: the deploy the dry run showed as live; a newer one live now is refused (ROLLBACK_LIVE_CHANGED). */
     expectedCurrentDeploymentId?: string | null;
   },
@@ -2423,6 +2447,7 @@ export async function rollbackProjectEnvironment(
     error: {
       code: errObj.code ?? "ROLLBACK_FAILED",
       message: errObj.message ?? "Rollback failed",
+      ...(errObj.timedJobs ? { timedJobs: errObj.timedJobs } : {}),
       ...(errObj.refusals ? { refusals: errObj.refusals } : {}),
       ...(errObj.requiresAcknowledgement ? { requiresAcknowledgement: errObj.requiresAcknowledgement } : {}),
       ...(errObj.codeRolledBack === true ? { codeRolledBack: true } : {}),
@@ -3348,6 +3373,15 @@ export class StudioApiError extends Error {
     this.name = "StudioApiError";
     this.status = status;
     this.code = code;
+  }
+}
+
+/** Story 14.54: a move that would start timed jobs nobody said yes to. */
+export class TimedJobsRefusal extends StudioApiError {
+  readonly timedJobs: TimedJobPayload[];
+  constructor(status: number, code: string, message: string, timedJobs: TimedJobPayload[]) {
+    super(status, code, message);
+    this.timedJobs = timedJobs;
   }
 }
 

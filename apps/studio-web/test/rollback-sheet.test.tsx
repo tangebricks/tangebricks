@@ -5,6 +5,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TIMED_JOBS_COPY } from "../src/copy/timed-jobs.ts";
 import { DONE_NOT_RECORDED } from "../src/copy/deploys.ts";
 import type { EnvironmentDeploymentRecordPayload, RollbackReviewPayload } from "../src/api.ts";
 import { rollbackBlockedReason } from "../src/pages/deploys/rollback-face.ts";
@@ -102,7 +103,36 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const TIMED_JOBS = [{ id: "cron-alarms/due-schedules", does: "Calls the web addresses of the schedules saved in the app." }];
 describe("the rollback sheet (story 11.5)", () => {
+  it.each(["dry run", "answer"])("story 14.54: timed jobs that the %s names start only with the box ticked", async (from) => {
+    const sent: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      if (body.dryRun) return json({ ...dryRun(), timedJobs: { jobs: TIMED_JOBS, confirm: from === "dry run" } });
+      sent.push(body);
+      if (!body.confirmTimedJobs) return json({ ok: false, error: { code: "TIMED_JOBS_CONFIRMATION_REQUIRED", message: "m", timedJobs: TIMED_JOBS } }, 422);
+      return json(rolledBack());
+    });
+    render(sheet(newClient()));
+    const confirm = await screen.findByTestId("confirm-rollback-button");
+    if (from === "answer") {
+      await waitFor(() => expect(isDisabled(confirm)).toBe(false));
+      expect(screen.queryByTestId("timed-jobs-confirm")).toBeNull();
+      fireEvent.click(confirm);
+    }
+    const step = await screen.findByRole("group", { name: TIMED_JOBS_COPY.titles.rollback });
+    expect(step.textContent).toContain(TIMED_JOBS[0]!.does);
+    await waitFor(() => expect(screen.getByTestId("rollback-confirm-reason").textContent).toBe(TIMED_JOBS_COPY.reason));
+    expect(isDisabled(confirm)).toBe(true);
+    if (from === "answer") expect(document.activeElement).toBe(step);
+    fireEvent.click(screen.getByTestId("timed-jobs-confirm-checkbox"));
+    fireEvent.click(confirm);
+    await screen.findByTestId("rollback-success-banner");
+    expect(sent.at(-1)).toMatchObject({ targetDeploymentId: "dep_v1", confirmTimedJobs: ["cron-alarms/due-schedules"] });
+    expect(sent).toHaveLength(from === "answer" ? 2 : 1);
+  });
+
   it("story 11.20: says the cached build is reused only when the dry run says so", async () => {
     // what the API sends: true when it found the target's stored build, false otherwise; an older answer may leave it out
     const { reusedCachedBuild: _sent, ...withoutField } = dryRun();

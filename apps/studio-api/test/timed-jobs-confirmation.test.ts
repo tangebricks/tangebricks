@@ -172,6 +172,89 @@ describe("a move from the sandbox", () => {
   });
 });
 
+describe("an agent, through MCP", () => {
+  const agentOf = async (p: Project) => {
+    const { token } = await p.ok(`/api/orgs/${p.orgId}/mcp-tokens`, { clientName: "claude-code", projectId: p.project, scopes: ["read", "edit", "deploy"] });
+    const tool = async (name: string, args: object) => {
+      const params = { name, arguments: { project: p.project, env: "preview", ...args } };
+      const answer = await p.call("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params }, token);
+      const { result } = answer.body;
+      if (!result) throw new Error(JSON.stringify(answer));
+      return { isError: result.isError === true, json: JSON.parse(result.content[0].text) as Record<string, any> };
+    };
+    /** Asks, and answers with the approval request as the owner reads it. */
+    const request = async (args: object) => {
+      const first = await tool("deploy_apply", args);
+      expect(first.json.error?.code, JSON.stringify(first.json).slice(0, 500)).toBe("APPROVAL_REQUIRED");
+      const id = first.json.error.approvalId as string;
+      const { approvals } = await p.ok(`/api/projects/${p.project}/approvals?status=pending`);
+      return { id, summary: (approvals as Array<{ approvalId: string; summary: any }>).find((a) => a.approvalId === id)!.summary };
+    };
+    const approve = (id: string) => p.ok(`/api/projects/${p.project}/approvals/${id}/approve`, {});
+    return { tool, request, approve };
+  };
+  const refused = (answer: { isError: boolean; json: Record<string, any> }) => {
+    expect(answer.isError).toBe(true);
+    expect(answer.json.error).toMatchObject({ code: "TIMED_JOBS_CONFIRMATION_REQUIRED", timedJobs: IDS.map((id) => ({ id })) });
+    expect(answer.json.error.message).toContain("confirmTimedJobs");
+  };
+
+  it("sees the jobs in the plan, must name them, and starts them only once a person approved exactly that", async () => {
+    const p = await withJobs("jobs-agent");
+    fine(await p.send("preview", "deploy"));
+    const agent = await agentOf(p);
+    await deployedBefore(p);
+    await silentBuilds(p);
+    const plan = (await agent.tool("deploy_plan", {})).json.timedJobs;
+    expect(plan.starting.map((j: { id: string }) => j.id)).toEqual(IDS);
+    expect(plan.next).toContain("confirmTimedJobs");
+
+    refused(await agent.tool("deploy_apply", {}));
+    expect((await p.ok(`/api/projects/${p.project}/approvals?status=pending`)).approvals).toEqual([]);
+    const asking = await agent.request(yes);
+    expect(asking.summary.timedJobs).toEqual(plan.starting);
+    expect((await agent.tool("deploy_apply", { ...yes, approvalId: asking.id })).isError).toBe(true); // nobody approved it yet
+    await agent.approve(asking.id);
+    refused(await agent.tool("deploy_apply", { approvalId: asking.id }));
+    expect(await jobsOn(p)).toBeUndefined();
+    expect((await agent.tool("deploy_apply", { ...yes, approvalId: asking.id })).json).toMatchObject({ status: expect.any(String), env: "preview" });
+    expect(await jobsOn(p)).toEqual(IDS);
+    // They run now: the next plan has nothing to ask.
+    expect((await agent.tool("deploy_plan", {})).json.timedJobs).toBeUndefined();
+  });
+
+  it("a promotion and a rollback the same way, and an approval from before the jobs were named does not start them", async () => {
+    const p = await withJobs("jobs-agent-more");
+    fine(await p.send("preview", "deploy"));
+    const agent = await agentOf(p);
+    const production = { env: "production" };
+    const without = await agent.request(production);
+    await agent.approve(without.id);
+    fine(await p.send("production", "promote"));
+    await deployedBefore(p, "production");
+    refused(await agent.tool("deploy_apply", { ...production, approvalId: without.id }));
+    expect((await agent.tool("deploy_apply", { ...production, ...yes, approvalId: without.id })).isError).toBe(true);
+    expect(await jobsOn(p, "production")).toBeUndefined();
+    const promotion = await agent.request({ ...production, ...yes });
+    expect(promotion.summary.timedJobs.map((j: { id: string }) => j.id)).toEqual(IDS);
+    await agent.approve(promotion.id);
+    expect((await agent.tool("deploy_apply", { ...production, ...yes, approvalId: promotion.id })).isError).toBe(false);
+    expect(await jobsOn(p, "production")).toEqual(IDS);
+
+    const rollbackTo = (await p.ok(`/api/projects/${p.project}/environments/preview/deployments`)).deployments[0].deployId as string;
+    await change(p, "extras");
+    fine(await p.send("preview", "deploy"));
+    await deployedBefore(p);
+    expect((await agent.tool("deploy_plan", { rollbackTo })).json.timedJobs.starting.map((j: { id: string }) => j.id)).toEqual(IDS);
+    refused(await agent.tool("deploy_apply", { rollbackTo }));
+    const back = await agent.request({ rollbackTo, ...yes });
+    expect(back.summary.timedJobs.map((j: { id: string }) => j.id)).toEqual(IDS);
+    await agent.approve(back.id);
+    expect((await agent.tool("deploy_apply", { rollbackTo, ...yes, approvalId: back.id })).isError).toBe(false);
+    expect(await jobsOn(p)).toEqual(IDS);
+  });
+});
+
 it("the list comes from the build, and a build that has jobs always has a list", () => {
   expect(timedJobsOf({ "src/index.ts": "export default app;" })).toEqual([]);
   expect(timedJobsOf({ "src/index.ts": "async function scheduled(" })).toEqual([]);

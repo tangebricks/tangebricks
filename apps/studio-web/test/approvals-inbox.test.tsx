@@ -478,9 +478,13 @@ describe("the detail", () => {
           rollback: { kind: "code_and_data" },
           dataRestore: { takenAt: new Date(NOW - 2 * HOUR).toISOString(), retentionWarning: "Older snapshots are gone." },
           acknowledgedMajors: [{ acknowledge: "brick-a@2", brick: "brick-a", from: "1.4.0", to: "2.0.0" }],
+          timedJobs: [{ id: "cron-alarms/due-schedules", does: "Calls the web addresses of the schedules saved in the app." }],
         },
       }),
       NOW,
+    );
+    expect(screen.getByRole("group", { name: "Approving also starts these timed jobs of the app." }).textContent).toContain(
+      "Calls the web addresses of the schedules saved in the app.",
     );
     expect(screen.getByTestId("approval-acknowledged-majors").textContent).toContain("brick-a: 1.4.0 → 2.0.0 (major)");
     const restore = screen.getByRole("group", { name: "Approving also restores the data to a snapshot" });

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { StudioApiError, promoteSandboxToByoc } from "../api.ts";
-import type { StudioSandboxSummaryPayload } from "../api.ts";
-import { DONE_NOT_RECORDED } from "../copy/deploys.ts";
+import { StudioApiError, TimedJobsRefusal, promoteSandboxToByoc } from "../api.ts";
+import type { StudioSandboxSummaryPayload, TimedJobPayload } from "../api.ts";
+import { TimedJobsConfirm, useTimedJobs } from "../components/TimedJobsConfirm.tsx";
+import { DONE_NOT_RECORDED, environmentName } from "../copy/deploys.ts";
+import { TIMED_JOBS_COPY } from "../copy/timed-jobs.ts";
 import { PROMOTE_COPY } from "../copy/promote.ts";
 import { describeError } from "../copy/errors.ts";
 import type { DescribedError } from "../copy/errors.ts";
@@ -42,6 +44,9 @@ export function PromoteSheet({ project, orgId, sandbox, onOutdated, onClose, onP
   const [moving, setMoving] = useState(false);
   const [failure, setFailure] = useState<DescribedError | null>(null);
   const [moved, setMoved] = useState<PromotedByocFacts | null>(null);
+  // Story 14.54: a move has no plan, so the server's refusal says which timed jobs would start.
+  const [askedJobs, setAskedJobs] = useState<TimedJobPayload[] | null>(null);
+  const timedJobs = useTimedJobs(undefined, askedJobs);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -52,7 +57,7 @@ export function PromoteSheet({ project, orgId, sandbox, onOutdated, onClose, onP
 
   const roleReason = gate.allowed ? null : (gate.reason ?? "");
   const move = async () => {
-    if (!gate.allowed || moving || !sandbox) return;
+    if (!gate.allowed || moving || !sandbox || timedJobs.reason) return;
     const sent = token.trim();
     setToken("");
     setFailure(null);
@@ -63,13 +68,19 @@ export function PromoteSheet({ project, orgId, sandbox, onOutdated, onClose, onP
         ...(sent ? { token: sent } : {}),
         ...(accountId.trim() ? { accountId: accountId.trim() } : {}),
         ...(accountName.trim() ? { accountName: accountName.trim() } : {}),
+        ...timedJobs.part,
         shown: { buildHash: sandbox.buildHash, ...(sandbox.deployedRev !== undefined ? { revision: sandbox.deployedRev } : {}) },
       });
       onPromoted(answer);
       if (mounted.current) setMoved(promotedByocFacts(answer));
     } catch (err) {
       if (err instanceof StudioApiError && err.code === "PLAN_OUTDATED") onOutdated?.();
-      if (mounted.current) setFailure(describeError(err));
+      if (!mounted.current) return;
+      if (err instanceof TimedJobsRefusal) {
+        // The move goes on from here once the jobs are confirmed, so the token does not have to be typed again.
+        setToken(sent);
+        setAskedJobs(err.timedJobs);
+      } else setFailure(describeError(err));
     } finally {
       if (mounted.current) setMoving(false);
     }
@@ -101,8 +112,8 @@ export function PromoteSheet({ project, orgId, sandbox, onOutdated, onClose, onP
               variant="primary"
               data-testid="promote-submit-button"
               loading={moving}
-              disabled={!gate.allowed || !sandbox}
-              disabledReason={roleReason ?? copy.noSandbox}
+              disabled={!gate.allowed || !sandbox || (timedJobs.reason !== null && !moving)}
+              disabledReason={roleReason ?? (sandbox ? (timedJobs.reason ?? "") : copy.noSandbox)}
               onClick={() => void move()}
             >
               {copy.move}
@@ -167,6 +178,14 @@ export function PromoteSheet({ project, orgId, sandbox, onOutdated, onClose, onP
               <Input data-testid="promote-account-name-input" autoComplete="off" value={accountName} onChange={(event) => setAccountName(event.target.value)} />
             </Field>
           </SheetSection>
+        )}
+        {moved ? null : (
+          <TimedJobsConfirm
+            question={timedJobs}
+            title={TIMED_JOBS_COPY.titles.move}
+            where={environmentName("preview")}
+            {...(moving ? { disabledReason: copy.moving } : {})}
+          />
         )}
       </div>
     </Sheet>

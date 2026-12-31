@@ -20,14 +20,14 @@ const DOES: Record<string, string> = {
   "subscription-plans/plan-credits":
     "Adds this period's credits, once, to workspaces on a free plan that has credits, and credits still owed for paid orders, however old. Periods that were missed are not made up for.",
   "subscription-plans/dunning-emails":
-    "Emails the people who manage billing in a workspace whose renewal payment failed, and ends those plans once their extra days are over. Deletes payment notices older than 7 days that belong to no known subscription.",
+    "Emails the people who manage billing in a workspace whose renewal payment failed, and ends those plans once their extra days are over. Deletes payment notices older than 7 days that belong to no known subscription and no open checkout.",
   "subscription-plans/subscription-starts":
     "Asks your payment provider about subscription checkouts whose result never arrived. Links the completed ones, which can turn on the plan and add its credits, and closes the others. It charges nobody.",
   "cron-alarms/due-schedules": "Calls the web addresses of the schedules saved in the app, each at its next time. Times that were missed are not made up for.",
 };
 const CLEAN_UP: TimedJob = {
   id: "app/run-retention",
-  does: "Deletes old workflow runs with their steps: those that ended more than 14 days ago, and those that never ended and have had no new step for 90 days.",
+  does: "Deletes old workflow runs with their steps: by default those that ended more than 14 days ago, and those that never ended and have had no new step for 90 days.",
 };
 
 /** The jobs of a build, by what its files say. */

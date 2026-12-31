@@ -36,8 +36,10 @@ import {
   dataRestoreOf,
   fullHashesOf,
   requesterName,
+  timedJobsOf,
 } from "./approvals.ts";
 import { absoluteTime, relativeAge } from "../../copy/time.ts";
+import { TIMED_JOBS_COPY } from "../../copy/timed-jobs.ts";
 
 // Story 8.5 (EXPERIENCE.md Inbox, approval-request detail; J3; component-specs 15; AD-7, AD-9, AD-10, AD-13): the
 // selected approval request, top to bottom. Who asked and when; the action as a title, then one sentence; a sunk facts
@@ -126,6 +128,7 @@ export function ApprovalDetail({ project, approval, now }: ApprovalDetailProps) 
   const hashes = useMemo(() => fullHashesOf(approval), [approval]);
   const majors = useMemo(() => acknowledgedMajorLines(approval), [approval]);
   const restore = dataRestoreOf(approval, now);
+  const timedJobs = timedJobsOf(approval);
   const revision = approvalRevision(approval);
   const refusal = decisionRefusal(decide.data, decide.error);
 
@@ -230,6 +233,18 @@ export function ApprovalDetail({ project, approval, now }: ApprovalDetailProps) 
             <ul className="flex list-disc flex-col gap-1 pl-5 type-mono">
               {majors.map((line) => (
                 <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </Callout>
+        </div>
+      ) : null}
+
+      {timedJobs.length > 0 ? (
+        <div role="group" aria-label={TIMED_JOBS_COPY.approval} data-testid="approval-timed-jobs">
+          <Callout variant="warn" title={TIMED_JOBS_COPY.approval}>
+            <ul className="flex list-disc flex-col gap-1 pl-5">
+              {timedJobs.map((job) => (
+                <li key={job.id}>{job.does}</li>
               ))}
             </ul>
           </Callout>

@@ -258,6 +258,44 @@ describe("subscription starts after months of sleep", () => {
     expect([await count("sub_subscriptions", "workspace_id = 'ws_unheard' AND plan_id = 'pro'"), await balance("ws_unheard")]).toEqual([0, 100]);
   });
 
+  it("a payment that waited for months is kept until its checkout is settled, whichever job runs first; an unrelated one goes", async () => {
+    const now = day(150);
+    const old = async (ws: string, sub = `sub_${ws}`) => {
+      const period = { start: at(130), end: at(160) };
+      const said = { type: "paid" as const, occurredAt: at(130), period, amountMinor: 4900, currency: "INR" };
+      const event: SubscriptionEvent = { eventId: `evt_${sub}`, subscriptionId: sub, customerId: `cus_${ws}`, ...said };
+      expect(await applySubscriptionEvent(db, event, { graceDays: 3, credits: CREDITS, nowMs: day(130) })).toEqual({ status: "kept" });
+    };
+    const waiting = async () =>
+      (await db.prepare("SELECT event_id AS id FROM sub_pending_provider_events ORDER BY event_id").all<{ id: string }>()).results.map((r) => r.id);
+    for (const ws of ["ws_paid", "ws_expired"]) {
+      await workspace(ws);
+      await start(ws);
+      if (ws === "ws_paid") provider.complete("sub_ws_paid"); // completes the page made last
+      await old(ws);
+    }
+    await old("another_product");
+
+    // The provider cannot be reached on the first run: the job that clears events runs before the answer is there, more than once.
+    provider.faults.set("fetchStart", "down");
+    for (const later of [0, MINUTE]) {
+      await dunning(now + later);
+      expect(await sweep(now + later)).toMatchObject({ settled: 0 });
+      expect(await waiting()).toEqual(["evt_sub_ws_expired", "evt_sub_ws_paid"]);
+    }
+    provider.faults.clear();
+    for (const { state } of provider.pages.values()) if (state.status !== "complete") Object.assign(state, { status: "expired", url: null });
+    for (const later of [DAY, DAY + MINUTE]) {
+      await dunning(now + later);
+      await sweep(now + later);
+    }
+    expect([await plan("ws_paid"), await ledger("ws_paid"), await balance("ws_paid")]).toEqual(["pro/active", ["plan-credits:pro:order"], 1000]);
+    await dunning(now + DAY + 2 * MINUTE);
+    // Its checkout ended without a payment here, so nothing waits for that one any more.
+    expect(await waiting()).toEqual([]);
+    expect(await balance("ws_expired")).toBe(0);
+  });
+
   it("after refused deletions it asks about five workspaces a run, five subscriptions each, once", async () => {
     for (let w = 0; w < 6; w += 1) for (let s = 0; s < 6; s += 1) await link(`ws_${w}`, `${w}_${s}`);
     await db.prepare("UPDATE sub_provider_links SET check_at = ?").bind(at(-150)).run();
