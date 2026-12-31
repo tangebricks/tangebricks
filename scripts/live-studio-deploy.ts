@@ -174,6 +174,7 @@ import { createCookieClient } from "./lib/cookie-client.ts";
 import { interruptibleRun } from "./lib/interruptible-run.ts";
 import { mayRestore } from "./lib/restore-guard.ts";
 import { createAppFetch } from "./lib/safe-deploys/app-fetch.ts";
+import { createD1Usage } from "./lib/safe-deploys/d1-usage.ts";
 import { SAFE_DEPLOYS_CALLS_FILE, SAFE_DEPLOYS_RESULT_FILE, runSafeDeploys } from "./lib/safe-deploys/run.ts";
 import { auditCliCheck } from "./lib/app-audit-check.ts";
 import { prepareUpgradeReleases, releaseBundleSources, releaseBundler, rollbackDrillMigration } from "./lib/upgrade-drill.ts";
@@ -679,6 +680,7 @@ export async function runLiveStudioDeploy(deps: LiveStudioDeployDeps): Promise<L
     () => deps.randomHex(4),
     () => new Date(),
     STUDIO_TEST_NAME_POLICY,
+    accountId,
   );
   const live = ledger.entries().filter((e) => e.status !== "removed");
   if (live.length > 0)
@@ -707,9 +709,10 @@ export async function runLiveStudioDeploy(deps: LiveStudioDeployDeps): Promise<L
   let phase = "preflight";
   const calls: CallLine[] = [];
   const safeDeploys = deps.blueprint === "safe-deploys" ? createAppFetch(deps.workerFetch) : null;
+  const d1 = createD1Usage(deps.cloudflareFetch);
   const guarded = openGuardedStudio({
     credentials: deps.credentials,
-    cloudflareFetch: deps.cloudflareFetch,
+    cloudflareFetch: safeDeploys ? d1.fetch : deps.cloudflareFetch,
     workerFetch: safeDeploys?.fetch ?? deps.workerFetch,
     bundle: deps.bundle,
     ...(deps.bundleSources ? { bundleSources: deps.bundleSources } : {}),
@@ -865,6 +868,7 @@ export async function runLiveStudioDeploy(deps: LiveStudioDeployDeps): Promise<L
           setPhase: (p) => (phase = p),
           calls,
           app: safeDeploys,
+          d1,
           randomHex: deps.randomHex,
           sleep,
           pollTimeoutMs,
@@ -3500,7 +3504,8 @@ async function main(argv: string[]): Promise<number> {
         : { kits: await nodeKits(releases ? [releases.a, releases.b].map((r) => ({ tag: r.tag, root: r.root })) : []) }),
       ledgerStore: run.ledgerStore,
       randomHex: (n) => randomBytes(n).toString("hex"),
-      root: repoRoot,
+      // --evidence-root <folder>: a practice run keeps its evidence out of the repository.
+      root: resolve(arg("--evidence-root") ?? repoRoot),
     });
   } finally {
     await run.endOfInterruptedRun();

@@ -175,7 +175,7 @@ if (existing) {
   }
   renameSync(ledgerPath, `${ledgerPath}.${new Date().toISOString().replace(/[:.]/g, "-")}.done`); // a finished ledger is kept, and a new suffix is used
 }
-const ledger = openLedger(store, () => newSuffix((n) => randomBytes(n)));
+const ledger = openLedger(store, () => newSuffix((n) => randomBytes(n)), undefined, undefined, credentials.accountId);
 const names = resourceNames(ledger.suffix);
 const accessKey = loadOrCreateAccessKey(fileKeyStore(join(stateDir, "access-key.txt")), (n) => randomBytes(n));
 // Story 1.17: when Studio's root PX_TELEMETRY_SECRET is in this environment, the Worker gets its project's derived

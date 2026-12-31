@@ -12,6 +12,7 @@ import type { LedgerData } from "../../packages/deploy/src/provisioner/index.ts"
 import { interruptibleRun } from "../lib/interruptible-run.ts";
 import { runTeardownOnly } from "../lib/live-studio.ts";
 import { mayRestore } from "../lib/restore-guard.ts";
+import { createD1Usage } from "../lib/safe-deploys/d1-usage.ts";
 import { createAppFetch } from "../lib/safe-deploys/app-fetch.ts";
 import { SAFE_DEPLOYS_CALLS_FILE, SAFE_DEPLOYS_RESULT_FILE } from "../lib/safe-deploys/run.ts";
 import { installSignalTeardown, nodeBundler, runLiveStudioDeploy } from "../live-studio-deploy.ts";
@@ -117,8 +118,10 @@ describe("the safe-deploys drill, rehearsed with the real app on the fake Cloudf
     expect(result.stoppedBecause, lines.join("\n")).toBeNull();
     expect(result.completed).toBe(true);
     expect(result.steps).toMatchObject({
-      move: { sandboxRows: 2, sandboxRowsCopied: 0, sameBuild: true },
+      move: { sandboxRows: 2, sandboxRowsCopied: 0, sameBuild: true, signedInAfterMove: { preview: true, production: true } },
       unchanged: { writes: 0 },
+      rules: { rowsKept: 2, newValuesSaved: true, rollback: { kind: "code", olderAppWrites: true }, stricter: { said: true, refusedByTheApp: true } },
+      manyRows: { rows: 8_000 },
       fields: { renameAsks: { writes: 0 }, removed: { rowsKept: 3 } },
       migrationOnly: { ran: true },
       failedDeploy: {
@@ -171,7 +174,7 @@ describe("whatever happens, the run's resources go and nothing else does", () =>
     const { fake, deps } = await world();
     const result = await runLiveStudioDeploy({ ...deps, bundle: quick, workerFetch: healthy });
     expect(result.completed).toBe(false);
-    expect(result.steps.move).toBeDefined();
+    expect(result.stoppedBecause).toContain("making a workspace on preview");
     expect(result.teardown!.removed).toHaveLength(6);
     expect(result.teardown!.leftBehind).toEqual([]);
     onlyOthersAreLeft(fake);
@@ -263,4 +266,13 @@ test("an answer about the plan's CPU limit is told apart from a failure of the a
   await app.fetch(new Request("https://app.test/limit"));
   await app.fetch(new Request("https://app.test/other"));
   expect(app.overCpuLimit).toEqual(["GET /limit"]);
+});
+
+test("the rows and the time of a database's answers are counted, and nothing else", async () => {
+  const meta = { rows_read: 3, rows_written: 2, duration: 1.5 };
+  const usage = createD1Usage(async () => Response.json({ result: [{ meta }, { meta }, {}] }));
+  const answer = await usage.fetch(new Request("https://api.cloudflare.com/client/v4/accounts/a/d1/database/b/query", { method: "POST" }));
+  await usage.fetch(new Request("https://api.cloudflare.com/client/v4/accounts/a/workers/scripts"));
+  expect(((await answer.json()) as { result: unknown[] }).result).toHaveLength(3);
+  expect(usage).toMatchObject({ rowsRead: 6, rowsWritten: 4, milliseconds: 3 });
 });

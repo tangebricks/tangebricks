@@ -5,6 +5,7 @@ import { createDrill } from "./context.ts";
 import type { SafeDeploysParams } from "./context.ts";
 import { changeFieldsWithRows, moveTheSandbox } from "./data-steps.ts";
 import { moveThatDeletes, replaceTheKeys } from "./keys-and-late-move.ts";
+import { changeRulesWithRows, copyManyRows } from "./rule-steps.ts";
 import { goBackWithTheCode, goBackWithTheData } from "./recovery-steps.ts";
 
 export const SAFE_DEPLOYS_RESULT_FILE = "studio-safe-deploys-result.json";
@@ -20,14 +21,18 @@ export async function runSafeDeploys(p: SafeDeploysParams): Promise<void> {
   const d = createDrill(p);
   p.steps.notProven = NOT_PROVEN;
   try {
-    await moveTheSandbox(d);
-    const user = await changeFieldsWithRows(d);
-    const good = await p.studioEnv.STUDIO_DB.prepare(
-      "SELECT deploy_id FROM deployments WHERE project_id = ? AND env_name = 'preview' ORDER BY created_at DESC, rowid DESC LIMIT 1",
-    )
-      .bind(p.project)
-      .first<{ deploy_id: string }>();
-    const other = await goBackWithTheCode(d, user, good!.deploy_id);
+    const newestDeploy = async () =>
+      (await p.studioEnv.STUDIO_DB.prepare(
+        "SELECT deploy_id FROM deployments WHERE project_id = ? AND env_name = 'preview' ORDER BY created_at DESC, rowid DESC LIMIT 1",
+      )
+        .bind(p.project)
+        .first<{ deploy_id: string }>())!.deploy_id;
+    const users = await moveTheSandbox(d);
+    const user = users.preview;
+    await changeFieldsWithRows(d, users);
+    await changeRulesWithRows(d, user, await newestDeploy());
+    await copyManyRows(d, user);
+    const other = await goBackWithTheCode(d, user, await newestDeploy());
     await goBackWithTheData(d, user, other);
     await replaceTheKeys(d, user);
     await moveThatDeletes(d);
@@ -36,6 +41,9 @@ export async function runSafeDeploys(p: SafeDeploysParams): Promise<void> {
       error.message += ` (Cloudflare stopped ${p.app.overCpuLimit.length} request(s) of the app for their CPU time: ${p.app.overCpuLimit.slice(0, 5).join(", ")}. That is the plan's limit, 10 ms on Workers Free. Run the drill again, or on Workers Paid, before you call it a bug.)`;
     throw error;
   } finally {
+    p.steps.readyChecks = d.readyChecks();
+    // What the deployed app wrote for its users is not in it: a few hundred rows at most.
+    p.steps.d1 = { rowsRead: p.d1.rowsRead, rowsWritten: p.d1.rowsWritten };
     p.steps.overCpuLimit = p.app.overCpuLimit;
   }
 }

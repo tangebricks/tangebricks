@@ -12,7 +12,7 @@ const FAILED_FIELDS: Field[] = [
 ];
 const NOW = [TITLE, TOTAL, ...ADDED];
 
-type Review = {
+export type Review = {
   kind?: string;
   dataKept?: boolean;
   dataRestore?: { available?: boolean; takenAt?: string; lossWindow?: string };
@@ -47,6 +47,7 @@ export async function goBackWithTheCode(d: Drill, user: AppUser, good: string) {
     return items.length > 0 && items.every((i) => !("extra" in i));
   });
   must("the older app answers", older, {});
+  await d.isReady("preview", "the code rollback");
   await user.notes({ title: "by the older app", total: 5 });
   const written = await d.noteIn("preview", "by the older app");
   must("the older app saves rows beside the newer columns", written?.total === 5 && written.extra === null, { found: written !== null });
@@ -70,7 +71,7 @@ export async function goBackWithTheCode(d: Drill, user: AppUser, good: string) {
     rowsKept,
     stalePlan: stale,
   };
-  d.say("4s. after a failed deploy the code went back alone and the older app saved a row; a deploy with an old plan was refused");
+  d.say("6s. after a failed deploy the code went back alone and the older app saved a row; a deploy with an old plan was refused");
   return other.id;
 }
 
@@ -115,6 +116,7 @@ export async function goBackWithTheData(d: Drill, user: AppUser, target: string)
     appWorks: works,
   };
   must("the later row is gone, the removed values are back and the app works", settled && works && d.restores() === 1, p.steps.dataRestore);
+  await d.isReady("preview", "the restore");
   await d.setNotes("the draft is what preview runs again", ...NOW, ...FAILED_FIELDS, { name: "more", type: "text" });
-  d.say("5s. the data went back to before a removed field: its values are there again, the later row is gone");
+  d.say("7s. the data went back to before a removed field: its values are there again, the later row is gone");
 }

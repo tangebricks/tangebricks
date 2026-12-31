@@ -21,34 +21,30 @@ export async function moveTheSandbox(d: Drill) {
   must("moving the sandbox to preview and production", moved.status === 200 && moved.body.ok === true, { status: moved.status, error: moved.body.error });
   d.noteOrigin("preview", (moved.body.byocDeploy as { url?: string } | undefined)?.url);
   d.noteOrigin("production", (moved.body.byocProductionDeployment as { deployment?: { url?: string } } | undefined)?.deployment?.url);
-  const [preview, production] = await Promise.all([d.rows("preview"), d.rows("production")]);
-  // A move does not make the secrets that a deploy of preview makes (core-auth's): recorded here, and made by the deploys below.
-  const signInAfterMove = await d.asksForACode("preview");
+  const generated = await p.readGeneratedSecret();
+  must("the move made the app's own secret", generated !== null, {});
+  p.secrets.generatedBetterAuthSecret = generated!;
+  await Promise.all([d.isReady("preview", "the move"), d.isReady("production", "the move")]);
+  const copied = (await Promise.all([d.rows("preview"), d.rows("production")])).flat().length;
   const step = {
-    signInAfterMove,
     sandboxRows: 2,
     sameBuild: moved.body.buildHashMatched === true,
     sandboxRemoved: moved.body.sandboxDestroyed === true,
     // By design (docs): the app and its tables move, the sandbox's test rows do not.
-    sandboxRowsCopied: preview.length + production.length,
+    sandboxRowsCopied: copied,
   };
-  must("the same build moved, and the sandbox's rows stayed behind", step.sameBuild && step.sandboxRemoved && step.sandboxRowsCopied === 0, step);
-  p.steps.move = step;
-
-  d.setPhase("make-secrets");
-  await d.deployed("deploying preview once more, which makes the app's own secrets", "preview");
-  const generated = await p.readGeneratedSecret();
-  must("Studio made the app's secret", generated !== null, {});
-  p.secrets.generatedBetterAuthSecret = generated!;
-  await d.deployed("promoting it", "production");
+  must("the same build moved, and the sandbox's rows stayed behind", step.sameBuild && step.sandboxRemoved && copied === 0, step);
+  // Nothing is deployed in between: what moved is what people sign in to.
+  const [preview, production] = await Promise.all([d.signUp("preview"), d.signUp("production")]);
+  p.steps.move = { ...step, signedInAfterMove: { preview: await preview.signedIn(), production: await production.signedIn() } };
   p.steps.unchanged = await d.nothingToDo("an unchanged redeploy", "unchanged");
-  d.say("1s. the sandbox moved to preview and production; an unchanged redeploy of both wrote nothing");
+  d.say("1s. the sandbox moved to preview and production; people sign in on both; an unchanged redeploy of both wrote nothing");
+  return { preview, production };
 }
 
-export async function changeFieldsWithRows(d: Drill): Promise<AppUser> {
+export async function changeFieldsWithRows(d: Drill, { preview, production }: { preview: AppUser; production: AppUser }) {
   const { p, must } = d;
   d.setPhase("rows");
-  const [preview, production] = await Promise.all([d.signUp("preview"), d.signUp("production")]);
   await preview.notes({ title: "first", amount: 12 });
   await preview.notes({ title: "second", amount: 7 });
   await production.notes({ title: "live", amount: 3 });
@@ -56,7 +52,6 @@ export async function changeFieldsWithRows(d: Drill): Promise<AppUser> {
 
   d.setPhase("add-fields");
   await d.setNotes("a text, a date, a long text and a relation are added", TITLE, AMOUNT, ...ADDED);
-  const readyBefore = await d.ready("preview", await d.accessKey("preview"));
   await d.deployed("deploying the new fields", "preview");
   const added = { columns: await d.columns("preview"), rowsKept: d.kept("fields added", before, await d.rows("preview")) };
   must(
@@ -73,9 +68,6 @@ export async function changeFieldsWithRows(d: Drill): Promise<AppUser> {
     Object.entries(values).every(([k, v]) => third?.[k] === v),
     { third: Object.keys(third ?? {}) },
   );
-
-  // Recorded and not required: the app compares the text of each migration, and that of the table is new after a field change.
-  const readyz = { before: readyBefore, after: await d.ready("preview", await d.accessKey("preview")) };
 
   // Studio's page changes the name in one step, which deletes the old column: it has to ask.
   before = await d.rows("preview");
@@ -97,7 +89,7 @@ export async function changeFieldsWithRows(d: Drill): Promise<AppUser> {
   const removed = await d.asksThenDeploys("removing a field", "preview", /drop_column__notes_amount/, "remove-field");
   must("the removed column is gone", !(await d.columns("preview")).includes("amount"), {});
   const rowsKept = d.kept("a field removed", before, await d.rows("preview"), ["amount"]);
-  p.steps.fields = { added, readyz, renameAsks, renamed: { copied: copied.length }, removed: { asked: removed.asked, rowsKept } };
+  p.steps.fields = { added, renameAsks, renamed: { copied: copied.length }, removed: { asked: removed.asked, rowsKept } };
   d.say("2s. fields added, renamed and removed on a preview with rows; the rows keep their values; what deletes data asked first");
 
   d.setPhase("migration-only");
@@ -113,5 +105,4 @@ export async function changeFieldsWithRows(d: Drill): Promise<AppUser> {
   must("the deploy that only ran a migration asked whether the app answers", step.checks > 0 && step.ran, step);
   p.steps.migrationOnly = step;
   d.say("3s. a deploy that only ran a migration checked the app");
-  return preview;
 }

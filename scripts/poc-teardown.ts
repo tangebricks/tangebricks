@@ -38,9 +38,15 @@ if (store.read() === null) {
   console.log("there is no ledger in that folder: nothing to remove");
   process.exit(0);
 }
-const ledger = openLedger(store, () => {
-  throw new Error("unreachable: the ledger exists");
-});
+const ledger = openLedger(
+  store,
+  () => {
+    throw new Error("unreachable: the ledger exists");
+  },
+  undefined,
+  undefined,
+  credentials.accountId,
+);
 const live = ledger.entries().filter((e) => e.status !== "removed");
 console.log(
   live.length === 0 ? "the ledger lists nothing that is still in the account" : `the ledger lists: ${live.map((e) => `${e.kind} ${e.name}`).join(", ")}`,

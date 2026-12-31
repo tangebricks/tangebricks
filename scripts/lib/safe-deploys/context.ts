@@ -1,12 +1,14 @@
 // What the steps of the safe-deploys drill share: Studio's routes, the app as its user sees it, and the real tables.
 import type { StudioApiEnv } from "../../../apps/studio-api/src/index.ts";
 import { projectSecrets } from "../../../apps/studio-api/src/project-signing.ts";
+import { COLUMNS_QUERY } from "../../../packages/assembler/src/readyz-entities.ts";
 import { KEY_HEADER } from "../../../packages/deploy/src/worker/gate.ts";
 import { signInByEmailCode } from "../auth-profile-drill.ts";
 import { createCookieClient } from "../cookie-client.ts";
 import type { CallLine, StudioCall } from "../live-studio.ts";
 import { failedAnswer } from "../upgrade-drill-run.ts";
 import type { AppFetch } from "./app-fetch.ts";
+import type { D1Usage } from "./d1-usage.ts";
 
 export type EnvName = "preview" | "production";
 export type Row = Record<string, unknown>;
@@ -26,6 +28,7 @@ export interface SafeDeploysParams {
   setPhase: (phase: string) => void;
   calls: CallLine[];
   app: AppFetch;
+  d1: D1Usage;
   randomHex: (bytes: number) => string;
   sleep: (ms: number) => Promise<void>;
   pollTimeoutMs: number;
@@ -40,6 +43,10 @@ export interface Field {
   type: string;
   required?: boolean;
   relation?: string;
+  values?: string[];
+  currencies?: string[];
+  maxLength?: number;
+  max?: number;
 }
 export const TABLE = "ent_notes";
 export const TITLE: Field = { name: "title", type: "text", required: true };
@@ -53,6 +60,16 @@ export const ADDED: Field[] = [
   { name: "client", type: "relation", relation: "clients" },
 ];
 
+/** Every rule here gets wider in the drill (rule-steps.ts), on tables that have rows by then. */
+const ORDERS: Field[] = [
+  { name: "ref", type: "text", required: true },
+  { name: "state", type: "enum", values: ["open"] },
+  { name: "code", type: "text", maxLength: 5 },
+  { name: "fee", type: "money", currencies: ["INR"] },
+];
+/** The table with many rows. */
+export const VISITS: Field[] = [TITLE, { name: "state", type: "enum", values: ["open"] }];
+
 export function safeDeploysOps(): Array<Record<string, unknown>> {
   return [
     ...["multi-workspace", "core-auth", "omnichannel-outbound", "dynamic-entities"].map((brickId, i) => ({
@@ -63,6 +80,8 @@ export function safeDeploysOps(): Array<Record<string, unknown>> {
     })),
     { opId: "op_identity", type: "set_identity", identity: "core-auth" },
     { opId: "op_clients", type: "add_entity", entity: { name: "clients", workspaceScoped: true, fields: [{ name: "name", type: "text", required: true }] } },
+    { opId: "op_orders", type: "add_entity", entity: { name: "orders", workspaceScoped: true, fields: ORDERS } },
+    { opId: "op_visits", type: "add_entity", entity: { name: "visits", workspaceScoped: true, fields: VISITS } },
     { opId: "op_notes", type: "add_entity", entity: { name: "notes", workspaceScoped: true, fields: [TITLE, AMOUNT] } },
   ];
 }
@@ -73,6 +92,9 @@ const requiredNames = (answer: Answer): string[] => (answer.body.error as { requ
 /** A person signed in to the app in one environment, with a workspace of their own. */
 export interface AppUser {
   notes: (fields: Row) => Promise<string>;
+  save: (entity: string, fields: Row) => Promise<string>;
+  /** One try, for what the app may refuse. */
+  attempt: (entity: string, fields: Row) => Promise<number>;
   clients: (name: string) => Promise<string>;
   /** The notes as the app gives them. */
   list: () => Promise<Row[]>;
@@ -106,13 +128,15 @@ export function createDrill(p: SafeDeploysParams) {
     const answer = await post("/ops", { summary: what, ops: ops.map((op) => ({ opId: `op_drill_${(opCount += 1)}`, ...op })) });
     must(what, answer.status === 200, { status: answer.status, error: answer.body.error });
   };
-  const setNotes = (what: string, ...fields: Field[]) => change(what, [{ type: "update_entity", entity: { name: "notes", workspaceScoped: true, fields } }]);
+  const setFields = (what: string, name: string, fields: Field[]) => change(what, [{ type: "update_entity", entity: { name, workspaceScoped: true, fields } }]);
+  const setNotes = (what: string, ...fields: Field[]) => setFields(what, "notes", fields);
 
   const deploy = (envName: EnvName, body: object = {}) => environment(envName, envName === "preview" ? "deploy" : "promote", body);
   /** A deploy that has to work; gives its id, to roll back to. */
   const deployed = async (what: string, envName: EnvName, body: object = {}) => {
     const answer = await deploy(envName, body);
     must(what, answer.status === 200 && answer.body.ok === true, { status: answer.status, error: answer.body.error });
+    await isReady(envName, what);
     return { id: String(answer.body.deployId), action: String(answer.body.action), body: answer.body };
   };
   /** A request that has to be refused, with nothing written to Cloudflare. */
@@ -131,7 +155,7 @@ export function createDrill(p: SafeDeploysParams) {
     return { asked, id: done.id };
   };
 
-  const rows = (envName: EnvName) => p.select(envName, `SELECT * FROM ${TABLE} ORDER BY title`);
+  const rows = (envName: EnvName, table = TABLE) => p.select(envName, `SELECT * FROM ${table} ORDER BY created_at, id`);
   const columns = async (envName: EnvName): Promise<string[]> => {
     const [table] = await p.select(envName, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '${TABLE}'`);
     return [...String(table?.sql ?? "").matchAll(/(?:^|[(,])\s*"(\w+)"\s+(?:TEXT|REAL|INTEGER)\b/gm)].map((m) => m[1]!);
@@ -184,6 +208,8 @@ export function createDrill(p: SafeDeploysParams) {
     };
     return {
       notes: (fields) => create("notes", fields),
+      save: create,
+      attempt: async (entity, fields) => (await client.request("POST", `/api/${entity}`, fields, inWorkspace)).status,
       clients: (name) => create("clients", { name }),
       list: async () => ((await client.request("GET", "/api/notes", undefined, inWorkspace)).json.items as Row[] | undefined) ?? [],
       signedIn: async () => (await client.request("GET", "/api/auth/me")).status === 200,
@@ -200,11 +226,17 @@ export function createDrill(p: SafeDeploysParams) {
       .fetch(new Request(`${originOf.get(envName)}/readyz`, { redirect: "manual", headers: { [KEY_HEADER]: key } }))
       .then(async (r) => ({ status: r.status, checks: ((await r.json().catch(() => ({}))) as { checks?: unknown }).checks }))
       .catch(() => ({ status: 0 }));
-  /** The app's answer to somebody who wants to sign in. */
-  const asksForACode = async (envName: EnvName) => {
-    const client = createCookieClient(p.app.fetch, originOf.get(envName)!);
-    const body = { email: `drill-${p.randomHex(4)}@tangebricks.test`, type: "sign-in" };
-    return (await client.request("POST", "/api/auth/email-otp/send-verification-otp", body)).status;
+  let readyChecks = 0;
+  /** /readyz has to answer 200 after every deploy and rollback. It hides why a query failed, so then the drill sends that query itself. */
+  const isReady = async (envName: EnvName, after: string) => {
+    const key = await accessKey(envName);
+    let answer: Awaited<ReturnType<typeof ready>> = { status: 0 };
+    if (await until(async () => (answer = await ready(envName, key)).status === 200)) return void (readyChecks += 1);
+    const query = await p.select(envName, COLUMNS_QUERY).then(
+      (found) => `gives ${found.length} columns`,
+      (error: unknown) => `fails: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    must(`/readyz answers 200 on ${envName} after ${after}`, false, { ...answer, columnsQuery: query });
   };
   /** Deploys both environments again with nothing changed: no write may leave. */
   const nothingToDo = async (what: string, name: string) => {
@@ -242,7 +274,9 @@ export function createDrill(p: SafeDeploysParams) {
     signUp,
     noteOrigin,
     ready,
-    asksForACode,
+    isReady,
+    readyChecks: () => readyChecks,
+    setFields,
     nothingToDo,
   };
 }

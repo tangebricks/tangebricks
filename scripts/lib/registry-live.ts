@@ -82,7 +82,7 @@ export async function runRegistryLive(deps: RegistryLiveDeps): Promise<RegistryL
   const live = existing?.entries.filter((e) => e.status !== "removed") ?? [];
   if (live.length > 0)
     throw new Error(`the ledger lists ${live.length} resource(s) not yet removed (${live.map((e) => e.name).join(", ")}): run with --teardown first`);
-  const ledger = openLedger(deps.ledgerStore, () => deps.randomHex(4), now, STUDIO_TEST_NAME_POLICY);
+  const ledger = openLedger(deps.ledgerStore, () => deps.randomHex(4), now, STUDIO_TEST_NAME_POLICY, deps.credentials.accountId);
   const runPrefix = `px-${studioTestProject(ledger.suffix)}-`;
   const names = { worker: `${runPrefix}registry`, database: `${runPrefix}registry-db` };
   const secret = deps.randomHex(32);
@@ -229,7 +229,7 @@ export async function runRegistryTeardown(
 ): Promise<{ removed: string[]; leftBehind: string[] }> {
   const data = deps.ledgerStore.read();
   if (!data) return { removed: [], leftBehind: [] };
-  const ledger = openLedger(deps.ledgerStore, () => data.suffix, undefined, STUDIO_TEST_NAME_POLICY);
+  const ledger = openLedger(deps.ledgerStore, () => data.suffix, undefined, STUDIO_TEST_NAME_POLICY, deps.credentials.accountId);
   const guardedFetch = createGuardedFetch({
     fetch: deps.cloudflareFetch,
     accountId: deps.credentials.accountId,

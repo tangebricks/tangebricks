@@ -2053,6 +2053,7 @@ export async function runAgentBench(deps: AgentBenchDeps): Promise<RunRecord> {
     () => deps.randomHex(4),
     () => new Date(),
     STUDIO_TEST_NAME_POLICY,
+    accountId,
   );
   const live = ledger.entries().filter((e) => e.status !== "removed");
   if (live.length > 0)

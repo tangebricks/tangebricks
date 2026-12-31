@@ -101,7 +101,7 @@ export async function runCreateLive(deps: CreateLiveDeps): Promise<CreateLiveRes
   const live = existing?.entries.filter((e) => e.status !== "removed") ?? [];
   if (live.length > 0)
     throw new Error(`the ledger lists ${live.length} resource(s) not yet removed (${live.map((e) => e.name).join(", ")}): run with --teardown first`);
-  const ledger = openLedger(deps.ledgerStore, () => deps.randomHex(4), now, STUDIO_TEST_NAME_POLICY);
+  const ledger = openLedger(deps.ledgerStore, () => deps.randomHex(4), now, STUDIO_TEST_NAME_POLICY, deps.credentials.accountId);
   const runPrefix = `px-${studioTestProject(ledger.suffix)}-`;
   const appName = `${runPrefix}${CREATE_DRILL_SUFFIX}`;
   // The app names production's Worker and database after its folder, and staging's after that with -staging.

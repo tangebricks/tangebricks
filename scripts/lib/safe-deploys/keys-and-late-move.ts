@@ -56,7 +56,7 @@ export async function replaceTheKeys(d: Drill, user: AppUser) {
   must("no app needs the old root key", report.appsToDeploy === 0 && report.notNeeded.includes("PX_TELEMETRY_SECRET_OLD"), report);
   delete env.PX_TELEMETRY_SECRET_OLD;
   let ready: Awaited<ReturnType<typeof d.ready>> = { status: 0 };
-  // Its checks are only given to somebody with the key. Whether they are all well is recorded, see data-steps.ts.
+  // Its checks are only given to somebody with the key. That they are all well was checked after the deploy.
   const newKeyOpens = await d.until(async () => (ready = await d.ready("preview", access)).checks !== undefined);
   const oldKeyRefused = await d.until(async () => (await d.ready("preview", oldAccess)).status === 401);
   // The app's own secret was opened with the new key and is the same: a session from before still opens the app.
@@ -71,7 +71,7 @@ export async function replaceTheKeys(d: Drill, user: AppUser) {
   must("the app has the new secrets and kept its own", newKeyOpens && oldKeyRefused && step.sessionStillOpens && step.productionRow === 3, { ...step, ready });
   const after = await d.nothingToDo("a redeploy after the keys", "keys-unchanged");
   p.steps.keys = { ...step, after, skipped: "the hour and the day of waiting in the docs: nothing else worked on this Studio" };
-  d.say("6s. the root keys were replaced: saved secrets and the token open, both apps were deployed, sessions still open");
+  d.say("8s. the root keys were replaced: saved secrets and the token open, both apps were deployed, sessions still open");
 }
 
 export async function moveThatDeletes(d: Drill) {
@@ -91,5 +91,5 @@ export async function moveThatDeletes(d: Drill) {
   );
   must("it names the migration", stopped.names.includes("9930_clear.sql"), stopped);
   p.steps.moveThatDeletes = { ...stopped, rowsKept: d.kept("after the stopped move", before, await d.rows("preview")) };
-  d.say("7s. a move with a waiting migration that deletes rows stopped, and nothing was written");
+  d.say("9s. a move with a waiting migration that deletes rows stopped, and nothing was written");
 }
