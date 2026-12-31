@@ -113,6 +113,9 @@ See [Using bricks outside the monorepo](../../docs/using-bricks-outside-the-mono
   depend on both tarballs (`file:` paths) and override `@tangebricks/sdk` to the sdk tarball, so this brick's `@tangebricks/sdk`
   dependency resolves to it. Runtime dependencies: `@tangebricks/sdk`, `hono` and `zod`.
 - **TypeScript sources.** `exports` point at `src/index.ts`; bundle with wrangler or esbuild.
+- **Only the middleware.** `@tangebricks/multi-workspace/middleware` has `workspaceMiddleware`, `requireNotSuspended` and their
+  helpers without the routes. See
+  [Using part of a brick](../../docs/using-bricks-outside-the-monorepo.md#using-part-of-a-brick) for what you then check yourself.
 - **Mount.** Mount the routes and put the guard in front of every workspace-scoped path of the other bricks:
 
   ```ts

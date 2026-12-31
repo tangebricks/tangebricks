@@ -47,6 +47,8 @@ See [Using bricks outside the monorepo](../../docs/using-bricks-outside-the-mono
   depend on both tarballs (`file:` paths) and override `@tangebricks/sdk` to the sdk tarball. Runtime dependencies:
   `@tangebricks/sdk`, `hono` and `zod`.
 - **TypeScript sources.** `exports` point at `src/index.ts`; bundle with wrangler or esbuild.
+- **Only the service.** `@tangebricks/audit-trail/service` has `AuditTrailService` without the routes. See
+  [Using part of a brick](../../docs/using-bricks-outside-the-monorepo.md#using-part-of-a-brick) for what you then check yourself.
 - **Mount.** The routes are `POST /audit/events`, `GET /audit/events` and `GET /audit/export`, relative to your
   prefix. Put multi-workspace's `workspaceMiddleware` in front of them:
 

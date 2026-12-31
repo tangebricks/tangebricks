@@ -492,6 +492,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Use one part of a brick without the rest.** `@tangebricks/credit-wallet/service` (the ledger), `@tangebricks/multi-workspace/middleware`,
+  `@tangebricks/audit-trail/service` and `@tangebricks/edge-traffic-armor/middleware` leave out the brick's routes and Hono. The main imports
+  stay as they are. What your app then checks itself, with two examples: "Using part of a brick" in
+  [docs/using-bricks-outside-the-monorepo.md](docs/using-bricks-outside-the-monorepo.md#using-part-of-a-brick).
 - **A new password for people who forgot theirs.** Where Studio can send email, the sign-in page has "Forgot your password?":
   a code by email, then a new password. **Your account** has a form to change the password. Both end every other sign-in of
   the person and send an email about the change. See [A forgotten password](docs/sign-up-controls.md#a-forgotten-password).
