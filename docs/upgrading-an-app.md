@@ -206,7 +206,9 @@ Some changes apply, but leave something for you:
   `.dev.vars.example`. If your app already has a secret of that name for something else, the brick will read it: rename
   yours first;
 - a brick whose own npm dependencies changed, other than `hono`: npm installs them for the brick, but the app's own pins
-  of the same packages in `package.json` stay as they are. The command names the packages.
+  of the same packages in `package.json` stay as they are. The command names the packages;
+- a brick whose workflow steps run differently, such as a step that may now be retried or that uses the app's database: read
+  its notes before you deploy workflows that use them.
 
 ## From 0.6 to 0.7
 

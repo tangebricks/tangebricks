@@ -7,6 +7,9 @@
 - `tangebricks upgrade` no longer holds a brick back for a new secret that is optional (`src/app-upgrade-plan.ts`). It is a
   follow-up with the names and how to set one. core-auth 3.0.0 adds seven of them, which kept every app with sign-in from
   moving. A secret the release needs, changes or no longer reads still holds it back.
+- It no longer holds a brick back when a workflow step only became safe to retry (`idempotent`), or uses the app's database or
+  a binding the brick already asks for. That is a follow-up. dynamic-entities 1.2.0 and in-app-notifications 3.2.0 change
+  their steps this way. Any other change of a step still holds the brick back.
 - In an app whose `npm run deploy` is `wrangler deploy`, as `eject` writes it, the command ends with the migrations command to
   run first. It said that the deploy applies them.
 - `test/app-upgrade-from-0.6.0.node.test.ts` upgrades an app made with the published 0.6.0.

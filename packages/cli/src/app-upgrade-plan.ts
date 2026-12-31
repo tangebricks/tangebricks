@@ -173,11 +173,27 @@ function plainDeploy(script: string): { env: string | undefined } | undefined {
 }
 
 /** The manifest keys whose change needs something the command does not write (wrangler.jsonc, .dev.vars, who may do what). */
-const HELD_KEYS = ["bindings", "requires", "routePrefixes", "isolation", "nodes", "adapters"] as const;
+const HELD_KEYS = ["bindings", "requires", "routePrefixes", "isolation", "adapters"] as const;
 /** The keys whose change shows only in the generated sources, which app-wiring.ts brings to the new release. */
 const WIRED_KEYS = ["provides", "globalTables", "worker", "privacy", "workspaceData", "rateLimits"] as const;
 /** What a changed route leaves for the user: the command does not write the list of MCP tools. */
 const ROUTES_CHANGED = "its routes (and so the app's OpenAPI operations and MCP tools) changed; mcp-tools.json is not regenerated";
+
+const STEPS_CHANGED = "it changes how its workflow steps run; read its notes before you deploy workflows that use them";
+
+/**
+ * A brick's workflow steps without what only the engine reads from the package: whether a step is `idempotent` (so it may be
+ * retried), and a step's own use of the database or of a binding the brick already asks the app for. Anything else that
+ * changes in a step can need something from the app, and holds the brick back.
+ */
+function stepsTheAppMatches(manifest: Partial<BrickManifestFile>): unknown {
+  const asked: unknown = manifest.bindings;
+  const has = new Set(["DB", ...(Array.isArray(asked) ? (asked as string[]) : Object.keys(asked ?? {}))]);
+  return ((manifest.nodes ?? []) as unknown as Array<Record<string, unknown>>).map(({ idempotent: _, bindings, ...step }) => ({
+    ...step,
+    needs: ((bindings ?? []) as string[]).filter((name) => !has.has(name)),
+  }));
+}
 
 /**
  * A secret the new release can do without (`optional`) needs nothing from the app: it is only named. One it needs, one that
@@ -212,6 +228,10 @@ function manifestChanges(
   const followUps: string[] = [];
   const why = (key: string) => `its manifest changes ${key}, which the app's generated wiring has to match`;
   for (const key of HELD_KEYS) if (normal(before[key]) !== normal(after[key])) held.push(why(key));
+  if (normal(before.nodes) !== normal(after.nodes)) {
+    if (normal(stepsTheAppMatches(before)) !== normal(stepsTheAppMatches(after))) held.push(why("nodes"));
+    else followUps.push(STEPS_CHANGED);
+  }
   const secrets = secretChanges(before, after);
   if (secrets.held) held.push(why("secrets"));
   if (secrets.offered.length > 0) followUps.push(offeredSecrets(secrets.offered));
