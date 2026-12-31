@@ -12,7 +12,11 @@ npx @tangebricks/cli@latest upgrade
 
 An app created since the command came in also has `npm run upgrade`, which runs the same thing. Both use the newest
 `@tangebricks/cli`, so an older app gets the newest upgrade logic. The app does not install the cli; `npx tangebricks`
-without the scope would fetch a different package.
+without the scope would fetch a different package. Write `@latest`: the cli of 0.6 has no upgrade command and answers
+`unknown command "upgrade"`.
+
+An app from 0.6 moves to 0.7 as one set, and some things work differently afterwards: read
+[From 0.6 to 0.7](#from-06-to-07) first.
 
 The command works in an app made with `npm create`, and in one ejected with `tangebricks eject` in its default
 (registry) mode. A `--vendor` app copies the packages into the folder, so it refuses one: eject the newer release to
@@ -77,6 +81,14 @@ stash them first, so `git diff` shows exactly what the upgrade did.
 
 It ends by saying how the migrations reach your Cloudflare databases: `npm run deploy` (staging), then
 `npm run deploy -- --env production`. The command itself never touches a remote database.
+
+In an app from `tangebricks eject`, `npm run deploy` is `wrangler deploy`, which applies no migrations. There, apply them
+first, then deploy: the new code needs the new tables.
+
+```sh
+npx wrangler d1 migrations apply DB --remote
+npm run deploy
+```
 
 ## The app's hono
 
@@ -154,8 +166,9 @@ below.
 The command never writes `wrangler.jsonc`, `.dev.vars.example`, `mcp-tools.json` or `scripts/`, and it
 does not decide who may do what. So it holds a brick back, with the reason, when its new release has:
 
-- new or changed bindings or secrets, required capabilities (`requires`), route prefixes, scheduled or queue triggers,
-  isolation, adapters or workflow nodes, or a capability it no longer provides. A schedule that is off under the app's
+- new or changed bindings, a secret it needs, changes or no longer reads, required capabilities (`requires`), route
+  prefixes, scheduled or queue triggers, isolation, adapters or workflow nodes, or a capability it no longer provides. A
+  new secret the brick can do without holds nothing: it is a follow-up. A schedule that is off under the app's
   settings, before and after, holds nothing; one it adds that way is listed as a follow-up;
 - wiring that does not merge into your code (above), or a generated source file you deleted that has to change;
 - a permission the app has with other default roles, or without it, or an existing route that asks another permission. One
@@ -188,8 +201,50 @@ Some changes apply, but leave something for you:
   you update it (compare with a fresh app as above);
 - a permission a brick adds, with the roles that have it by default;
 - a new setting that has a default: the app runs with the default;
+- new secrets that are optional, such as the ones for signing in with another service: without them nothing changes. To use
+  one, put it in `.dev.vars` and run `npx wrangler secret put <NAME>`. The command does not add them to
+  `.dev.vars.example`. If your app already has a secret of that name for something else, the brick will read it: rename
+  yours first;
 - a brick whose own npm dependencies changed, other than `hono`: npm installs them for the brick, but the app's own pins
   of the same packages in `package.json` stay as they are. The command names the packages.
+
+## From 0.6 to 0.7
+
+Every 0.7 brick needs the 0.7 sdk, so all your `@tangebricks/*` packages move together. Run the command without a flag, read
+the notes, and use the longer command it ends with. The migrations add tables and columns. They change two things in the
+rows you have: stored tokens of GitHub and Google are cleared, and when a person has the same link to a sign-in service
+twice, one is kept.
+
+What stays: passwords, sessions, members and their roles, plans and what is left of them, credits, and your own tables.
+Nobody has to sign in again.
+
+What your users may notice, and what to do. It applies to the bricks your app has.
+
+| What | What to do |
+| --- | --- |
+| An invite sent to an email address is accepted only once that address is proven (core-auth, multi-workspace) | Tell the person to use "forgotten password" once. Proving an address for the first time removes the passkeys and linked sign-in services from before and ends the other sessions. A code by email proves it too, but then the old password goes as well. If your app sends no emails, make a new invite without an address |
+| Members no longer read invoices, or payments that others started (checkout-gateway) | To keep it, give their custom role `checkout-gateway/invoices.read` and `checkout-gateway/sessions.read` |
+| Members see only their own entries in the credit history (credit-wallet) | To keep it, give their custom role `credit-wallet/ledger.read` |
+| An API key follows its own role in both: a `member` key no longer reads invoices or the whole history | Make an `admin` key for a backend that needs them |
+| Keys made by somebody who left the workspace and joined again stop (public-api-keys) | Look for `stopped_reason` in `GET /api/api-keys` and make new ones |
+| Custom roles of somebody who left and joined again no longer count (rbac-policy) | Assign them again |
+| A switch between a monthly and a yearly paid plan needs a payment (subscription-plans) | On a 402, send the customer to the checkout |
+| An open invite stops when the person who made it left and joined again (multi-workspace) | Make a new one |
+| A second member who sends the same `Idempotency-Key` for a charge gets 409 `IDEMPOTENCY_KEY_REUSED`, and a refusal is `FORBIDDEN_PERMISSION`, no longer `FORBIDDEN_ROLE` (credit-wallet) | Use a key of its own for each charge, and check the new code |
+| The raw texts `metadata_json`, `billing_details_json` and an invoice's `line_items_json` are gone from the answers (checkout-gateway) | Read `metadata`, `billing_details` and `line_items` |
+| An `owner` invite in the list has `token: null` for an admin (multi-workspace) | Leave out the link when there is no token |
+
+If you wrote your own sign-in page, it has to handle `TWO_FACTOR_REQUIRED` before your users turn on two-factor sign-in. If
+your app calls GitHub's or Google's API for its users, set `providerTokens`. Both are in core-auth's notes, which the
+command prints.
+
+If people sign in with GitHub or Google, run the `UPDATE` under
+[Calling a provider's API](../bricks/core-auth/README.md#calling-a-providers-api) in core-auth's README once after the deploy: a sign-in between
+the migration and the deploy can still store a token. If your app keeps its members behind SQL views, check `joined_at`
+first, as the notes of public-api-keys and rbac-policy say.
+
+These you do by hand, when you want them: the new MCP tools in `mcp-tools.json`, the new optional secrets, and
+[staging and production](#an-app-created-before-staging-and-production).
 
 ## An app created before staging and production
 

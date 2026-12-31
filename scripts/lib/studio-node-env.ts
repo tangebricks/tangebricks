@@ -66,12 +66,15 @@ function createNodeSqliteD1(path = ":memory:"): D1Like & { close(): void } {
   };
 }
 
-function createNodeDurableObjectNamespace(getEnv: () => StudioApiEnv): { namespace: DurableObjectNamespace; closeAll(): void } {
+function createNodeDurableObjectNamespace(
+  getEnv: () => StudioApiEnv,
+  projectDbPath: (name: string) => string = () => ":memory:",
+): { namespace: DurableObjectNamespace; closeAll(): void } {
   const instances = new Map<string, { instance: BlueprintDO; sqlite: DatabaseSync }>();
   const instanceFor = (name: string): BlueprintDO => {
     const existing = instances.get(name);
     if (existing) return existing.instance;
-    const sqlite = new DatabaseSync(":memory:");
+    const sqlite = new DatabaseSync(projectDbPath(name));
     let txDepth = 0;
     let alarmAt: number | null = null;
     const ctx = {
@@ -156,12 +159,16 @@ function createNodeDurableObjectNamespace(getEnv: () => StudioApiEnv): { namespa
  * A Studio environment for an in-process run: fresh local databases and freshly generated keys for Studio's own secrets
  * (session signing, vault, token key-encryption). `rootSecret` is Studio's PX_TELEMETRY_SECRET: the deployed Workers get
  * only values derived from it. No PX_DEPLOY_CLIENT: the real Cloudflare client is the default.
+ * `projectDbPath` names the file of a project's own storage; without it, it is in memory.
  */
-export function createNodeStudioEnv(options: { rootSecret: string; studioDbPath?: string; environment?: string }): { env: StudioApiEnv; close(): void } {
+export function createNodeStudioEnv(options: { rootSecret: string; studioDbPath?: string; projectDbPath?: (name: string) => string; environment?: string }): {
+  env: StudioApiEnv;
+  close(): void;
+} {
   const studioDb = createNodeSqliteD1(options.studioDbPath);
   const key = () => randomBytes(32).toString("hex");
   let env!: StudioApiEnv;
-  const durableObjects = createNodeDurableObjectNamespace(() => env);
+  const durableObjects = createNodeDurableObjectNamespace(() => env, options.projectDbPath);
   const sandboxes = createNodeSandboxDurableObjectNamespace();
   env = {
     STUDIO_DB: studioDb,

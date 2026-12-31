@@ -387,9 +387,12 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
   log(
     `Upgraded ${[...applied.map((m) => `${m.name} ${m.from} -> ${m.to}`), ...(applied.length === 0 || plan.hono.pin ? ["the app's hono"] : [])].join(", ")}; installed, migrated locally and type-checked.\n` +
       (unapplied.length > 0 ? `Not applied (above): ${unapplied.map((m) => m.name).join(", ")}.\n` : "") +
-      (plan.envBlocks
-        ? `Next: ${test}npm run dev, then \`npm run deploy\` (staging) and \`npm run deploy -- --env production\` apply the migrations remotely.`
-        : `Next: ${test}npm run dev, then \`npm run deploy\` applies the migrations remotely.`),
+      (plan.plainDeploy
+        ? `Next: ${test}npm run dev. \`npm run deploy\` applies no migrations in this app: first run \`npx wrangler d1 migrations apply ${plan.binding} --remote${plan.plainDeploy.env ? ` --env ${plan.plainDeploy.env}` : ""}\`` +
+          `${plan.envBlocks && !plan.plainDeploy.env ? " with the --env you deploy" : ""}, then deploy. The new code needs the new tables.`
+        : plan.envBlocks
+          ? `Next: ${test}npm run dev, then \`npm run deploy\` (staging) and \`npm run deploy -- --env production\` apply the migrations remotely.`
+          : `Next: ${test}npm run dev, then \`npm run deploy\` applies the migrations remotely.`),
   );
   return 0;
 }

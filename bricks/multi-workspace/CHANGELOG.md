@@ -17,6 +17,8 @@
 
 ### Added
 
+- Accepting an invite sent to your own address before that address is proven still answers 403 `INVITE_EMAIL_MISMATCH`; the
+  message now says that the address has to be proven, where it said that the invite was for somebody else.
 - `id` on each invite in that list. `DELETE /workspaces/:id/invites/<id>` revokes the invite and answers
   `{ revoked: true, id }`. Revoking with the token works as before. The `id` cannot be used to join. No migration.
 - The manifest says what each route takes and what it answers (`httpRoutes`, with the new `answers`), so the app's [typed

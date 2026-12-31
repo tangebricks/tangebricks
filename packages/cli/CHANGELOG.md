@@ -2,6 +2,15 @@
 
 `@tangebricks/cli` stays at 0.0.0. Notable changes are listed here.
 
+## An app of 0.6.0 moves to this release
+
+- `tangebricks upgrade` no longer holds a brick back for a new secret that is optional (`src/app-upgrade-plan.ts`). It is a
+  follow-up with the names and how to set one. core-auth 3.0.0 adds seven of them, which kept every app with sign-in from
+  moving. A secret the release needs, changes or no longer reads still holds it back.
+- In an app whose `npm run deploy` is `wrangler deploy`, as `eject` writes it, the command ends with the migrations command to
+  run first. It said that the deploy applies them.
+- `test/app-upgrade-from-0.6.0.node.test.ts` upgrades an app made with the published 0.6.0.
+
 ## Story 15.12 — ready-made account screens
 
 - `tangebricks account` adds sign-in and account pages to an app that has core-auth (`src/add-account.ts`, the pages are in

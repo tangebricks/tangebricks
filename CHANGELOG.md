@@ -78,6 +78,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An app of 0.6 can be upgraded with the command alone.** `npx @tangebricks/cli@latest upgrade` stopped at core-auth 3.0.0,
+  because it can use new secrets, for Microsoft and Apple. They are optional, so the command now only names them. In an app from
+  `tangebricks eject` it also says to apply the migrations before you deploy. What changes for your users, and what
+  to do, is in [From 0.6 to 0.7](docs/upgrading-an-app.md#from-06-to-07); for Studio it is in
+  [Moving to a newer version](docs/running-a-studio.md#moving-to-a-newer-version).
+- **An invite to an address that is not proven yet says so** (multi-workspace 3.0.0), where it said that the invite was sent to another
+  address.
 - **Studio: a deploy, move or rollback does not delete data or replace a newer deploy unseen.**
   - Moving a sandbox to your Cloudflare account stops when a custom migration that deletes or overwrites data still waits from an earlier plan,
     as it already did for fields and tables that would be deleted. Deploy from the Deploys page, where the plan shows its SQL.

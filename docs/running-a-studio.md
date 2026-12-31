@@ -16,8 +16,27 @@ Cloudflare's part was read in its documentation on 2026-12-31 and changes often.
 | Let something outside ask [`/healthz`](#is-studio-up) | you hear within minutes that Studio is down |
 | Turn on [Issues with an automation](#errors) | you hear about new errors, once each |
 | Set a [budget alert and spending limits](#spending) | a bad day has a known price |
+| Read [Moving to a newer version](#moving-to-a-newer-version) before each update | nothing is deleted or refused that you did not expect |
 | Read [When something goes wrong](bad-days.md), and practise it once | a bad day is a list of steps |
 | Put the text of every [key](#keys) in a password manager | you can replace a key without anybody losing a secret |
+
+## Moving to a newer version
+
+Studio brings its database up to date by itself when the new version is first used. There is no command to run, and opening
+it again changes nothing. This was tried with databases that 0.4.0 and 0.6.0 had filled: people, projects, saved keys, agent tokens,
+deployments and the activity log were all still there and worked.
+
+1. Keep the same [keys](#keys). With other ones, saved keys and tokens can't be opened.
+2. Read **Breaking** in the [changelog](../CHANGELOG.md). When you come from 0.6 or older with the [daily clean-up](#daily-clean-up) on, set
+   [how long runs and logs are kept](#how-long-run-data-is-kept) first: the first clean-up deletes what is older.
+3. Deploy Studio and open it.
+4. In each project, look at **Upgrades** on the Deploys page and read what changes. The new brick versions come with the next
+   change to the project: make one, deploy Preview, confirm the bricks with a breaking change, and promote. The apps keep running
+   as they are until then.
+
+A project that has not changed since its last deploy can't be deployed again before that. The answer is
+`BUILD_SOURCE_MISMATCH` and nothing is uploaded: its stored build is for the older bricks. Any change to the project is
+enough, such as the name of a workflow step.
 
 ## Daily clean-up
 

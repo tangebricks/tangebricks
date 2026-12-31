@@ -17,7 +17,12 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", ".
 const blueprint = JSON.parse(readFileSync(join(repoRoot, "presets", "b2b-workspace-app.blueprint.json"), "utf8")) as Record<string, unknown>;
 const ejected = planEject({ blueprint, catalog, repoRoot, date: "2026-12-21", mode: "registry" });
 if (!ejected.ok) throw new Error(ejected.errors.join("\n"));
-export const files = ejected.files;
+/** eject's own package.json: `npm run deploy` is `wrangler deploy` there. npm create puts its deploy script in its place. */
+export const EJECTED_PACKAGE_JSON = ejected.files["package.json"]!;
+export const files: Record<string, string> = {
+  ...ejected.files,
+  "package.json": EJECTED_PACKAGE_JSON.replace('"deploy": "wrangler deploy"', '"deploy": "node scripts/deploy.mjs"'),
+};
 export const config = JSON.parse(/const config = (.*);\n/.exec(files[ADD_ENTITY_SCRIPT]!)![1]!) as AddEntityConfig;
 export const pkg = JSON.parse(files["package.json"]!) as { dependencies: Record<string, string> };
 export const pinned = (name: string) => pkg.dependencies[name]!;
