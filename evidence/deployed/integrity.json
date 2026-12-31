@@ -143,6 +143,11 @@
       "runTimestamp": "2026-11-30T14:20:16.722Z",
       "status": "recorded"
     },
+    "evidence/deployed/attempts/2026-11-30T15-56-48-279Z-studio-rollback-drill-result.json": {
+      "sha256": "900b45b4bf62bb5729d29d97e81ec1a0aeb3d3e1e7ec1638c19b7e401cb878bc",
+      "runTimestamp": "2026-11-30T15:56:48.279Z",
+      "status": "recorded"
+    },
     "evidence/deployed/attempts/2026-11-30T19-07-28-665Z-studio-reference-app-result.json": {
       "sha256": "edf0d97aec5413ebb7c4da542401a8584babfeafee27a7e64532d95540f69854",
       "runTimestamp": "2026-11-30T19:07:28.665Z",
@@ -159,6 +164,16 @@
       "status": "hand-edited, unverified",
       "note": "result file edited by hand on 2026-10-28 (commit 8f83415) without a re-run"
     },
+    "evidence/deployed/attempts/2026-12-01T07-24-34-229Z-studio-eject-drill-result.json": {
+      "sha256": "bd510c6127d13c0628c894beebbaff976fb72aa0c9240bad65550bd02b011873",
+      "runTimestamp": "2026-12-01T07:24:34.229Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/attempts/2026-12-01T08-15-58-719Z-studio-upgrade-drill-result.json": {
+      "sha256": "331ac47c0f213ee5dfed05742744e59068e64e5a46fc6a35305e996ca11a90b9",
+      "runTimestamp": "2026-12-01T08:15:58.719Z",
+      "status": "recorded"
+    },
     "evidence/deployed/attempts/2026-12-01T11-22-33-024Z-studio-reference-app-result.json": {
       "sha256": "69bf258deb1ff98111eeee90c34aff5b21fe53ab9f6b4e2a3565dab8be4632d0",
       "runTimestamp": "2026-12-01T11:22:33.024Z",
@@ -167,6 +182,11 @@
     "evidence/deployed/attempts/2026-12-01T13-38-01-819Z-studio-reference-app-result.json": {
       "sha256": "eb8c79666954def8e30d9d8d9601c803c5eb7e57ea13516cc250128f78aa594b",
       "runTimestamp": "2026-12-01T13:38:01.819Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/attempts/2026-12-01T18-59-32-246Z-studio-integration-import-result.json": {
+      "sha256": "e5ef4c4d79ea873105c9a20246d33dbc7ea9af1ef5aabe068127531de9bfda0a",
+      "runTimestamp": "2026-12-01T18:59:32.246Z",
       "status": "recorded"
     },
     "evidence/deployed/attempts/2026-12-02T12-20-03-149Z-create-live-result.json": {
@@ -209,6 +229,11 @@
       "runTimestamp": "2026-12-01T05:24:29.974Z",
       "status": "recorded"
     },
+    "evidence/deployed/attempts/2026-12-03T10-35-09-113Z-studio-deploy-result.json": {
+      "sha256": "74a0246e52ff96d203a70d5aaf11489660eca617c45f19bc0d8e0c8935f19783",
+      "runTimestamp": "2026-12-03T10:35:09.113Z",
+      "status": "recorded"
+    },
     "evidence/deployed/attempts/2026-12-09T13-26-21-528Z-studio-test-data-store-result.json": {
       "sha256": "d7be6365382c27c862fb333677fc74f1dae77c0eebd3ca1f2e2d1d6217f1df23",
       "runTimestamp": "2026-12-09T13:26:21.528Z",
@@ -227,6 +252,11 @@
     "evidence/deployed/attempts/2026-12-11T05-34-00-171Z-studio-ship-pages-result.json": {
       "sha256": "92adf660403f200c5741f44f0e39f49415a277464230e434d3d7638245cff53d",
       "runTimestamp": "2026-12-11T05:34:00.171Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/attempts/2026-12-31T12-32-27-347Z-studio-rollback-drill-result.json": {
+      "sha256": "a3c15ed05e210b13c57f6bfde237ff33b52d711ef5c5b031950697459ffc06cf",
+      "runTimestamp": "2026-12-31T12:32:27.347Z",
       "status": "recorded"
     },
     "evidence/deployed/create-live-npm-result.json": {
@@ -295,8 +325,8 @@
       "status": "recorded"
     },
     "evidence/deployed/studio-deploy-result.json": {
-      "sha256": "74a0246e52ff96d203a70d5aaf11489660eca617c45f19bc0d8e0c8935f19783",
-      "runTimestamp": "2026-12-03T10:35:09.113Z",
+      "sha256": "1d3327ecfa96df807a47cb957312f8b18d062408f89f46933778a723e7f331bb",
+      "runTimestamp": "2026-12-31T12:50:59.133Z",
       "status": "recorded"
     },
     "evidence/deployed/studio-deploys-tracer-result.json": {
@@ -305,8 +335,8 @@
       "status": "recorded"
     },
     "evidence/deployed/studio-eject-drill-result.json": {
-      "sha256": "bd510c6127d13c0628c894beebbaff976fb72aa0c9240bad65550bd02b011873",
-      "runTimestamp": "2026-12-01T07:24:34.229Z",
+      "sha256": "8e9c97edbf81943337e2913ef7a0e961e5d359a78e65f476684c29dd99e30c5d",
+      "runTimestamp": "2026-12-31T12:47:47.321Z",
       "status": "recorded"
     },
     "evidence/deployed/studio-inbox-result.json": {
@@ -315,8 +345,8 @@
       "status": "recorded"
     },
     "evidence/deployed/studio-integration-import-result.json": {
-      "sha256": "e5ef4c4d79ea873105c9a20246d33dbc7ea9af1ef5aabe068127531de9bfda0a",
-      "runTimestamp": "2026-12-01T18:59:32.246Z",
+      "sha256": "05a90fbc87fc4c4a1ef9078871a77c16d8d5dfb53220eb06373effc9ed738df4",
+      "runTimestamp": "2026-12-31T12:50:02.696Z",
       "status": "recorded"
     },
     "evidence/deployed/studio-j3-phone-result.json": {
@@ -355,8 +385,13 @@
       "status": "recorded"
     },
     "evidence/deployed/studio-rollback-drill-result.json": {
-      "sha256": "900b45b4bf62bb5729d29d97e81ec1a0aeb3d3e1e7ec1638c19b7e401cb878bc",
-      "runTimestamp": "2026-11-30T15:56:48.279Z",
+      "sha256": "c7b9c54b7ec07e6c491bb05b8bce73029eb57ba35205332520adfcd60cd3b64a",
+      "runTimestamp": "2026-12-31T12:40:05.577Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-safe-deploys-result.json": {
+      "sha256": "df3ad1745af39666bd3e32c58510004b42cd9df5a1c1a5775d0aa4b920c097fc",
+      "runTimestamp": "2026-12-31T12:24:48.730Z",
       "status": "recorded"
     },
     "evidence/deployed/studio-sample-data-result.json": {
@@ -395,8 +430,8 @@
       "status": "recorded"
     },
     "evidence/deployed/studio-upgrade-drill-result.json": {
-      "sha256": "331ac47c0f213ee5dfed05742744e59068e64e5a46fc6a35305e996ca11a90b9",
-      "runTimestamp": "2026-12-01T08:15:58.719Z",
+      "sha256": "bd2899d90e64951d8822b4ff52d6fc570ebf412e969135477252038592a390e6",
+      "runTimestamp": "2026-12-31T12:43:41.390Z",
       "status": "recorded"
     },
     "evidence/deployed/studio-workflows-j2-result.json": {

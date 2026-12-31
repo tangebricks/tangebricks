@@ -75,7 +75,8 @@ export function ruleChanges(p: {
   };
 
   const reads = (text: string) => names.some((n) => mentions(text, n));
-  const objects = [...(p.tables.objects?.values() ?? [])];
+  // Every deployed app's database has the view of its run log. It reads no entity, and it is not on Studio's record.
+  const objects = [...(p.tables.objects?.values() ?? [])].filter((o) => o.name !== "px_steps");
   // SQLite checks every view when a column goes, and a view may read the table through another one: all of them are set aside.
   // So is what fires on the table or a view, or reads one: a trigger must not run for the copy.
   const read = [table, ...objects.filter((o) => o.kind === "VIEW").map((o) => o.name)];

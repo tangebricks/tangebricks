@@ -1,0 +1,109 @@
+{
+  "commandStartedAt": "2026-12-01T07:24:34.229Z",
+  "finishedAt": "2026-12-01T07:26:57.670Z",
+  "completed": true,
+  "stoppedBecause": null,
+  "project": "tangebricks-test-73cf3613",
+  "prefix": "px-tangebricks-test-73cf3613-",
+  "steps": {
+    "foreignResourcesLeftAlone": 2,
+    "connect": {
+      "httpStatus": 201,
+      "status": "active",
+      "permissions": [
+        {
+          "label": "Account Settings: Read",
+          "granted": true
+        },
+        {
+          "label": "Workers Scripts: Edit",
+          "granted": true
+        },
+        {
+          "label": "D1: Edit",
+          "granted": true
+        },
+        {
+          "label": "Queues: Edit",
+          "granted": true
+        }
+      ]
+    },
+    "eject": {
+      "ran": true,
+      "mechanism": "The reference app deployed to preview through Studio; the project exported from Studio and ejected with projectx eject's own code to a folder outside the repository, installed with npm ci; the folder's own wrangler and hand-over script run against the preview's D1 through a local proxy into the run's guard (wrangler holds a one-run proxy token, never the API token); the ejected Worker deployed with wrangler under this run's prefix.",
+      "before": {
+        "signUp": 200,
+        "workspace": 201
+      },
+      "ejected": {
+        "files": 219,
+        "vendored": 14,
+        "migrations": 29,
+        "sameMigrations": true
+      },
+      "handOver": {
+        "pendingBefore": true,
+        "checkBefore": 1,
+        "recorded": 29,
+        "secondRunWrites": 0,
+        "checkAfter": 0,
+        "pendingAfter": false
+      },
+      "deploy": {
+        "worker": "<prefix>ejected",
+        "secretsGenerated": [
+          "BETTER_AUTH_SECRET"
+        ],
+        "healthz": 200,
+        "writes": 7
+      },
+      "checks": {
+        "readyz": 200,
+        "landing": 200,
+        "earlierSignIn": 200,
+        "earlierWorkspaceListed": true,
+        "newSignUp": 200,
+        "newWorkspace": 201,
+        "seenByTangebricksDeploy": true,
+        "pendingAfterDeploy": false,
+        "appliedAgain": false,
+        "migrationRows": {
+          "pipeline": 29,
+          "wrangler": 29
+        }
+      },
+      "proxy": {
+        "forwarded": 39,
+        "refusals": 0
+      }
+    }
+  },
+  "teardown": {
+    "removed": [
+      {
+        "kind": "workflow",
+        "name": "px-tangebricks-test-73cf3613-preview-graphs"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-73cf3613-preview"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-73cf3613-ejected"
+      },
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-73cf3613-preview-db"
+      }
+    ],
+    "alreadyGone": [],
+    "leftBehind": []
+  },
+  "writesDuringRedeploy": -1,
+  "blueprint": "reference-ai-saas",
+  "ejectCheck": true,
+  "callsFile": "studio-eject-drill-calls.json",
+  "callsSha256": "fe75c91d90df6b648e5464a096104125368dc3c71f7244363b255ac9f214ebd1"
+}

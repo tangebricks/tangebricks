@@ -97,6 +97,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workspace was linked to went after seven days, also when the customer's checkout was still unanswered. The plan then stayed off although it was paid.
 - **An app deletes old run data once an hour, by an index and in pieces**, and no longer reads for it every minute. Runs that never
   ended go after 90 days without a new step.
+- **The data of a new database can go back.** A rollback with the data was refused with `RESTORE_POINT_UNVERIFIED` when the restore
+  point was from the first moments of the database, because Cloudflare does not look up times that early. Nothing was changed.
 - **Studio, the MCP tools and the docs say what a trigger does in a deployed app.** They said that a webhook, a schedule or a
   new record starts a workflow. In a deployed app it doesn't yet; you can test the workflow in Studio. The trigger picker,
   the Workflows page of a deployed project, the deploy plan and the MCP tools now say so; so do the docs.

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { PROOF_NAME_POLICY } from "./names.ts";
@@ -17,6 +18,8 @@ export interface LedgerEntry {
 }
 export interface LedgerData {
   suffix: string;
+  /** Which account the entries are in: a fingerprint, never the id. A ledger from before there was one has none. */
+  account?: string;
   entries: LedgerEntry[];
 }
 export interface LedgerStore {
@@ -61,13 +64,39 @@ export interface Ledger {
   removed(kind: ResourceKind, name: string): void;
 }
 
-export function openLedger(store: LedgerStore, newSuffix: () => string, now: () => Date = () => new Date(), policy: NamePolicy = PROOF_NAME_POLICY): Ledger {
+/** The account id as a ledger may hold it: with the ledger's own suffix, so two ledgers don't show that they share an account. */
+const fingerprint = (suffix: string, accountId: string) => createHash("sha256").update(`ledger:${suffix}:${accountId}`).digest("hex");
+
+/**
+ * With `accountId` the ledger belongs to that account, and is refused for any other: there nothing it lists is found, and a
+ * teardown would note it all as removed while it goes on running where it is.
+ */
+export function openLedger(
+  store: LedgerStore,
+  newSuffix: () => string,
+  now: () => Date = () => new Date(),
+  policy: NamePolicy = PROOF_NAME_POLICY,
+  accountId?: string,
+): Ledger {
   let data = store.read();
   if (!data) {
     data = { suffix: newSuffix(), entries: [] };
     store.write(data);
   }
   const current = data;
+  if (accountId !== undefined) {
+    const account = fingerprint(current.suffix, accountId);
+    const empty = current.entries.every((e) => e.status === "removed");
+    if (!empty && current.account !== undefined && current.account !== account)
+      throw new Error(
+        "refusing: this ledger lists what was made in another Cloudflare account. Use the credentials of that account; nothing was sent or changed",
+      );
+    // An older ledger that still lists something may be another account's: it stays without one.
+    if (empty && current.account !== account) {
+      current.account = account;
+      store.write(current);
+    }
+  }
   const find = (kind: ResourceKind, name: string) => current.entries.find((e) => e.kind === kind && e.name === name);
   const save = () => store.write(current);
   const stamp = () => now().toISOString();

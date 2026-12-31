@@ -1,0 +1,169 @@
+{
+  "commandStartedAt": "2026-12-31T12:32:27.347Z",
+  "finishedAt": "2026-12-31T12:34:55.025Z",
+  "completed": false,
+  "stoppedBecause": "restoring production's data to the bookmark failed: {\"status\":409,\"error\":{\"code\":\"RESTORE_POINT_UNVERIFIED\",\"message\":\"Cloudflare did not confirm the D1 restore point taken at 2026-12-31T12:33:51.621Z (Cloudflare refused GET /accounts/{account}/d1/database/ceac10cd-e440-4254-b724-fa5d0a9fa3ef/time_travel/bookmark?timestamp=2026-12-31T12%3A33%3A51Z: HTTP 400, code 7400: Requested time is before this database existed.); it may be past D1 Time Travel's retention. Nothing was changed; roll back without restoreData to revert the code only (the data is kept).\"}}",
+  "project": "tangebricks-test-70c69aed",
+  "prefix": "px-tangebricks-test-70c69aed-",
+  "steps": {
+    "foreignResourcesLeftAlone": 2,
+    "connect": {
+      "httpStatus": 201,
+      "status": "active",
+      "permissions": [
+        {
+          "label": "Account Settings: Read",
+          "granted": true
+        },
+        {
+          "label": "Workers Scripts: Edit",
+          "granted": true
+        },
+        {
+          "label": "D1: Edit",
+          "granted": true
+        },
+        {
+          "label": "Queues: Edit",
+          "granted": true
+        }
+      ]
+    },
+    "rollback": {
+      "ran": true,
+      "brick": "audit-trail",
+      "mechanism": "Two real releases cut by pnpm release's own code in a temporary clone of the committed HEAD (local tags only, removed after): A = HEAD, B = A plus a minor release of one reference-app brick that adds one additive migration (a nullable column; a test-only fixture patch cut in the clone, never released). Studio runs on A's catalog, then on B's, over the same Studio state; every build is bundled with the brick sources of the release its lock names. Production's promotion of B takes the D1 Time Travel bookmark before B's migration runs.",
+      "releases": {
+        "a": {
+          "tag": "v0.7.0",
+          "catalogVersion": "8a6ef2bc4535aa75fcd04836df948ec06c03ab680b095751c12663a821ae77db",
+          "brickVersion": "1.3.2"
+        },
+        "b": {
+          "tag": "v0.7.1",
+          "catalogVersion": "af7c6425511b9763b21b0a7eea201ffc0360c20d04fa007ea91b8e2e6b7dde8e",
+          "brickVersion": "1.4.0"
+        },
+        "migration": {
+          "file": "migrations/0003_rollback_drill.sql",
+          "table": "audit_events",
+          "column": "rollback_drill_note"
+        },
+        "snapshotDiff": [
+          {
+            "id": "audit-trail",
+            "from": "1.3.2",
+            "to": "1.4.0",
+            "sourceChanged": true
+          }
+        ]
+      },
+      "atA": {
+        "tag": "v0.7.0",
+        "lockVersion": "1.3.2",
+        "signUp": 200,
+        "rowBefore": 201,
+        "columnPresent": false
+      },
+      "atB": {
+        "tag": "v0.7.1",
+        "lockVersion": "1.4.0",
+        "columnPresent": true,
+        "rowAfter": 201,
+        "checks": {
+          "healthz": 200,
+          "landing": 200,
+          "signIn": 200,
+          "workspaces": 200,
+          "present": {
+            "before": true,
+            "after": true
+          },
+          "absent": {}
+        }
+      },
+      "codeRollback": {
+        "plan": {
+          "kind": "code",
+          "dataKept": true,
+          "summary": "Code only: the data is kept. The data is kept. The older code runs on the current schema, which has 1 newer migration(s) (0010_audit-trail__0003_rollback_drill.sql); they only add, so the older code still works on it.",
+          "note": "The data is kept. The older code runs on the current schema, which has 1 newer migration(s) (0010_audit-trail__0003_rollback_drill.sql); they only add, so the older code still works on it."
+        },
+        "lockVersion": "1.3.2",
+        "sameBuildAsA": true,
+        "sameCodeAsA": true,
+        "restoreCalls": 0,
+        "columnStillPresent": true,
+        "checks": {
+          "healthz": 200,
+          "landing": 200,
+          "signIn": 200,
+          "workspaces": 200,
+          "present": {
+            "before": true,
+            "after": true
+          },
+          "absent": {}
+        }
+      },
+      "forwardAfterCodeRollback": {
+        "status": 200,
+        "error": null,
+        "lockVersion": "1.4.0",
+        "columnPresent": true,
+        "checks": {
+          "healthz": 200,
+          "landing": 200,
+          "signIn": 200,
+          "workspaces": 200,
+          "present": {
+            "before": true,
+            "after": true
+          },
+          "absent": {}
+        }
+      },
+      "agentRestore": {
+        "isError": true,
+        "code": "APPROVAL_REQUIRED",
+        "statesLossWindow": true,
+        "writes": 0
+      }
+    }
+  },
+  "teardown": {
+    "removed": [
+      {
+        "kind": "workflow",
+        "name": "px-tangebricks-test-70c69aed-preview-graphs"
+      },
+      {
+        "kind": "workflow",
+        "name": "px-tangebricks-test-70c69aed-production-graphs"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-70c69aed-preview"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-70c69aed-production"
+      },
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-70c69aed-preview-db"
+      },
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-70c69aed-production-db"
+      }
+    ],
+    "alreadyGone": [],
+    "leftBehind": []
+  },
+  "writesDuringRedeploy": -1,
+  "blueprint": "reference-ai-saas",
+  "rollbackCheck": true,
+  "callsFile": "studio-rollback-drill-calls.json",
+  "callsSha256": "fc23700e5086be6e339975c60ee4f5db276f84f6c71c3d91c3243a72c008b6bd"
+}

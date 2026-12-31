@@ -1,0 +1,205 @@
+{
+  "commandStartedAt": "2026-12-01T08:15:58.719Z",
+  "finishedAt": "2026-12-01T08:20:34.413Z",
+  "completed": true,
+  "stoppedBecause": null,
+  "project": "tangebricks-test-0bbb3905",
+  "prefix": "px-tangebricks-test-0bbb3905-",
+  "steps": {
+    "foreignResourcesLeftAlone": 2,
+    "connect": {
+      "httpStatus": 201,
+      "status": "active",
+      "permissions": [
+        {
+          "label": "Account Settings: Read",
+          "granted": true
+        },
+        {
+          "label": "Workers Scripts: Edit",
+          "granted": true
+        },
+        {
+          "label": "D1: Edit",
+          "granted": true
+        },
+        {
+          "label": "Queues: Edit",
+          "granted": true
+        }
+      ]
+    },
+    "upgrade": {
+      "ran": true,
+      "brick": "audit-trail",
+      "mechanism": "Two real releases cut by pnpm release's own code in a temporary clone of the committed HEAD (local tags only, removed after): A = HEAD, B = A plus a version-only patch release of one reference-app brick. Each release is checked out as its own source tree; Studio runs on A's catalog, then on B's, over the same Studio state, and every build is bundled with the brick sources of the release its lock names. The major is simulated: B's catalog with that brick at the next major, served by Studio but never released, built or deployed.",
+      "releases": {
+        "a": {
+          "tag": "v0.4.0",
+          "catalogVersion": "12da57d6233f784ce5e2ff8e9ccdeb0c8de547d5a00eb11ef5548f04f62e4ea6",
+          "brickVersion": "1.3.0"
+        },
+        "b": {
+          "tag": "v0.4.1",
+          "catalogVersion": "5c8cb2837947ad712d49ffa3e9c50438e55fc43f444cfde9ba6905951adf2b6c",
+          "brickVersion": "1.3.1"
+        },
+        "major": {
+          "brickVersion": "2.0.0",
+          "simulated": true
+        },
+        "snapshotDiff": [
+          {
+            "id": "audit-trail",
+            "from": "1.3.0",
+            "to": "1.3.1",
+            "sourceChanged": true
+          }
+        ]
+      },
+      "atA": {
+        "tag": "v0.4.0",
+        "lockVersion": "1.3.0",
+        "signUp": 200,
+        "workspaceCreated": 201,
+        "checks": {
+          "healthz": 200,
+          "landing": 200,
+          "signIn": 200,
+          "workspaces": 200,
+          "workspaceFromAStillThere": true
+        }
+      },
+      "available": {
+        "status": 200,
+        "upgradeAvailable": true,
+        "highest": "patch",
+        "bricks": [
+          {
+            "id": "audit-trail",
+            "from": "1.3.0",
+            "to": "1.3.1",
+            "kind": "patch"
+          }
+        ]
+      },
+      "proposal": {
+        "agentSawUpgrade": {
+          "isError": false,
+          "highest": "patch",
+          "bricks": [
+            {
+              "id": "audit-trail",
+              "from": "1.3.0",
+              "to": "1.3.1",
+              "kind": "patch"
+            }
+          ]
+        },
+        "proposed": true,
+        "accepted": 200
+      },
+      "upgraded": {
+        "tag": "v0.4.1",
+        "lockVersion": "1.3.1",
+        "lockChanged": true,
+        "bundleChanged": true,
+        "buildChanged": true,
+        "changedFiles": [
+          {
+            "path": "project.json",
+            "change": "modified",
+            "class": "lock"
+          },
+          {
+            "path": "src/index.ts",
+            "change": "modified",
+            "class": "generated"
+          }
+        ],
+        "handMerged": [],
+        "checks": {
+          "healthz": 200,
+          "landing": 200,
+          "signIn": 200,
+          "workspaces": 200,
+          "workspaceFromAStillThere": true
+        }
+      },
+      "major": {
+        "simulated": true,
+        "available": {
+          "highest": "major",
+          "requiresAcknowledgement": [
+            "audit-trail@2"
+          ]
+        },
+        "agentDeploy": {
+          "isError": true,
+          "code": "UPGRADE_MAJOR_REQUIRES_ACK"
+        },
+        "ownerDeploy": {
+          "status": 422,
+          "code": "UPGRADE_MAJOR_REQUIRES_ACK"
+        },
+        "nothingDeployed": true,
+        "cloudflareWrites": 0
+      },
+      "rollback": {
+        "to": "v0.4.0",
+        "lockVersion": "1.3.0",
+        "sameBuildAsA": true,
+        "sameCodeAsA": true,
+        "newWorkerVersion": true,
+        "dataRestored": false,
+        "upgradeAvailableAgain": {
+          "highest": "patch",
+          "upgradeAvailable": true
+        },
+        "checks": {
+          "healthz": 200,
+          "landing": 200,
+          "signIn": 200,
+          "workspaces": 200,
+          "workspaceFromAStillThere": true
+        }
+      },
+      "completedAt": "2026-12-01T08:20:24.661Z"
+    }
+  },
+  "teardown": {
+    "removed": [
+      {
+        "kind": "workflow",
+        "name": "px-tangebricks-test-0bbb3905-preview-graphs"
+      },
+      {
+        "kind": "workflow",
+        "name": "px-tangebricks-test-0bbb3905-production-graphs"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-0bbb3905-preview"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-0bbb3905-production"
+      },
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-0bbb3905-preview-db"
+      },
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-0bbb3905-production-db"
+      }
+    ],
+    "alreadyGone": [],
+    "leftBehind": []
+  },
+  "writesDuringRedeploy": -1,
+  "blueprint": "reference-ai-saas",
+  "upgradeCheck": true,
+  "callsFile": "studio-upgrade-drill-calls.json",
+  "callsSha256": "1273c229bc70494c74b0e31d7ce2da3a7d3b43d989f81789041a4d63fa5ed267"
+}
