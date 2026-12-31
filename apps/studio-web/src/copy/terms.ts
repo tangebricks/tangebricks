@@ -9,7 +9,7 @@ export const TERMS_COPY = {
   heading: "Accept the terms",
   lead: "The people who run this Studio ask you to accept their terms. They are new, or they have changed since you last accepted them.",
   without:
-    "Without accepting you can still look at everything, download your data, delete your projects, organizations and account, and sign out. You can't change, run or deploy anything. Your agents and apps go on as before.",
+    "Without accepting you can still look at your projects, download your data, delete your projects, organizations and account, and sign out. You can't change, run, plan or deploy anything. Your agents and apps go on as before.",
   submit: "Accept and continue",
   look: "Look around without accepting",
   looking: "You haven't accepted the terms",

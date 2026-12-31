@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { acceptTerms } from "../api.ts";
 import { AUTH_COPY } from "../copy/auth.ts";
@@ -38,10 +38,13 @@ export function AcceptTerms() {
   const [ticked, setTicked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
   const terms = user?.acceptTerms;
   if (!user || !terms) return null;
 
-  const goOn = () => useStudioStore.setState({ user: { ...user, acceptTerms: undefined } });
+  /** Not for somebody who signed out while the answer was under way. */
+  const goOn = () => useStudioStore.setState((s) => (s.user?.id === user.id ? { user: { ...s.user, acceptTerms: undefined } } : {}));
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
@@ -73,7 +76,7 @@ export function AcceptTerms() {
         noValidate
         className="flex w-full max-w-sm flex-col gap-4 rounded-md p-5 elev-1"
       >
-        <h1 id="accept-terms-title" className="type-h2 text-text-primary">
+        <h1 id="accept-terms-title" ref={heading} tabIndex={-1} className="type-h2 text-text-primary outline-none">
           {TERMS_COPY.heading}
         </h1>
         <p className="type-body text-text-secondary">{TERMS_COPY.lead}</p>

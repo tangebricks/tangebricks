@@ -105,6 +105,19 @@ it("accepts the version it shows, and only when the box is ticked", async () => 
   expect(calls[0]).toMatchObject({ url: expect.stringContaining("/api/me/terms"), body: JSON.stringify({ version: "2027-01" }) });
 });
 
+it("leaves somebody signed out who signed out while the answer was under way", async () => {
+  ask();
+  expect(document.activeElement?.textContent).toBe(TERMS_COPY.heading);
+  let answer: (response: Response) => void = () => {};
+  vi.mocked(globalThis.fetch).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+  fireEvent.click(screen.getByTestId("terms-box"));
+  fireEvent.click(button(TERMS_COPY.submit));
+  useStudioStore.setState({ user: null } as never);
+  answer(json({ ok: true }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(useStudioStore.getState().user).toBeNull();
+});
+
 it("says why it did not work, and lets the person go on without accepting", async () => {
   ask();
   refusal = json({ error: { code: "TERMS_CHANGED", message: "The terms have changed meanwhile." } }, 409);

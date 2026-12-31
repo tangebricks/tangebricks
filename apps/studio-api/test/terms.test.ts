@@ -4,6 +4,7 @@ import type { D1Like } from "@tangebricks/sdk";
 import type { StudioApiEnv } from "../src/blueprint-do.ts";
 import { app as studioApp } from "../src/index.ts";
 import { WITHOUT_TERMS, termsSettings } from "../src/terms.ts";
+import { before } from "./before-statement.ts";
 
 // Story 16.9: the terms of a Studio that is run for others are accepted before anything is changed, whichever way the account
 // was made, and that is recorded. Without the settings nothing is asked.
@@ -30,7 +31,7 @@ const WRONG = { ...V1, PX_TERMS_VERSION: "" };
 const TERMS = { url: V1.PX_TERMS_URL, version: "2027-01", leastAge: 16, privacyUrl: V1.PX_PRIVACY_URL };
 
 let n = 0;
-let github = { id: 5000, email: "" };
+let github = { id: 5000, email: "", verified: true };
 const fresh = (who: string) => `${who}-${++n}@terms.example.com`;
 
 class Browser {
@@ -64,8 +65,8 @@ class Browser {
   signUp = (email: string, version?: string, path = "/api/auth/sign-up/email", more = {}) =>
     this.send("POST", path, { email, password: PASSWORD, name: "Someone" }, { ...(version ? { "x-terms-accepted": version } : {}), ...more });
   signIn = (email: string) => this.send("POST", "/api/auth/sign-in/email", { email, password: PASSWORD });
-  async github(email: string) {
-    github = { id: github.id + 1, email };
+  async github(email: string, verified = true) {
+    github = { id: github.id + 1, email, verified };
     const begin = await this.send("POST", "/api/auth/sign-in/social", { provider: "github", callbackURL: "/home", errorCallbackURL: "/sign-in" });
     return this.send("GET", `/api/auth/callback/github?code=abc&state=${new URL(begin.json.url).searchParams.get("state")}`);
   }
@@ -98,7 +99,7 @@ beforeEach(() => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.includes("login/oauth/access_token")) return Response.json({ access_token: "gho_x", token_type: "bearer", scope: "user:email" });
     if (url.endsWith("api.github.com/user")) return Response.json({ id: github.id, login: "x", name: "X", email: github.email });
-    if (url.endsWith("api.github.com/user/emails")) return Response.json([{ email: github.email, primary: true, verified: true }]);
+    if (url.endsWith("api.github.com/user/emails")) return Response.json([{ email: github.email, primary: true, verified: github.verified }]);
     throw new Error(`unexpected fetch ${url}`);
   });
 });
@@ -129,6 +130,7 @@ describe("the settings", () => {
       { PX_TERMS_URL: undefined },
       { PX_TERMS_URL: "javascript:alert(1)" },
       { PX_TERMS_URL: "http://example.com/terms" },
+      { PX_TERMS_URL: "https:example.com/terms" },
       { PX_PRIVACY_URL: "example.com" },
       { PX_LEAST_AGE: "sixteen" },
       { PX_LEAST_AGE: "0" },
@@ -152,6 +154,13 @@ describe("the settings", () => {
   });
 });
 
+it("wrong settings answer the same for a GitHub address nobody confirmed, with an account or without", async () => {
+  const { email } = await older();
+  const settings = { ...WRONG, PX_VERIFIED_EMAIL: "required" };
+  for (const address of [email, fresh("nobody")])
+    expect((await new Browser(settings).github(address, false)).location, address).toMatch(/^\/sign-in\?error=account_not_linked(&|$)/);
+});
+
 describe("a sign-up", () => {
   it("is refused without the version the page showed, and recorded with it", async () => {
     expect((await new Browser(V1).send("GET", "/api/auth/methods")).json).toEqual({ social: ["github"], terms: TERMS, privacyUrl: V1.PX_PRIVACY_URL });
@@ -161,14 +170,14 @@ describe("a sign-up", () => {
         expect(JSON.stringify((await new Browser(V1).signUp(email, version, path)).json), `${path} ${version}`).toContain("TERMS_NOT_ACCEPTED");
       expect(await users(email)).toBe(0);
       const browser = new Browser(V1);
-      const before = new Date().toISOString();
+      const since = new Date().toISOString();
       expect((await browser.signUp(email, "2027-01", path)).status).toBeLessThan(300);
       const me = await browser.me();
       expect(me.acceptTerms).toBeUndefined();
       const [row, ...more] = await rows(me.id);
       expect(more).toEqual([]);
       expect(row!.version).toBe("2027-01");
-      expect(row!.at >= before && row!.at <= new Date().toISOString()).toBe(true);
+      expect(row!.at >= since && row!.at <= new Date().toISOString()).toBe(true);
       expect((await browser.newOrg()).status).toBe(201);
     }
   });
@@ -194,6 +203,16 @@ describe("a sign-up", () => {
     expect((await browser.signUp(email, undefined, undefined, code)).json.code).toBe("TERMS_NOT_ACCEPTED");
     expect((await browser.signUp(email, "2027-01", undefined, code)).status).toBe(200);
     expect(await rows((await browser.me()).id)).toHaveLength(1);
+  });
+
+  it("goes through when the row cannot be written, and asks once more", async () => {
+    const failing = before(/^INSERT OR IGNORE INTO studio_terms_acceptances/, async () => {
+      throw new Error("the database is away");
+    });
+    const browser = new Browser({ ...V1, STUDIO_DB: failing.STUDIO_DB });
+    expect((await browser.signUp(fresh("late"), "2027-01")).status).toBe(200);
+    browser.settings = V1;
+    expect((await browser.me()).acceptTerms).toEqual(TERMS);
   });
 
   it("with GitHub makes an account that can do nothing until its person accepts", async () => {
@@ -250,6 +269,8 @@ describe("somebody who has an account", () => {
       ["DELETE", `/api/projects/${project}/secrets/x`],
       ["GET", `/api/connections/oauth/slack/start`],
       ["POST", "/mcp"],
+      ["POST", "/api/auth/update-user"],
+      ["POST", "/api/auth/link-social"],
     ] as const)
       expect((await browser.send(method, path, method === "GET" ? undefined : { a: 1 })).json?.error?.code, `${method} ${path}`).toBe("TERMS_NOT_ACCEPTED");
 
@@ -270,6 +291,20 @@ describe("somebody who has an account", () => {
     browser.settings = V2;
     expect((await browser.send("POST", "/api/me/delete", { password: PASSWORD })).status).toBeLessThan(300);
     expect(await rows(id)).toEqual([]);
+  });
+
+  it("can hand over an organization, and then delete the account, without accepting", async () => {
+    const { browser, id } = await older(PLAIN);
+    const other = await older(PLAIN);
+    const org = (await browser.newOrg()).json.id as string;
+    const { invite } = (await browser.send("POST", `/api/orgs/${org}/members`, { email: other.email, role: "admin" })).json;
+    expect((await other.browser.send("POST", `/api/me/invites/${invite.id}/accept`, { expectedRole: "admin" })).status).toBe(200);
+    browser.settings = V1;
+    const leave = () => browser.send("POST", "/api/me/delete", { password: PASSWORD });
+    expect((await leave()).status).toBe(409);
+    expect((await browser.send("PATCH", `/api/orgs/${org}/members/${other.id}`, { role: "owner" })).status).toBe(200);
+    expect((await leave()).status).toBeLessThan(300);
+    expect(await db.prepare('SELECT 1 AS n FROM "user" WHERE "id" = ?').bind(id).first()).toBeNull();
   });
 
   it("keeps their agents working, and an agent accepts nothing", async () => {

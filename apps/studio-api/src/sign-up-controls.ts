@@ -219,12 +219,12 @@ export function signUpGate(env: Env, origin: string) {
   let accepted: string | null = null;
 
   const mayCreate = async (user: { email: string; emailVerified?: boolean }) => {
-    if (termsState === "wrong") throw refuse(TERMS_REFUSALS.wrong);
     const email = normalizeEmail(user.email);
     if (verifiedEmailRequired(env) && proven !== email && user.emailVerified !== true) {
       // What Better Auth answers for such an address when it has an account, so the two cannot be told apart.
       throw new APIError(403, { code: "account_not_linked" });
     }
+    if (termsState === "wrong") throw refuse(TERMS_REFUSALS.wrong);
     // The switch, and an account of a suspended person that was deleted and is made again, in one read.
     const known = env.BETTER_AUTH_SECRET ? await addressDigest(env, email) : null;
     const no = await db
@@ -266,13 +266,17 @@ export function signUpGate(env: Env, origin: string) {
               // The list has no use for the address any more. What an account with this address used, before it was
               // deleted, counts for the new one (person-deletion.ts).
               after: async (user: { id: string; email: string }) => {
-                if (accepted) await recordAcceptance(db, user.id, accepted);
                 if (studioLimits(env))
                   await db
                     .prepare(`UPDATE studio_limit_uses SET person = ? WHERE kind IN ${COUNTED_AFTER_DELETION} AND person = ?`)
                     .bind(user.id, await addressDigest(env, user.email, "used"))
                     .run();
                 if (verifiedEmailRequired(env)) await db.prepare("DELETE FROM studio_sign_up_list WHERE email = ?").bind(normalizeEmail(user.email)).run();
+                // The account is there already. Without the row its person is asked at the next visit.
+                if (accepted)
+                  await recordAcceptance(db, user.id, accepted).catch((error: unknown) =>
+                    console.error("accepted terms not recorded:", error instanceof Error ? error.name : "unknown error"),
+                  );
               },
             },
           },

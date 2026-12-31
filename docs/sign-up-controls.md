@@ -55,13 +55,14 @@ The sign-in page then links both. Whoever makes an account ticks one box: "I am 
 
 **People who sign in with GitHub are asked after GitHub.** Before that, Studio does not know who they are. Their account exists then, but it can't change anything until they accept.
 
-**A new version asks everybody once more.** Change `PX_TERMS_VERSION` when your terms change. People who made their account before you had terms are asked in the same way. Studio asks at their next visit. Until they accept, they can:
+**A new version asks everybody once more.** Change `PX_TERMS_VERSION` when your terms change, and when you set or change `PX_LEAST_AGE`. People who made their account before you had terms are asked in the same way. Studio asks at their next visit. Until they accept, they can:
 
-- look at everything and download their data;
-- delete projects, organizations, agent tokens and their account, and make somebody else an owner;
-- sign in and out.
+- look at their projects and download their data;
+- delete projects, organizations and their account, and take away what belongs to an organization, such as members, agent tokens and Cloudflare accounts, if their role allows it;
+- change the role of a member, so that somebody else can be the owner, and decline an invitation;
+- sign in and out, change their password and end their other sessions.
 
-Everything else is refused with `TERMS_NOT_ACCEPTED`. Their agents and apps go on as before. Suspend a person if you want to stop those too.
+Everything else is refused with `TERMS_NOT_ACCEPTED`, also a deploy plan. Their agents and apps go on as before. Suspend a person if you want to stop those too.
 
 Operators (`PX_PLATFORM_OPERATORS`) are not asked, so a mistake here never locks you out. When you sign up yourself, you tick the box like everybody else.
 

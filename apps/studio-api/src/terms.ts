@@ -28,7 +28,7 @@ export interface Terms {
 }
 
 const setting = (value: string | undefined): string | undefined => value?.trim() || undefined;
-const isWebAddress = (value: string): boolean => URL.canParse(value) && new URL(value).protocol === "https:";
+const isWebAddress = (value: string): boolean => /^https:\/\//i.test(value) && URL.canParse(value);
 
 /**
  * What the settings say. "wrong": something is set that cannot be used, or half of it is missing. New accounts are refused then,
@@ -49,9 +49,10 @@ export const TERMS_HEADER = "x-terms-accepted";
 /** What a person may still send without accepting, besides reading. */
 export const WITHOUT_TERMS = new RegExp(
   [
-    // Signing in and out, confirming the address, accepting, deleting the account. Operators are not asked at all.
-    "^POST /api/me/(terms|delete|email/(start|confirm))/?$",
-    "^[A-Z]+ /api/(auth|sign-up)/",
+    // Accepting, confirming the address, deleting the account, saying no to an invitation. Operators are not asked at all.
+    "^POST /api/me/(terms|delete|email/(start|confirm)|invites/[^/]+/decline)/?$",
+    // Signing up, in and out, and keeping others out of the account.
+    "^POST /api/(sign-up/start|auth/(login|logout|signup|sign-in/.+|sign-up/.+|sign-out|callback/.+|change-password|revoke-.+))/?$",
     // Taking away what is theirs, and handing an organization over: some of it stands in the way of deleting the account.
     "^DELETE /api/(orgs/.+|projects/[^/]+)$",
     "^PATCH /api/orgs/[^/]+/members/[^/]+$",
@@ -59,8 +60,11 @@ export const WITHOUT_TERMS = new RegExp(
 );
 
 export const TERMS_REFUSALS = {
-  notAccepted: { code: "TERMS_NOT_ACCEPTED", message: "Accept the terms of this Studio first. Reload the page to see them." },
-  wrong: { code: "TERMS_NOT_SET_UP", message: "This Studio takes no new accounts now: its terms are not set up right. Its operator has to correct that." },
+  notAccepted: { code: "TERMS_NOT_ACCEPTED", message: "Accept the terms of this Studio first. If you don't see them, reload the page." },
+  wrong: {
+    code: "TERMS_NOT_SET_UP",
+    message: "This Studio takes no new accounts now: its terms or its privacy policy are not set up right. Its operator has to correct that.",
+  },
 } as const;
 
 export const termsStatements = (db: D1Like): D1Statement[] => [
