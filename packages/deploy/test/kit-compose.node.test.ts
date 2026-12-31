@@ -19,6 +19,7 @@ import { createFsKitSource } from "../src/kit/fs-source.ts";
 import { lexModule } from "../src/kit/lexer.ts";
 import { canonicalJson, kitHashOf } from "../src/kit/manifest.ts";
 import { KIT_PACK_FILE, loadKit, loadKitOncePerIsolate, lockedBricks, mismatchedBricks, selectKitPin } from "../src/kit/source.ts";
+import { signControlPlaneRequest } from "../src/worker/proof-routes.ts";
 import { runScriptedCheck, scriptedCheckPasses, describeDifferences } from "../src/scripted-check.ts";
 
 // Story 11.2: the deploy kit and compose, in Node. The kit is built from this repository; compose turns the invoice-flow
@@ -214,8 +215,9 @@ describe("compose", () => {
     // Story 15.12: openapi.json says what multi-workspace's routes take and answer, so both hashes move.
     // Story 14.47: credit-wallet 3.0.0 (its migration 0006) and the export without the invites' token move them again.
     // Story 15.5: hono 4.13.28 changes package.json, so both hashes move.
+    // Story 14.50: dynamic-entities 1.2.0 (a version bump only) changes project.json and the entry.
     // Story 14.15: with entities, /readyz reads their tables' columns, so only the hash of invoice-flow moves.
-    expect(await computeBuildHash(files)).toBe("5467907d5ab8a241eed68652fb3b390675d25d27ef080aaf9db53bed6ce80bff");
+    expect(await computeBuildHash(files)).toBe("463ece3eb927a6d79a7e09ad4a6bf3c2e1fe664eda0fb9bded5da8c3ab6c35b5");
     const two = assemble(TWO_BRICK_BLUEPRINT, catalog);
     if (!two.ok) throw new Error(two.errors.join("; "));
     expect(await computeBuildHash(two.files)).toBe("7b316b1fc953b45ca1010a2cd352fb7640394b75f09f434751fef2c59343dc15");
@@ -312,6 +314,34 @@ describe("the composed Worker, in a real workerd", () => {
     const seen = await runScriptedCheck(sendTo(mf, { "x-poc-key": KEY }));
     expect(describeDifferences(seen)).toEqual([]);
     expect(scriptedCheckPasses(seen)).toBe(true);
+  });
+
+  test("a create_record step writes to the project's declared entities (story 14.50)", async () => {
+    const secret = "deploy-test-signing-secret-0123456789";
+    const signed = start(composed, { POC_ACCESS_KEY: KEY, PX_TELEMETRY_SECRET: secret });
+    await signed.ready;
+    try {
+      const db = (await signed.getD1Database("DB")) as unknown as D1Like;
+      for (const path of Object.keys(files)
+        .filter((p) => p.startsWith("migrations/"))
+        .sort())
+        await applyMigration(db, files[path]!);
+      await db.prepare("INSERT INTO mw_workspaces (id, name, owner_id) VALUES ('ws-a', 'A', 'alice')").run();
+      const body = JSON.stringify({
+        requestId: crypto.randomUUID(),
+        nodeId: "record",
+        nodeType: "dynamic-entities.create_record",
+        config: { entity: "invoices" },
+        input: { client_name: "Acme" },
+        workspaceId: "ws-a",
+      });
+      const headers = { "x-poc-key": KEY, "content-type": "application/json", ...(await signControlPlaneRequest(secret, "POST", "/__px/rehearse", body)) };
+      const res = await get(signed, "/__px/rehearse", { method: "POST", headers, body });
+      expect(res.status, await res.clone().text()).toBe(200);
+      expect((await db.prepare("SELECT workspace_id, client_name FROM ent_invoices").all()).results).toEqual([{ workspace_id: "ws-a", client_name: "Acme" }]);
+    } finally {
+      await signed.dispose();
+    }
   });
 
   test("a deployment without a key binding refuses every request but the page", async () => {

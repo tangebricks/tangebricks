@@ -392,10 +392,11 @@ describe("ManifestSchema v2 and @tangebricks/core-nodes conformance", () => {
       },
       registry,
       // Story 0.9: the real credit-wallet exports are D1-backed (debit) or NOT_CONFIGURED (credit); this pure
-      // chain injects the test-only placeholders for them explicitly.
+      // chain injects the test-only placeholders for them explicitly. Story 14.50: so it does for create_record.
       buildExecutorsFromCatalog(catalog, {
         ...BRICK_EXPORTS,
         "@tangebricks/credit-wallet": PLACEHOLDER_BRICK_EXECUTOR_MODULES["@tangebricks/credit-wallet"]!,
+        "@tangebricks/dynamic-entities": PLACEHOLDER_BRICK_EXECUTOR_MODULES["@tangebricks/dynamic-entities"]!,
       }),
       { workspaceId: "ws_test", payload: { invoiceId: "inv_1" } },
     );
@@ -415,7 +416,16 @@ describe("ManifestSchema v2 and @tangebricks/core-nodes conformance", () => {
     ).rejects.toThrow(/^NOT_CONFIGURED: credit-wallet\.credit/);
     expect(wfBricks.failed.oo).toMatch(/^NOT_CONFIGURED: omnichannel-outbound\.send_message/);
 
-    // With the test-only placeholder send injected explicitly, the rest of the chain runs.
+    // Story 14.50: nor do the real exports report a record that was not stored, or a script that was not run.
+    for (const [pkg, executor, type] of [
+      ["@tangebricks/dynamic-entities", "executeEntityCreateRecord", "dynamic-entities.create_record"],
+      ["@tangebricks/scripting-sandbox", "executeRunSandboxScript", "scripting-sandbox.run_script"],
+    ] as const)
+      await expect(
+        (BRICK_EXPORTS[pkg]![executor] as (ctx: unknown) => Promise<unknown>)({ nodeId: "n", data: { entity: "invoices" }, inputs: { in: {} } }),
+      ).rejects.toThrow(`NOT_CONFIGURED: ${type}`);
+
+    // With the test-only placeholders of the two sends injected explicitly, the rest of the chain runs, up to the script.
     const wfBricksFake = await runGraph(
       {
         nodes: [
@@ -434,13 +444,13 @@ describe("ManifestSchema v2 and @tangebricks/core-nodes conformance", () => {
       buildExecutorsFromCatalog(catalog, {
         ...BRICK_EXPORTS,
         "@tangebricks/omnichannel-outbound": PLACEHOLDER_BRICK_EXECUTOR_MODULES["@tangebricks/omnichannel-outbound"]!,
+        "@tangebricks/in-app-notifications": PLACEHOLDER_BRICK_EXECUTOR_MODULES["@tangebricks/in-app-notifications"]!,
       }),
       { workspaceId: "ws_test", payload: { invoiceId: "inv_1" } },
     );
-    expect(wfBricksFake.ok).toBe(true);
     expect(wfBricksFake.outputs.oo?.out).toMatchObject({ dispatched: true, channel: "slack" });
     expect(wfBricksFake.outputs.ian?.out).toMatchObject({ delivered: true });
-    expect(wfBricksFake.outputs.ss?.out).toMatchObject({ scriptId: "enrich" });
+    expect(wfBricksFake.failed).toEqual({ ss: expect.stringMatching(/NOT_CONFIGURED: scripting-sandbox\.run_script/) });
 
     // Also test dynamic-entities.record_created trigger node
     const wfEntityTrigger = await runGraph(

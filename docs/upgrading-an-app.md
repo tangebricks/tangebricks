@@ -207,7 +207,9 @@ Some changes apply, but leave something for you:
   `.dev.vars.example`. If your app already has a secret of that name for something else, the brick will read it: rename
   yours first;
 - a brick whose own npm dependencies changed, other than `hono`: npm installs them for the brick, but the app's own pins
-  of the same packages in `package.json` stay as they are. The command names the packages.
+  of the same packages in `package.json` stay as they are. The command names the packages;
+- a brick whose workflow steps run differently, such as a step that may now be retried or that uses the app's database: read
+  its notes before you deploy workflows that use them.
 
 ## From 0.6 to 0.7
 
@@ -234,6 +236,7 @@ What your users may notice, and what to do. It applies to the bricks your app ha
 | A second member who sends the same `Idempotency-Key` for a charge gets 409 `IDEMPOTENCY_KEY_REUSED`, and a refusal is `FORBIDDEN_PERMISSION`, no longer `FORBIDDEN_ROLE` (credit-wallet) | Use a key of its own for each charge, and check the new code |
 | The raw texts `metadata_json`, `billing_details_json` and an invoice's `line_items_json` are gone from the answers (checkout-gateway) | Read `metadata`, `billing_details` and `line_items` |
 | An `owner` invite in the list has `token: null` for an admin (multi-workspace) | Leave out the link when there is no token |
+| The workflow steps Create Entity Record and Send In-App Notification now write (dynamic-entities, in-app-notifications). In a deployed app they failed until now | Look at the workflows that have them before you deploy: their runs start to store records and to notify members. If your app runs workflows itself, wire `createEntityRecordExecutor({ entities })` |
 
 If you wrote your own sign-in page, it has to handle `TWO_FACTOR_REQUIRED` before your users turn on two-factor sign-in. If
 your app calls GitHub's or Google's API for its users, set `providerTokens`. Both are in core-auth's notes, which the

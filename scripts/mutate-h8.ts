@@ -57,6 +57,8 @@ function h8(): string {
 }
 
 const R = "bricks/dynamic-entities/src/routes.ts";
+/** What the routes share with the create_record workflow step (story 14.50). */
+const REC = "bricks/dynamic-entities/src/records.ts";
 const ASM = "packages/assembler/src/assemble.ts";
 const SDK = "packages/sdk/src/entities.ts";
 const TEST = "packages/assembler/test/H8.entities.test.ts";
@@ -72,7 +74,7 @@ interface Case {
 const cases: Case[] = [
   {
     name: "read by id ignores the workspace",
-    file: R,
+    file: REC,
     from: 'WHERE "id" = ? AND "workspace_id" = ?`).bind(id, workspaceId).first<Row>();',
     to: 'WHERE "id" = ? AND ? IS NOT NULL`).bind(id, workspaceId).first<Row>();',
   },
@@ -102,21 +104,21 @@ const cases: Case[] = [
   },
   {
     name: "create takes the workspace from the body",
-    file: R,
-    from: ".bind(id, ctx.workspace.id, ...entity.fields.map((f) => store(f, (body.data as Row)[f.name])))",
-    to: ".bind(id, String(((await c.req.raw.clone().json().catch(() => ({}))) as { workspace_id?: string }).workspace_id ?? ctx.workspace.id), ...entity.fields.map((f) => store(f, (body.data as Row)[f.name])))",
+    file: REC,
+    from: ".bind(id, workspaceId, ...entity.fields",
+    to: ".bind(id, String((input as { workspace_id?: string }).workspace_id ?? workspaceId), ...entity.fields",
   },
   {
     name: "create takes the row id from the body",
-    file: R,
-    from: "      const id = crypto.randomUUID();\n      try {\n        await c.env.DB.prepare(`INSERT",
-    to: "      const id = String(((await c.req.raw.clone().json().catch(() => ({}))) as { id?: string }).id ?? crypto.randomUUID());\n      try {\n        await c.env.DB.prepare(`INSERT",
+    file: REC,
+    from: "const id = onceId ?? crypto.randomUUID();",
+    to: "const id = String((input as { id?: string }).id ?? onceId ?? crypto.randomUUID());",
   },
   {
     name: "a row in another workspace is answered differently from a missing row (it leaks that the row exists)",
     file: R,
-    from: "const row = await readOne(c, ctx.workspace.id, id);\n        // A row in another workspace is answered exactly like a row that does not exist.",
-    to: 'const row = await readOne(c, ctx.workspace.id, id);\n        const elsewhere = row ? null : await c.env.DB.prepare(`SELECT "id" FROM ${table} WHERE "id" = ?`).bind(id).first();\n        if (elsewhere) return c.json({ error: "Forbidden" }, 403);\n        // A row in another workspace is answered exactly like a row that does not exist.',
+    from: "const row = await records.readOne(c.env.DB, ctx.workspace.id, id);\n        // A row in another workspace is answered exactly like a row that does not exist.",
+    to: 'const row = await records.readOne(c.env.DB, ctx.workspace.id, id);\n        const elsewhere = row ? null : await c.env.DB.prepare(`SELECT "id" FROM ${table} WHERE "id" = ?`).bind(id).first();\n        if (elsewhere) return c.json({ error: "Forbidden" }, 403);\n        // A row in another workspace is answered exactly like a row that does not exist.',
   },
   {
     name: "the update takes its column names from the raw body, not the declaration",
@@ -145,21 +147,21 @@ const cases: Case[] = [
   },
   {
     name: "the id is no longer checked before it reaches the database",
-    file: R,
+    file: REC,
     from: "const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;",
     to: "const UUID = /^.*$/;",
   },
-  { name: "enum values are not enforced", file: R, from: "return z.enum(field.values as [string, ...string[]]);", to: "return z.string();" },
-  { name: "text length is not enforced", file: R, from: "return z.string().max(field.maxLength);", to: "return z.string();" },
+  { name: "enum values are not enforced", file: REC, from: "return z.enum(field.values as [string, ...string[]]);", to: "return z.string();" },
+  { name: "text length is not enforced", file: REC, from: "return z.string().max(field.maxLength);", to: "return z.string();" },
   {
     name: "numbers may be fractional",
-    file: R,
+    file: REC,
     from: 'let schema = z.number().int().refine(Number.isSafeInteger, "must be a whole number");',
     to: "let schema = z.number() as unknown as z.ZodNumber;",
   },
   {
     name: "required fields become optional",
-    file: R,
+    file: REC,
     from: "shape[field.name] = field.required ? value : value.nullable().optional();",
     to: "shape[field.name] = value.nullable().optional();",
   },
@@ -220,7 +222,7 @@ const cases: Case[] = [
     to: "const checks = Object.fromEntries(Object.entries(ok).map(([name]) => [name, true]));",
     also: [
       {
-        file: R,
+        file: REC,
         from: 'WHERE "id" = ? AND "workspace_id" = ?`).bind(id, workspaceId).first<Row>();',
         to: 'WHERE "id" = ? AND ? IS NOT NULL`).bind(id, workspaceId).first<Row>();',
       },

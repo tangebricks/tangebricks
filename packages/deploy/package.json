@@ -12,7 +12,9 @@
   "dependencies": {
     "@tangebricks/assembler": "workspace:*",
     "@tangebricks/credit-wallet": "workspace:*",
+    "@tangebricks/dynamic-entities": "workspace:*",
     "@tangebricks/harness": "workspace:*",
+    "@tangebricks/in-app-notifications": "workspace:*",
     "@tangebricks/runtime": "workspace:*",
     "@tangebricks/sdk": "workspace:*",
     "esbuild": "0.28.2",

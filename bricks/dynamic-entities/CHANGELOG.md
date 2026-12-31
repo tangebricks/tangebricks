@@ -1,6 +1,21 @@
 # Changelog
 
-## 1.1.2 — hono 4.13.28
+## 1.2.0 — the create_record step writes the record (story 14.50); hono 4.13.28
+
+### Fixed
+
+- **`dynamic-entities.create_record` writes a record.** The step answered `created: true` and stored nothing; in a deployed
+  app it failed with `NOT_CONFIGURED`. It now stores the record on its input as `POST /api/<entity>` does, with the same
+  checks, in the workspace of the run, and answers the stored record with its `id`. A step that runs again after an
+  interruption finds the record it already made. An entity that is not declared, or a record that does not pass, fails the
+  step, names the field and writes nothing.
+  - **Before you deploy**, look at the workflows that have this step: their runs start to write rows.
+  - A run has no signed-in user, so `entities.create` is not asked. See the README.
+
+### Added
+
+- `createEntityRecordExecutor({ entities })` makes the step for an app that runs workflows itself; pass the app's
+  `src/entities.json`. `executeEntityCreateRecord`, which knows no entities, now fails with `NOT_CONFIGURED`.
 
 ### Security
 

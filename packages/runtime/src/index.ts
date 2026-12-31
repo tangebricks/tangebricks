@@ -238,7 +238,8 @@ export type { ParsedPillExpression, StepExpressionValidationResult } from "./exp
  * TEST-ONLY placeholder executors for brick action nodes (story 0.9, R-B).
  *
  * They do no real work: the wallet debit is arithmetic on its input, the
- * outbound send reports `dispatched: true` without sending anything. They are
+ * outbound send reports `dispatched: true` without sending anything, and
+ * create_record and the in-app send report what they did not store. They are
  * never wired by default; a test that wants them passes this object as the
  * package exports to `buildExecutorsFromCatalog`, and that call refuses them
  * when `environment` is "production".
