@@ -167,6 +167,7 @@ import type { PersistedDeployedState } from "./deploy/deployed-state.ts";
 import { saveReconciled } from "./deploy/deployed-state-writes.ts";
 import { computeCurrentBlueprintArtifactHashes, enrichEnvironmentWithDriftAndHistory, loadEnvironmentDeploymentHistory } from "./deploy/environment-status.ts";
 import { isDeployFallbackToken } from "./deploy/fallback-token.ts";
+import { planMove, readyForProduction, readyToMove } from "./deploy/move-secrets.ts";
 import { planBlocked } from "./deploy/plan-blocked.ts";
 import { buildEnvironmentPlanContext } from "./deploy/plan-context.ts";
 import { completeRealDeploy, failRealDeploy } from "./deploy/real-deploy.ts";
@@ -3329,21 +3330,15 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // destination account, the token that would be used (its ref, or a sha256 of an inline token, never the token), the
     // sandbox build and whether production is deployed too. It runs after the validations above and right before the
     // token is sealed and the deploy starts; a later failure gives the approval back.
-    const move = await moveApprovalOf(resolved.caller, bodyData, (planEnv) =>
-      buildEnvironmentPlanContext(
-        {
-          env: c.env,
-          project,
-          orgId: authz.orgId,
-          envName: planEnv,
-          promoted,
-          persistCustomMigrations: false,
-          destination: moveDestination(authz.orgId, inlineVerification, existingByocToken),
-          destinationToken: inlineToken || undefined,
-        },
-        deployContext,
-      ),
+    const mover = { env: c.env, project, orgId: authz.orgId, request: c.req.raw, role: authz.role, caller: resolved.caller, promoted };
+    const planned = await planMove(
+      mover,
+      bodyData?.deployProduction === true,
+      { destination: moveDestination(authz.orgId, inlineVerification, existingByocToken), destinationToken: inlineToken || undefined },
+      deployContext,
     );
+    if (planned instanceof Response) return planned;
+    const move = await moveApprovalOf(resolved.caller, bodyData, planned.planOf);
     if (move instanceof Response) return move;
     const currentPreviewTarget = (await listProjectDeployEnvironments(db, { orgId: authz.orgId, projectId: project })).find(
       (e) => e.envName === "preview",
@@ -3373,6 +3368,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             confirmDestructive: bodyData?.confirmDestructive === true,
             confirmedMigrationNames: [...(bodyData?.confirmedMigrationNames ?? [])].sort(),
             migrations: move.digests,
+            ...planned.secrets,
           }),
         ),
         summary: {
@@ -3382,6 +3378,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           buildHash: sandboxSummary.buildHash,
           deployProduction: bodyData?.deployProduction === true,
           ...move.summary,
+          ...planned.secrets,
         },
       },
       bodyData?.approvalId,
@@ -3428,21 +3425,10 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Step 2: Retrieve the existing content-addressed build artifact for the sandbox's deployed rev WITHOUT calling assemble() again
     const assembleCountBefore = getProjectAssembleCount(project);
 
-    const ctx = await buildEnvironmentPlanContext(
-      {
-        env: c.env,
-        project,
-        orgId: authz.orgId,
-        envName: "preview",
-        promoted,
-        persistCustomMigrations: false,
-      },
-      deployContext,
-    );
-
-    if (!ctx.ok) {
-      return c.json({ error: ctx.error }, ctx.status);
-    }
+    // The secrets Studio makes are stored and bound first; what ships is still the sandbox's build, at its revision.
+    const ready = await readyToMove(mover, planned.secrets, deployContext);
+    if (ready instanceof Response) return ready;
+    const { ctx } = ready;
     const changed = await refuseChangedMove(c.req.raw, move, "preview", ctx);
     if (changed) return changed;
 
@@ -3483,17 +3469,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           reason,
         );
       try {
-        const prodCtx = await buildEnvironmentPlanContext(
-          {
-            env: c.env,
-            project,
-            orgId: authz.orgId,
-            envName: "production",
-            promoted,
-            persistCustomMigrations: false,
-          },
-          deployContext,
-        );
+        const prodCtx = await readyForProduction(mover, planned.secrets, ready.generated, deployContext);
         if (!prodCtx.ok) return await stopped(prodCtx.error);
         const changedProduction = await refuseChangedMove(c.req.raw, move, "production", prodCtx);
         if (changedProduction) return await stopped(changedProduction);

@@ -152,6 +152,10 @@ What the hand-over does:
 - It refuses, and writes nothing, when a migration that ran is not in `migrations/` (the folder is older than the
   database: eject again from the release the app was deployed with, or a newer one) or when its sha256 differs from the
   file (the SQL that ran is not the SQL in the folder).
+- Your own tables (`src/entities.json`) are judged by their columns instead. If you changed a field in Studio, the text of
+  the table's migration differs from what ran, and the database has migrations such as `9004_add_column__notes_body.sql`
+  that are not in the folder. When the table has every column it needs, its migration is handed over and those others are
+  skipped. When it does not, the script refuses: deploy the change in Studio first.
 - It also refuses when a migration file was renumbered after wrangler recorded it under its old name: wrangler compares
   file names and would run it again. The message says how to fix it (rename the file back, or rename the row).
 - Otherwise it creates wrangler's table if missing, with wrangler's own columns, and writes one row per migration that
@@ -198,7 +202,8 @@ never run on GitHub from here.
 only the table a Tangebricks deploy fills (`_projectx_migrations`, with each migration's sha256). The ejected `/readyz`
 reads whichever of the two tables exist, so a database migrated with `wrangler d1 migrations apply` reports ready, a
 database a Tangebricks deploy migrated still has its sha256 compared, and a handed-over database (both tables) is ready
-too. Tangebricks-deployed apps are unchanged: only the ejected copy of the query differs.
+too. Tangebricks-deployed apps are unchanged: only the ejected copy of the query differs. In both, a table of
+`src/entities.json` is judged by its columns, not by a sha256: `/readyz` answers 503 while one is missing.
 
 The SQL migration files are copied byte for byte, header included, so they stay identical to what ran on a database that a
 Tangebricks deploy migrated, and its recorded sha256 still matches. The "do not edit" in them stays true: a migration that

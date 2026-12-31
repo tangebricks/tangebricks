@@ -80,6 +80,7 @@ old.
 **Cause.** `/readyz` answers 200 only once every migration listed in `MIGRATIONS` (in `src/index.ts`) has run on the
 database. `npm run dev` applies them to the local D1 first; a database that was never migrated, or a migration you
 added, shows as pending. `mismatched: <names>` means a migration that ran differs from the file now in `migrations/`.
+The migration of one of your own tables also shows as pending while the table lacks a column that `src/entities.json` names.
 
 **Fix.**
 

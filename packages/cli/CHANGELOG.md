@@ -2,6 +2,12 @@
 
 `@tangebricks/cli` stays at 0.0.0. Notable changes are listed here.
 
+## Story 14.15 — field changes, `/readyz` and the hand-over
+
+- `tangebricks upgrade` gives an app made before the new readiness check, which judges your own tables by their columns
+  (`withEntityReadiness` of the assembler). A `/readyz` you changed is left alone.
+- `adopt-database` no longer refuses a database on which Studio ran a field change, when the table has every column it needs.
+
 ## An app of 0.6.0 moves to this release
 
 - `tangebricks upgrade` no longer holds a brick back for a new secret that is optional (`src/app-upgrade-plan.ts`). It is a

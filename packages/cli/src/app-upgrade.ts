@@ -136,6 +136,7 @@ function report(plan: UpgradePlan, log: (line: string) => void): void {
     log(`  ${path}: the wiring the new releases need is merged in; your own changes stay`);
     for (const c of changes) for (const line of [...c.remove.map((l) => `- ${l.trim()}`), ...c.add.map((l) => `+ ${l.trim()}`)]) log(`    ${line}`);
   }
+  if (plan.readiness) log("  src/index.ts: /readyz looks at the columns of your tables, so a field change no longer leaves it at 503");
   for (const line of plan.hono.lines) log(`  ${line}`);
   for (const key of plan.tables) log(`  new migration ${key} (a table of the app itself, for the wiring above)`);
   if (plan.stale.length > 0)

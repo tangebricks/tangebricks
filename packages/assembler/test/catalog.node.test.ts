@@ -142,6 +142,7 @@ describe("the assembler knows no brick", () => {
       "openapi-sample.ts",
       "openapi.ts",
       "project-integrations.ts",
+      "readyz-entities.ts",
       "readyz-fields.ts",
       "request-logs.ts",
       "retired-bricks.ts",

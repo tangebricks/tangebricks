@@ -2,6 +2,12 @@
 
 `@tangebricks/assembler` stays at 0.0.0. Notable changes are listed here.
 
+## Story 14.15 — `/readyz` after a field change
+
+- The generated `/readyz` judges the migration of an entity by the columns of its table, not by its sha256
+  (`src/readyz-entities.ts`). `withEntityReadiness` puts the same lines into an app made before. An app without entities has
+  the same entry.
+
 ## Story 15.11 — answers in `openapi.json`
 
 - A declared brick route has a `2XX` answer and a `default` error answer; before, one `default` stood for both. The

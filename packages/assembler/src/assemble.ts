@@ -15,6 +15,7 @@ import { entityToolsConfig, namesEntity, reservedRouteNames, useOnPath } from ".
 import { sha256Sync } from "./hash.ts";
 import { renderTailWorker, renderTailWrangler } from "./tail-worker.ts";
 import { enabledSchedules, settingConditionHolds } from "./schedules.ts";
+import { withEntityReadiness } from "./readyz-entities.ts";
 import { readyzFieldLines, readyzFields } from "./readyz-fields.ts";
 import { missingBrickMessage } from "./retired-bricks.ts";
 import { REQUEST_LOG_IMPORTS, requestLogLines, workersLogsConfig } from "./request-logs.ts";
@@ -1515,7 +1516,8 @@ function renderEntry(
     );
   }
 
-  return (
+  // Story 14.15: with entities, /readyz reads their tables' columns (readyz-entities.ts).
+  return withEntityReadiness(
     [
       "// Assembled by @tangebricks/assembler. Do not edit: change the blueprint and assemble again.",
       'import { Hono } from "hono";',
@@ -1626,7 +1628,7 @@ function renderEntry(
       ...(suspensionChecks.size > 0 ? renderSuspensionChecks([...suspensionChecks.values()]) : []),
       ...body,
       ...footerLines,
-    ].join("\n") + "\n"
+    ].join("\n") + "\n",
   );
 }
 
