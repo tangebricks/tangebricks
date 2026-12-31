@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.0.0 — who can read invoices is a permission (story 14.46)
+
+### Breaking
+
+- Who can read invoices is now a permission, `checkout-gateway/invoices.read`; owners and admins have it, and members no
+  longer read them by default. They get 403 `FORBIDDEN_PERMISSION` from `GET /checkout/invoices` and
+  `GET /checkout/invoices/:id`.
+- `GET /checkout/sessions/:id` needs `checkout-gateway/sessions.read`, which owners and admins have by default. A person always
+  reads the sessions they started.
+  - To keep it for members: with rbac-policy, give their custom role the resource `checkout-gateway/invoices` with the
+    action `read` (and `checkout-gateway/sessions` with `read`). Without rbac-policy, make the people who need it admins, or
+    read the invoices in a route of your own with `CheckoutService`.
+  - An API key follows its own role: a `member` key no longer reads invoices, an `admin` key does. A custom role does not
+    count for a key.
+  - A session from before this version that was started without a payment provider does not say who started it, so only
+    people with the permission read it.
+- The answers hold the documented fields only. Gone are the raw JSON texts, whose parsed form was already there: `metadata_json`
+  (use `metadata`), and on an invoice `billing_details_json` (use `billing_details`) and `line_items_json` (use
+  `line_items`). A session's `provider_ref` and `line_items_json` are still there for people with `sessions.read`, and not
+  for a person who reads their own session without it. `CheckoutService` returns the same fields.
+
+### Added
+
+- The permission `checkout-gateway/sessions.create` for `POST /checkout/sessions`. Every member has it, as before.
+- A session keeps who started it (`customer_id`) also when no payment provider is set. No migration.
+
+### Not changed
+
+- `POST /checkout/webhook`.
+
 ## 1.2.2 — hono 4.13.26
 
 ### Security

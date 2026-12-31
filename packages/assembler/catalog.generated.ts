@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "647cab1882e704351d6df1a3817365921cd39fbd6832c3bb67beb7cb6fb87976",
+  "catalogVersion": "033b6d79baea8cab8deca33f1405e281c500d5aa5dde6e9d4507af842b5bf643",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -314,7 +314,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "checkout-gateway",
-        "version": "1.2.2",
+        "version": "2.0.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -443,6 +443,42 @@ export const catalog: Catalog = {
             }
           ]
         },
+        "permissions": [
+          {
+            "id": "sessions.create",
+            "description": "Start a payment",
+            "defaultRoles": [
+              "owner",
+              "admin",
+              "member"
+            ]
+          },
+          {
+            "id": "sessions.read",
+            "description": "Read every checkout session of the workspace",
+            "defaultRoles": [
+              "owner",
+              "admin"
+            ]
+          },
+          {
+            "id": "invoices.read",
+            "description": "Read the workspace's invoices",
+            "defaultRoles": [
+              "owner",
+              "admin"
+            ]
+          }
+        ],
+        "permissionExempt": [
+          {
+            "method": "POST",
+            "path": "/checkout/webhook",
+            "reason": "payment provider webhook: no caller and no workspace; authenticated by the provider's signature over the raw body (verifyWebhook)",
+            "guard": "verifyWebhook",
+            "kind": "webhook"
+          }
+        ],
         "worker": {
           "package": "@tangebricks/checkout-gateway",
           "routes": [
@@ -4078,7 +4114,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "multi-workspace",
-        "version": "2.2.0",
+        "version": "3.0.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [

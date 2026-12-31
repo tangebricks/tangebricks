@@ -3,7 +3,7 @@
 Checkout sessions with a statutory tax lookup, and invoices. A session changes state, and an invoice is issued, only
 from a verified payment-provider webhook: a session id is never proof of payment, and there is no "complete" route.
 
-Exports: `createCheckoutRoutes`, `CheckoutService`, `calculateTax`, `checkoutMiddleware` and the `CheckoutEnv` types.
+Exports: `createCheckoutRoutes`, `CheckoutService`, `CHECKOUT_PERMISSIONS`, `calculateTax`, `checkoutMiddleware` and the `CheckoutEnv` types.
 
 ## Routes
 
@@ -11,14 +11,34 @@ Relative to your prefix (the assembler mounts them at `/api`):
 
 | Route | Guard | What it does |
 |-------|-------|--------------|
-| `POST /checkout/sessions` | workspace | Creates a session in the caller's workspace |
-| `GET /checkout/sessions/:id` | workspace | Reads one of the workspace's sessions |
-| `GET /checkout/invoices`, `GET /checkout/invoices/:id` | workspace | Lists or reads the workspace's invoices |
+| `POST /checkout/sessions` | workspace, `sessions.create` | Creates a session in the caller's workspace |
+| `GET /checkout/sessions/:id` | workspace, `sessions.read` or the person who started it | Reads one of the workspace's sessions |
+| `GET /checkout/invoices`, `GET /checkout/invoices/:id` | workspace, `invoices.read` | Lists or reads the workspace's invoices |
 | `POST /checkout/webhook` | none (signed by the provider) | Completes a paid session and issues its invoice, once |
 
 The manifest's `guardPaths` name the workspace-guarded paths one by one so `/checkout/webhook` is left out: the
 provider calls it with no user and no workspace. Its signature is its authentication, and the manifest rate-limits it
 per IP (`checkout-webhook`).
+
+## Permissions
+
+Each route except the webhook checks one permission with the sdk's `requirePermission`; without it the answer is 403
+`FORBIDDEN_PERMISSION`. Without rbac-policy the default roles decide. With it, a custom role also passes through an exact
+grant of that name (resource `checkout-gateway/invoices`, action `read`, for example).
+
+| Permission | What it allows | Default roles | Delegable |
+| --- | --- | --- | --- |
+| `checkout-gateway/sessions.create` | Start a payment | owner, admin, member | yes |
+| `checkout-gateway/sessions.read` | Read every checkout session of the workspace | owner, admin | yes |
+| `checkout-gateway/invoices.read` | Read the workspace's invoices | owner, admin | yes |
+
+- **Your own session.** A person reads a session they started (`customer_id`) without `sessions.read`, for a page that shows
+  whether the payment arrived. They do not get `provider_ref` and `line_items_json`, which people with the permission do.
+  For any other id, existing or not, they get 403.
+- **API keys.** A key has the role it was made with, so an `admin` key reads invoices and a `member` key does not. A custom
+  role does not count for a key.
+- **A grant only adds.** Every member can start a payment by default, and rbac-policy cannot take that away. To let fewer
+  people do it, check the role in your own middleware before this route.
 
 ## Payment gateway (story 2.3)
 
@@ -27,7 +47,7 @@ per IP (`checkout-webhook`).
 
 - **Without a gateway** the behaviour is as before: a session gets a placeholder `checkout_url`, line items are not
   capped, and `/checkout/webhook` answers 503 `NOT_CONFIGURED`, so no session can be completed. What does change is
-  the table: after migration 0002 the session rows have the new gateway columns, left empty. (Every session now has
+  the table: after migration 0002 the session rows have the new gateway columns, left empty except the caller. (Every session now has
   bounded line items, quantity at most 1,000,000 and unit amount at most 10^12, metadata JSON at most 2048 characters
   and an email at most 255, the limits the table already enforced.)
 - **Currency.** With a gateway, sessions are priced in the `currency` route option (the assembler fills it from the
@@ -46,7 +66,7 @@ per IP (`checkout-webhook`).
   session recorded, with its total, currency, customer, the provider's reference and the line items, and the response
   carries the provider's `payment_session_id` instead of a placeholder URL. A provider failure answers 502 and records
   nothing; if the session cannot be recorded after the provider created its order, the provider order id is logged at
-  error level so it can be reconciled. Without a gateway, nothing new is stored (no line items).
+  error level so it can be reconciled. Without a gateway only the caller is stored (`customer_id`), no line items.
 - **Currency units.** Sessions are priced in the currency's minor unit (cents, paise), which is the unit every
   `PaymentGateway` amount is in, so the session total passes to the gateway unchanged and is compared unchanged.
 - **Webhook.** `POST /checkout/webhook` reads the raw body (at most 64 KiB, else 413) and asks the gateway to verify

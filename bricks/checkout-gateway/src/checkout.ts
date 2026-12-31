@@ -23,11 +23,22 @@ export interface CheckoutSession {
   checkout_url: string;
   /** Story 2.3: the provider's payment session id when a gateway created the order; null otherwise. */
   payment_session_id: string | null;
-  /** Story 2.3: the customer the provider order was created for (the caller); null when no gateway is configured. */
+  /**
+   * Who started the session: the caller, and the customer of the provider's order (story 2.3). Story 14.46: kept without a
+   * gateway too; null on a session from before that, and on one made by code that names nobody.
+   */
   customer_id: string | null;
   metadata: Record<string, unknown>;
   created_at: string;
   completed_at: string | null;
+}
+
+/** A session as it is stored: with what the provider and the invoice need beside the fields every reader gets. */
+export interface StoredCheckoutSession extends CheckoutSession {
+  /** The provider's own reference of the order; null without a gateway. */
+  provider_ref: string | null;
+  /** The line items as JSON text, kept for the invoice; null without a gateway. */
+  line_items_json: string | null;
 }
 
 /** Story 2.3: what recording a verified payment did. */
@@ -68,7 +79,7 @@ export interface CreateSessionInput {
   countryCode?: string;
   lineItems: LineItem[];
   metadata?: Record<string, unknown>;
-  /** Story 2.3: the caller the provider order is created for. Required with a gateway. */
+  /** The caller, who may read the session again, and the customer of the provider's order. Required with a gateway. */
   customerId?: string;
 }
 
@@ -96,6 +107,27 @@ export function calculateTax(amountCents: number, countryCode?: string): { taxCe
   if (!Number.isSafeInteger(amountCents) || amountCents < 0) throw new RangeError("amountCents must be a whole, non-negative number");
   const taxCents = Number((BigInt(amountCents) * BigInt(bp) + 5000n) / 10000n);
   return { taxCents, taxRate: bp / 10000 };
+}
+
+type SessionRow = Omit<StoredCheckoutSession, "metadata"> & { metadata_json: string | null };
+type InvoiceRow = Omit<Invoice, "billing_details" | "line_items"> & { billing_details_json: string | null; line_items_json: string };
+
+/** An invoice row as callers get it: the named fields, with the two JSON columns read. */
+function invoiceOf(row: InvoiceRow): Invoice {
+  return {
+    id: row.id,
+    session_id: row.session_id,
+    workspace_id: row.workspace_id,
+    invoice_number: row.invoice_number,
+    subtotal_cents: row.subtotal_cents,
+    tax_cents: row.tax_cents,
+    total_cents: row.total_cents,
+    currency: row.currency,
+    status: row.status,
+    billing_details: row.billing_details_json ? JSON.parse(row.billing_details_json) : null,
+    line_items: JSON.parse(row.line_items_json || "[]"),
+    created_at: row.created_at,
+  };
 }
 
 export class CheckoutService {
@@ -129,12 +161,16 @@ export class CheckoutService {
     // currency unit the session is priced in) and the session is recorded only once the provider has one, so a failed
     // provider call leaves nothing behind.
     let paymentSessionId: string | null = null;
-    let customerId: string | null = null;
+    const customerId = input.customerId || null;
     let providerRef: string | null = null;
     if (paymentGateway) {
-      customerId = input.customerId!;
       // Sessions are priced in minor units (cents, paise): the total goes to the gateway unchanged.
-      const created = await paymentGateway.createOrder({ orderId: sessionId, amountMinor: totalCents, currency: currency.toUpperCase(), customerId });
+      const created = await paymentGateway.createOrder({
+        orderId: sessionId,
+        amountMinor: totalCents,
+        currency: currency.toUpperCase(),
+        customerId: input.customerId!,
+      });
       paymentSessionId = created.paymentSessionId;
       providerRef = created.providerRef;
     }
@@ -247,26 +283,8 @@ export class CheckoutService {
   /**
    * Retrieves a checkout session by ID, in the given workspace only: another workspace's session id is "not found".
    */
-  async getSession(workspaceId: string, sessionId: string): Promise<CheckoutSession | null> {
-    interface RawSession {
-      id: string;
-      workspace_id: string;
-      gateway: GatewayType;
-      amount_cents: number;
-      currency: string;
-      tax_cents: number;
-      total_cents: number;
-      status: CheckoutSessionStatus;
-      customer_email: string | null;
-      checkout_url: string;
-      payment_session_id: string | null;
-      customer_id: string | null;
-      metadata_json: string | null;
-      created_at: string;
-      completed_at: string | null;
-    }
-
-    const row = await scoped(this.db, workspaceId).first<RawSession>("pay_checkout_sessions", "id = ?", [sessionId]);
+  async getSession(workspaceId: string, sessionId: string): Promise<StoredCheckoutSession | null> {
+    const row = await scoped(this.db, workspaceId).first<SessionRow>("pay_checkout_sessions", "id = ?", [sessionId]);
     if (!row) return null;
 
     let meta = {};
@@ -277,8 +295,23 @@ export class CheckoutService {
     }
 
     return {
-      ...row,
+      id: row.id,
+      workspace_id: row.workspace_id,
+      gateway: row.gateway,
+      amount_cents: row.amount_cents,
+      currency: row.currency,
+      tax_cents: row.tax_cents,
+      total_cents: row.total_cents,
+      status: row.status,
+      customer_email: row.customer_email,
+      checkout_url: row.checkout_url,
+      payment_session_id: row.payment_session_id,
+      customer_id: row.customer_id,
       metadata: meta,
+      created_at: row.created_at,
+      completed_at: row.completed_at,
+      provider_ref: row.provider_ref,
+      line_items_json: row.line_items_json,
     };
   }
 
@@ -286,87 +319,30 @@ export class CheckoutService {
    * Retrieves an invoice by session ID.
    */
   async getInvoiceBySessionId(workspaceId: string, sessionId: string): Promise<Invoice | null> {
-    interface RawInvoice {
-      id: string;
-      session_id: string | null;
-      workspace_id: string;
-      invoice_number: string;
-      subtotal_cents: number;
-      tax_cents: number;
-      total_cents: number;
-      currency: string;
-      status: InvoiceStatus;
-      billing_details_json: string | null;
-      line_items_json: string;
-      created_at: string;
-    }
-
-    const row = await scoped(this.db, workspaceId).first<RawInvoice>("pay_invoices", "session_id = ?", [sessionId]);
+    const row = await scoped(this.db, workspaceId).first<InvoiceRow>("pay_invoices", "session_id = ?", [sessionId]);
 
     if (!row) return null;
 
-    return {
-      ...row,
-      billing_details: row.billing_details_json ? JSON.parse(row.billing_details_json) : null,
-      line_items: JSON.parse(row.line_items_json || "[]"),
-    };
+    return invoiceOf(row);
   }
 
   /**
    * Retrieves an invoice by invoice ID.
    */
   async getInvoice(workspaceId: string, invoiceId: string): Promise<Invoice | null> {
-    interface RawInvoice {
-      id: string;
-      session_id: string | null;
-      workspace_id: string;
-      invoice_number: string;
-      subtotal_cents: number;
-      tax_cents: number;
-      total_cents: number;
-      currency: string;
-      status: InvoiceStatus;
-      billing_details_json: string | null;
-      line_items_json: string;
-      created_at: string;
-    }
-
-    const row = await scoped(this.db, workspaceId).first<RawInvoice>("pay_invoices", "id = ?", [invoiceId]);
+    const row = await scoped(this.db, workspaceId).first<InvoiceRow>("pay_invoices", "id = ?", [invoiceId]);
 
     if (!row) return null;
 
-    return {
-      ...row,
-      billing_details: row.billing_details_json ? JSON.parse(row.billing_details_json) : null,
-      line_items: JSON.parse(row.line_items_json || "[]"),
-    };
+    return invoiceOf(row);
   }
 
   /**
    * Lists all invoices for a workspace.
    */
   async listInvoices(workspaceId: string): Promise<Invoice[]> {
-    interface RawInvoice {
-      id: string;
-      session_id: string | null;
-      workspace_id: string;
-      invoice_number: string;
-      subtotal_cents: number;
-      tax_cents: number;
-      total_cents: number;
-      currency: string;
-      status: InvoiceStatus;
-      billing_details_json: string | null;
-      line_items_json: string;
-      created_at: string;
-    }
+    const rows = await scoped(this.db, workspaceId).select<InvoiceRow>("pay_invoices", undefined, [], { orderBy: "created_at DESC" });
 
-    const rows = await scoped(this.db, workspaceId).select<RawInvoice>("pay_invoices", undefined, [], { orderBy: "created_at DESC" });
-
-    return rows.map((r) => ({
-      ...r,
-      billing_details: r.billing_details_json ? JSON.parse(r.billing_details_json) : null,
-      line_items: JSON.parse(r.line_items_json || "[]"),
-    }));
+    return rows.map(invoiceOf);
   }
 }

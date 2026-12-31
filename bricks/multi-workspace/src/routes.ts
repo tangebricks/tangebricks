@@ -4,6 +4,7 @@ import { z } from "zod";
 import { madeDuringMembershipSql, refuseApiKeyCaller, requirePermission, secondFactorOf, systemScope } from "@tangebricks/sdk";
 import type { WorkspaceDeletionGuard, D1Like, TwoFactorRuleImpact } from "@tangebricks/sdk";
 import type { AuthUser, WorkspaceEnv, WorkspaceRole } from "./middleware.ts";
+import { inviteId, looksLikeInviteId } from "./invite-id.ts";
 import { WORKSPACE_PERMISSIONS } from "./permissions.ts";
 import { TWO_FACTOR_RULES, membershipWithRule, twoFactorRefusal } from "./two-factor-rule.ts";
 
@@ -113,6 +114,15 @@ async function membershipOf(db: D1Like, workspaceId: string, userId: string | un
       [workspaceId, userId],
     )
     .first<{ role: WorkspaceRole; suspended: number }>();
+}
+
+/** The token of the workspace's open invite with this `id` (see `inviteId`), for a write of this brick only. */
+async function tokenOfInviteId(db: D1Like, workspaceId: string, id: string): Promise<string | undefined> {
+  const { results } = await systemScope(db, "invite revoke lookup by id")
+    .raw("SELECT token, workspace_id, role, email, created_by, created_at, expires_at FROM mw_invites WHERE workspace_id = ? AND used = 0", [workspaceId])
+    .all<InviteRow>();
+  for (const row of results) if ((await inviteId(row)) === id) return row.token;
+  return undefined;
 }
 
 /** A path segment as the router reads it (an undecodable one as it is). */
@@ -691,7 +701,8 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
   });
 
   // List a workspace's pending (unused) invites: admin or owner only. Expired ones are included with their `expiresAt`, and
-  // ones their maker can no longer grant with `revoked: true`.
+  // ones their maker can no longer grant with `revoked: true`. Story 14.46: `token` is null for an invite above the caller's
+  // own role, whatever permissions they hold; its `id` revokes it.
   router.get("/workspaces/:id/invites", async (c) => {
     const user = c.get("user");
     const uid = callerId(user);
@@ -711,17 +722,20 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
           .all<InviteRow & { granted: number }>(),
       );
       return c.json({
-        invites: results.map((row) => ({
-          token: row.token,
-          workspaceId: row.workspace_id,
-          role: row.role,
-          email: row.email ?? null,
-          createdBy: row.created_by,
-          createdAt: row.created_at,
-          expiresAt: row.expires_at ?? null,
-          expired: isExpired(row.expires_at),
-          revoked: !row.granted,
-        })),
+        invites: await Promise.all(
+          results.map(async (row) => ({
+            id: await inviteId(row),
+            token: ROLE_RANK[membership.role] >= ROLE_RANK[row.role] ? row.token : null,
+            workspaceId: row.workspace_id,
+            role: row.role,
+            email: row.email ?? null,
+            createdBy: row.created_by,
+            createdAt: row.created_at,
+            expiresAt: row.expires_at ?? null,
+            expired: isExpired(row.expires_at),
+            revoked: !row.granted,
+          })),
+        ),
       });
     } catch (error) {
       console.error("GET /workspaces/:id/invites:", error);
@@ -729,14 +743,15 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
     }
   });
 
-  // Revoke (delete) a pending invite: admin or owner, not while suspended. 404 when the workspace has no such pending
-  // invite.
+  // Revoke (delete) a pending invite, named by its token or (story 14.46) by the `id` the list gives: admin or owner, not
+  // while suspended. An admin may revoke an invite above their own role: that takes a role back and gives none. The answer
+  // repeats what the caller sent, never the token of an invite named by id. 404 when the workspace has no such pending invite.
   router.delete("/workspaces/:id/invites/:token", async (c) => {
     const user = c.get("user");
     const uid = callerId(user);
     if (!user || !uid) return c.json(err("UNAUTHORIZED", "Unauthorized"), 401);
     const workspaceId = c.req.param("id");
-    const token = c.req.param("token");
+    const named = c.req.param("token");
     try {
       const membership = await membershipOf(c.env.DB, workspaceId, uid, "invite revoke permission check");
       if (!membership) return c.json(err("NOT_FOUND", "Workspace not found"), 404);
@@ -744,12 +759,13 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
       // Story 3.4: `invites.revoke`, owner or admin by default.
       const denied = await checkPermission(c, "invites.revoke", uid, workspaceId, membership.role);
       if (denied) return denied;
-      const invite = await systemScope(c.env.DB, "invite revoke lookup")
-        .raw("SELECT token FROM mw_invites WHERE token = ? AND workspace_id = ? AND used = 0", [token, workspaceId])
+      const byToken = await systemScope(c.env.DB, "invite revoke lookup")
+        .raw("SELECT token FROM mw_invites WHERE token = ? AND workspace_id = ? AND used = 0", [named, workspaceId])
         .first<{ token: string }>();
-      if (!invite) return c.json(err("NOT_FOUND", "Invite not found"), 404);
+      const token = byToken?.token ?? (looksLikeInviteId(named) ? await tokenOfInviteId(c.env.DB, workspaceId, named) : undefined);
+      if (token === undefined) return c.json(err("NOT_FOUND", "Invite not found"), 404);
       await c.env.DB.prepare("DELETE FROM mw_invites WHERE token = ? AND workspace_id = ? AND used = 0").bind(token, workspaceId).run();
-      return c.json({ revoked: true, token });
+      return c.json(byToken ? { revoked: true, token } : { revoked: true, id: named });
     } catch (error) {
       console.error("DELETE /workspaces/:id/invites/:token:", error);
       return c.json({ error: "Internal error" }, 500);

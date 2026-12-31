@@ -27,8 +27,8 @@ named in the path gets 404, so a workspace's existence never leaks. Writes on a 
 | `PATCH /workspaces/:id/members/:userId` `{ role }` | see below | Sets a member's role. |
 | `DELETE /workspaces/:id/members/:userId` | strictly higher rank, or self | Removes a member; never the last owner (409 `LAST_OWNER`). |
 | `POST /workspaces/:id/invites` `{ role?, email?, expiresInSeconds? }` | admin, owner | A single-use invite at or below the caller's role. |
-| `GET /workspaces/:id/invites` | admin, owner | Unused invites, each with `expiresAt`, `expired` and `revoked`. |
-| `DELETE /workspaces/:id/invites/:token` | admin, owner | Revokes an unused invite (404 if there is none). |
+| `GET /workspaces/:id/invites` | admin, owner | Unused invites, each with `id`, `token`, `expiresAt`, `expired` and `revoked`. `token` is `null` for an invite above the caller's role. |
+| `DELETE /workspaces/:id/invites/:token` | admin, owner | Revokes an unused invite, named by its token or its `id` (404 if there is none). |
 | `GET /workspaces/invites/mine` | anyone | Unused invites addressed to the caller's email that can still be accepted, with the workspace name. |
 | `POST /workspaces/invites/:token/accept` | anyone | Joins the workspace with the invite's role. |
 
@@ -41,6 +41,11 @@ named in the path gets 404, so a workspace's existence never leaks. Writes on a 
   invite also belongs to the membership it was made in: when the inviter leaves and joins again, they make a new one.
   `GET /workspaces/:id/invites` marks such invites `revoked: true`. Accept never changes an existing member's role (409
   `ALREADY_MEMBER`).
+- **Who sees a token.** The token is what lets somebody join, so the list gives it only for invites at or below the
+  caller's own role; a permission or a custom role does not change that. For one above it the entry is there with its role,
+  email and dates and `token: null`. Its `id` is no secret and cannot be used to join. An admin can still revoke an `owner`
+  invite, with that `id`. Two invites made by one person in the same second with the same role, email and expiry have the
+  same `id`, and each revoke takes one.
 - **Roles.** `PATCH /workspaces/:id/members/:userId` needs a caller ranking strictly above both the member's current
   role and the new one. So an owner moves members and admins between `member` and `admin`, and an admin cannot promote
   anyone. Nobody makes or unmakes an owner here, so the last owner is always kept, and nobody changes their own role.
