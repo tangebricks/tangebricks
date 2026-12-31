@@ -1,6 +1,7 @@
 import { ClockIcon, FlowArrowIcon, HandTapIcon, LightningIcon, ListBulletsIcon, PlusIcon, QueueIcon, WebhooksLogoIcon } from "@phosphor-icons/react";
 import type { Icon } from "@phosphor-icons/react";
-import { useMemo, useRef, useState } from "react";
+import { useContext, useMemo, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { WorkflowCanvasView } from "../../components/WorkflowCanvasView.tsx";
 import { WORKFLOW_PAGE_COPY } from "../../copy/workflow-page.ts";
 import { REPLAY_COPY, RUNS_COPY, TRIGGER_CHOOSER_COPY, TRIGGER_KINDS, WORKFLOWS_COPY, WORKFLOW_TEST_COPY, triggerTagText } from "../../copy/workflows.ts";
@@ -159,6 +160,8 @@ export function WorkflowsPage({ workflowId }: { workflowId: string | null }) {
   const edit = useCan("edit_blueprint");
   const runTests = useCan("run_tests");
   // Story 9.8 review: a replay is read-only from the moment the URL names it (loading, failed or shown).
+  // The page also renders without a query client (as StudioShell does); then the plain header stays.
+  const queryClient = useContext(QueryClientContext) ?? null;
   const replaying = useStudioStore((s) => replayLocked(s));
   const runsOpen = useStudioStore((s) => s.runHistoryDrawerOpen && s.view.drawerTab === "runs");
   const replayShown = useStudioStore((s) => Boolean(s.activeReplayRun || s.replayLoading || s.replayProblem));
@@ -322,7 +325,7 @@ export function WorkflowsPage({ workflowId }: { workflowId: string | null }) {
       <InspectorLayout storageKey="workflows" className="h-full min-h-0" inspector={inspector}>
         <div data-testid="workflows-content" className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto pr-2">
           {/* A workflow without steps shows the trigger chooser, which says it already. */}
-          {(current?.nodes.length ?? 0) > 0 ? <CanvasHeader /> : header}
+          {queryClient && (current?.nodes.length ?? 0) > 0 ? <CanvasHeader /> : header}
           <WorkflowCanvasView
             bar={
               current ? (
