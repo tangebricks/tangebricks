@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "ff3fe3ac28ab6b64a546ca21b0b0a71a04b7702c0e2bc1374616154f73951c32",
+  "catalogVersion": "d377d799a544fbef6e86f3c7a9cb10f0fa48e9ab1eba11ba7714a35b03a5b404",
   "bricks": {
     "agent-sandbox": {
       "manifestVersion": 2,
@@ -21,7 +21,7 @@
         "mcp"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -113,7 +113,7 @@
         "audit"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -221,7 +221,7 @@
         "assets"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {
@@ -337,7 +337,7 @@
         "checkout"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {
@@ -568,9 +568,9 @@
         "auth"
       ],
       "npmDependencies": {
-        "@better-auth/passkey": "1.7.27",
-        "better-auth": "1.7.27",
-        "hono": "4.13.26",
+        "@better-auth/passkey": "1.7.32",
+        "better-auth": "1.7.32",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {
@@ -1332,7 +1332,7 @@
         "payments"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {
@@ -1764,7 +1764,7 @@
         "schedules"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {
@@ -1866,7 +1866,7 @@
         "domains"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -1940,7 +1940,7 @@
         "privacy"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -2042,7 +2042,7 @@
         "docs"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -2138,7 +2138,7 @@
         "documents"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -2223,7 +2223,7 @@
       "migrations": [],
       "routePrefixes": [],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -2373,7 +2373,7 @@
         "armor"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -2472,7 +2472,7 @@
         "flags"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {
@@ -2569,7 +2569,7 @@
         "sso"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -2661,7 +2661,7 @@
         "notifications"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -2794,7 +2794,7 @@
         "connect"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {
@@ -2911,7 +2911,7 @@
         "chat"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -3005,7 +3005,7 @@
         "ai"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {
@@ -3289,7 +3289,7 @@
         "marketplace"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -3453,7 +3453,7 @@
         "mcp-oauth"
       ],
       "npmDependencies": {
-        "hono": "4.13.26"
+        "hono": "4.13.28"
       },
       "settings": {
         "signInPath": {
@@ -3668,7 +3668,7 @@
         "usage"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -3787,7 +3787,7 @@
         "workspaces"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -3988,7 +3988,7 @@
         "oauth"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -4077,7 +4077,7 @@
       "migrations": [],
       "routePrefixes": [],
       "npmDependencies": {
-        "hono": "4.13.26"
+        "hono": "4.13.28"
       },
       "settings": {
         "issuer": {
@@ -4212,7 +4212,7 @@
         "message-outbox"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {
@@ -4456,7 +4456,7 @@
         "subscriptions"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -4555,7 +4555,7 @@
         "platform"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {
@@ -4769,7 +4769,7 @@
         "analytics"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -4856,7 +4856,7 @@
         "api-keys"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -4986,7 +4986,7 @@
         "jobs"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -5082,7 +5082,7 @@
         "policies"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {
@@ -5214,7 +5214,7 @@
         "presence"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -5324,7 +5324,7 @@
         "scripts"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -5438,7 +5438,7 @@
         "search"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -5520,7 +5520,7 @@
         "subscriptions"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {
@@ -6087,7 +6087,7 @@
         "tabular"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -6170,7 +6170,7 @@
         "threads"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -6253,7 +6253,7 @@
         "onboarding"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -6337,7 +6337,7 @@
         "users"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -6400,7 +6400,7 @@
         "vectors"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -6483,7 +6483,7 @@
         "webhooks"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {
@@ -6655,7 +6655,7 @@
         "runs"
       ],
       "npmDependencies": {
-        "hono": "4.13.26",
+        "hono": "4.13.28",
         "zod": "4.6.7"
       },
       "settings": {},

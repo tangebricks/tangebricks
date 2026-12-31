@@ -8,7 +8,7 @@
 // Generic: it knows no brick by name.
 
 /** The test runner and the Workers pool, at the exact versions the repository's own tests run (a test keeps them equal). */
-export const VITEST_VERSION = "5.1.1";
+export const VITEST_VERSION = "5.1.2";
 export const VITEST_PLUGIN = "@cloudflare/vitest-plugin";
 export const VITEST_PLUGIN_VERSION = "1.9.0";
 
