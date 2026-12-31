@@ -571,6 +571,20 @@ describe("the rollback sheet: review fixes (story 11.5)", () => {
     }
   });
 
+  it("a rollback whose data restore failed and whose code was put back does not say the code went back", async () => {
+    const error = { code: "DATA_RESTORE_FAILED", message: "x", codeRolledBack: false, dataRestored: false };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      return body.dryRun ? json(dryRun()) : json({ ok: false, error }, 502);
+    });
+    render(sheet(newClient()));
+    await screen.findByTestId("rollback-worker-diff-card");
+    fireEvent.click(screen.getByTestId("confirm-rollback-button"));
+    await waitFor(() => expect(screen.getByTestId("rollback-sheet").getAttribute("data-state")).toBe("failed"));
+    expect(screen.getByTestId("rollback-progress").textContent).toContain("was put back");
+    expect(screen.getByTestId("rollback-progress").textContent).not.toContain("rollback stands");
+  });
+
   it("a rollback that was not recorded says what was made, does not tell to deploy, and refreshes what is live", async () => {
     const message = "The app was changed in the Cloudflare account Acme (acc).";
     vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {

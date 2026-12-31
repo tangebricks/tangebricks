@@ -9,7 +9,7 @@ import { createFakeCloudflare } from "../../../packages/deploy/test/support/fake
 // A Studio with one app, deployed through its own routes and its real Cloudflare client; Cloudflare is the fake (a fetch, no
 // network).
 
-const TOKEN = "cfut_DeployAfterFailureTokenAAAAcccccccccccccccccccccc";
+export const TOKEN = "cfut_DeployAfterFailureTokenAAAAcccccccccccccccccccccc";
 export const ACCOUNT = "fedcba9876543210fedcba9876543210";
 export const PROJECT = "after-failure";
 export const WORKER = `px-${PROJECT}-preview`;
@@ -26,7 +26,7 @@ export interface Answer {
 
 export async function studioWithApp() {
   const fake = createFakeCloudflare({ token: TOKEN, accountId: ACCOUNT });
-  const control = { healthy: true, code: "v1", checks: 0, onBundle: async () => {}, onCheck: async () => {} };
+  const control = { healthy: true, code: "v1", checks: 0, onBundle: async () => {}, onCheck: async () => {}, onSleep: async () => {} };
   const app = createStudioApiApp({
     deploy: {
       fetch: fake.fetch,
@@ -35,7 +35,7 @@ export async function studioWithApp() {
         await control.onCheck();
         return control.healthy ? fake.fetch(request) : new Response("broken", { status: 500 });
       },
-      sleep: async () => {},
+      sleep: () => control.onSleep(),
       budgetFor: () => ({ take: async () => {} }) as RequestBudget, // the shared one waits after 1,100 requests
       bundle: async () => {
         await control.onBundle();

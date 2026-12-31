@@ -42,7 +42,10 @@ describe("a body that does not fit", () => {
       ["acknowledgeUpgrades.0", { acknowledgeUpgrades: ["core auth"] }],
     ] as const) {
       const res = await p.send(envName, action, body);
-      if (action === "plan" && field === "approvalId") continue; // a plan has no approval: an unknown field, ignored
+      if (action === "plan" && field === "approvalId") {
+        expect(res.status).toBe(200); // a plan has no approval: an unknown field, ignored
+        continue;
+      }
       expect(res.status, `${field}: ${JSON.stringify(res.body).slice(0, 300)}`).toBe(400);
       expect(res.body.error).toMatchObject({ code: "INVALID_DEPLOY_BODY", fields: [field] });
       expect(res.body.error.message).toContain(field);
@@ -175,6 +178,22 @@ describe("a data restore whose answer is lost, with the same migrations before a
     expect(state.dataStateUnknown.reason).not.toContain("could not be read back");
     expect(state.lastDataRestore).toMatchObject({ previousBookmark: undo, outcome: "unknown" });
   });
+});
+
+it("a restore the older code needs, and that nothing can tell: the answer says the older code may run on a newer database", async () => {
+  const p = await startProject("honest-needed");
+  const first = await p.ship("preview");
+  const drops = { name: "9950_drop.sql", sql: "DROP TABLE IF EXISTS legacy_notes;" };
+  expect((await p.ship("preview", { migrations: [drops] })).status).toBe(200);
+  const cp = await account(p);
+  vi.spyOn(cp, "restoreD1").mockImplementationOnce(async () => {
+    vi.spyOn(cp, "getDatabase").mockRejectedValueOnce(new Error("no answer"));
+    throw new Error("no answer");
+  });
+  const res = await p.send("preview", "rollback", { targetDeploymentId: first.body.deployId, restoreData: true, confirmDataLoss: "preview" });
+  expect(res.body.error, JSON.stringify(res.body).slice(0, 400)).toMatchObject({ code: "DATA_RESTORE_STATE_UNKNOWN", dataRestored: "unknown" });
+  expect(res.body.error.message).toContain("the older code runs on a newer database than it knows");
+  expect((await p.recorded("preview")).state.dataStateUnknown.reason).toContain("could not be read back");
 });
 
 describe("a rollback to a record that does not say its timed triggers", () => {

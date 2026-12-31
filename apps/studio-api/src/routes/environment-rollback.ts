@@ -46,6 +46,9 @@ import { rollbackReusedCachedBuild } from "../rollback-build.ts";
 import { SUCCEEDED_DEPLOYMENT_STATUS, liveDeploymentChanged, refuseRollbackTargetIfNotSucceeded } from "../rollback-target.ts";
 import type { RollbackPlanSnapshot } from "../../../../packages/deploy/src/target.ts";
 
+/** How long a restore without an answer gets before the database is looked at again. */
+const RESTORE_SETTLES_MS = 10_000;
+
 const RollbackEnvironmentBodySchema = z.object({
   targetDeploymentId: z.string().min(1),
   /**
@@ -953,17 +956,28 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
         restoreOutcome = "restored";
       } catch (error) {
         restoreFailure = redact(error instanceof Error ? error.message : String(error));
-        const found = (await readDatabase("verify_restore_d1"))?.found;
-        const onDatabase = found?.appliedMigrations.map((m) => m.name) ?? null;
         const sameKeyed = (a: string[], b: string[]) => {
           const setA = new AppliedMigrationSet(a);
           const setB = new AppliedMigrationSet(b);
           return a.every((n) => setB.has(n)) && b.every((n) => setA.has(n));
         };
-        const asTarget = onDatabase !== null && sameKeyed(onDatabase, targetState.appliedMigrations ?? []);
-        const asBefore = onDatabase !== null && sameKeyed(onDatabase, currentDeployedState.appliedMigrations ?? []);
-        const markIsThere = marked && found?.recordedAt ? found.recordedAt >= marked : null;
-        const wentBack = markIsThere !== null ? !markIsThere : asTarget === asBefore ? null : asTarget;
+        let onDatabase: string[] | null = null;
+        const readWhetherItWentBack = async (): Promise<boolean | null> => {
+          const found = (await readDatabase("verify_restore_d1"))?.found;
+          onDatabase = found?.appliedMigrations.map((m) => m.name) ?? null;
+          if (marked && found?.recordedAt) return found.recordedAt < marked;
+          if (onDatabase === null) return null;
+          const asTarget = sameKeyed(onDatabase, targetState.appliedMigrations ?? []);
+          return asTarget === sameKeyed(onDatabase, currentDeployedState.appliedMigrations ?? []) ? null : asTarget;
+        };
+        let wentBack = await readWhetherItWentBack();
+        // Without a refusal from Cloudflare the restore may still be running (it takes a second or two): looked at once more.
+        const { status } = error as { status?: unknown };
+        const refusedByCloudflare = typeof status === "number" && status >= 400 && status < 500;
+        if (!wentBack && !refusedByCloudflare && !fakeControlPlane) {
+          await (appOptions.deploy?.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))))(RESTORE_SETTLES_MS);
+          wentBack = await readWhetherItWentBack();
+        }
         restoreOutcome = wentBack === null ? "unknown" : wentBack ? "restored" : "not_restored";
         if (wentBack) {
           // the restore happened; only its answer was lost
@@ -1286,7 +1300,7 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
           ...alsoLogged,
           error: {
             code: "DATA_RESTORE_FAILED",
-            message: `The code was rolled back to r${targetRevision} (deployment ${deployId}), but the data was not restored: ${restoreFailure}. D1 is as it was before the rollback (it was read back to confirm it)${schema.codeOnlyAllowed ? "; the older code runs on it as a code rollback would. Retry with restoreData to restore the data." : `. Putting the code back to the deployment it replaced failed too (${revertFailure ?? "unknown"}), so the older code runs on a schema it was refused on: retry with restoreData, or deploy forward now.`}`,
+            message: `The code was rolled back to r${targetRevision} (deployment ${deployId}), but the data was not restored: ${restoreFailure}. D1 is as it was before the rollback (it was read back to confirm it)${schema.codeOnlyAllowed ? "; the older code runs on it as a code rollback would. Retry with restoreData to restore the data." : `. Putting the code back to the deployment it replaced failed too (${revertFailure ?? "unknown"}), so the older code may be running on a schema it was refused on: retry with restoreData, or deploy forward now.`}`,
             codeRolledBack: true,
             dataRestored: false,
             ...(schema.codeOnlyAllowed ? {} : { revertFailed: true }),

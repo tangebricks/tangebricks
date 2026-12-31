@@ -226,6 +226,7 @@ export function RollbackSheet({ open, project, orgId, envName, target, current, 
                 fix: connectAgain(errorCodeOf(err), onClose) ?? { label: COPY.planAgain, onClick: runAgain },
                 ...step,
                 sentence: [partial ?? step.sentence, refusal?.error.previousBookmark && COPY.wayBack(refusal.error.previousBookmark)].filter(Boolean).join(" "),
+                ...(refusal?.error.codeRolledBack === false ? { why: COPY.codePutBack } : {}),
                 ...(changedWithoutRecord(refusal?.error.code) ? { why: COPY.notRecordedFix } : {}),
               },
             ];

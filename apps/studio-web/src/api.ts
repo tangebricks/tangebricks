@@ -2453,7 +2453,7 @@ export async function rollbackProjectEnvironment(
       ...(errObj.timedJobs ? { timedJobs: errObj.timedJobs } : {}),
       ...(errObj.refusals ? { refusals: errObj.refusals } : {}),
       ...(errObj.requiresAcknowledgement ? { requiresAcknowledgement: errObj.requiresAcknowledgement } : {}),
-      ...(errObj.codeRolledBack === true ? { codeRolledBack: true } : {}),
+      ...(errObj.codeRolledBack !== undefined ? { codeRolledBack: errObj.codeRolledBack } : {}),
       ...(errObj.dataRestored !== undefined ? { dataRestored: errObj.dataRestored } : {}),
       ...(errObj.previous_bookmark ? { previousBookmark: errObj.previous_bookmark } : {}),
       ...(errObj.deployId ? { deployId: errObj.deployId } : {}),
