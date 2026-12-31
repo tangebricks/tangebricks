@@ -532,6 +532,22 @@ describe("a request that is being written while the new password comes", () => {
   });
 });
 
+it("reads no more than 32 MiB of a request before it asks who sends it", async () => {
+  const part = new Uint8Array(1024 * 1024);
+  let sent = 0;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      sent += 1;
+      if (sent > 64) controller.close();
+      else controller.enqueue(part);
+    },
+  });
+  const request = new Request(`${ORIGIN}/api/orgs`, { method: "POST", headers: { origin: ORIGIN, cookie: "a=b" }, body, duplex: "half" } as RequestInit);
+  const res = await studioApp.fetch(request, STUDIO);
+  expect([res.status, ((await res.json()) as { error: { code: string } }).error.code]).toEqual([413, "REQUEST_TOO_LARGE"]);
+  expect(sent).toBeLessThan(40);
+});
+
 describe("changing the password", () => {
   it("tells the person also when the clean-up after it fails", async () => {
     const { browser, email } = await account();

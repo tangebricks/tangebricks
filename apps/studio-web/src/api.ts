@@ -198,7 +198,8 @@ export async function setNewPassword(input: { email: string; request: string; co
     credentials: "include",
     body: JSON.stringify(input),
   }).catch(() => null);
-  if (!res || res.status >= 500) return false;
+  // 503 is Studio's own refusal (closed, or it can't count the tries): nothing was changed then.
+  if (!res || (res.status >= 500 && res.status !== 503)) return false;
   if (res.ok) return true;
   if (res.status === 429) throw new Error(SIGN_UP_COPY.tooMany);
   const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
