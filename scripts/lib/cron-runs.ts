@@ -29,6 +29,13 @@ export function tailedRuns(events: TailEvent[]) {
   }));
 }
 
+/** The requests to `path` that a tail saw, with the answer. */
+export const tailedRequests = (events: TailEvent[], path: string) =>
+  events.flatMap(({ event, outcome }) => {
+    const url = event?.request?.url;
+    return url && new URL(url).pathname === path ? [{ method: event.request!.method, path, status: event.response?.status ?? null, outcome }] : [];
+  });
+
 const minute = (iso: string) => `${new Date(iso).toISOString().slice(0, 16)}Z`;
 
 /**

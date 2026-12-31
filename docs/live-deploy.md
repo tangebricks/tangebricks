@@ -98,7 +98,7 @@ It proves the safe secrets path for an agent-built preview, on the same guard, l
 2. As that MCP token, `deploy_apply` to preview must be refused with `APPROVAL_REQUIRED`, and the message must name
    `generate BETTER_AUTH_SECRET`.
 3. The owner approves in Studio. The agent's retry with the `approvalId` deploys. The bundle imports `node:crypto`
-   (better-auth), so the upload carries `compatibility_flags: ["nodejs_compat"]`; the address must answer `/healthz`.
+   (better-auth), so the upload's `compatibility_flags` hold `nodejs_compat`; the address must answer `/healthz`.
 4. A user signs up and signs in by email on the deployed preview (`/api/auth/sign-up/email`, `/api/auth/sign-in/email`).
 5. The value Studio generated is read from the run's own local vault. No Studio answer the run received (HTTP or MCP) may
    hold it, and it is added to the secrets every evidence file is checked against.
@@ -361,8 +361,9 @@ a step that fails, and `--teardown`. It makes six resources and needs two of the
 4. It writes `evidence/deployed/studio-timed-jobs-result.json` and `studio-timed-jobs-calls.json`, with the outcome and CPU time
    of each run and the database's queries by the minute.
 
-The schedules call the app's own address, and no email, payment or model is involved. On a `workers.dev` address Cloudflare
-answers such a call with 404 (error 1042), so the history says `failure: HTTP 404`: the slot ran and its call was refused.
+The schedules call the app's own address, and no email, payment or model is involved. The calls must reach the app, which its
+history and the tail of its Worker show. They do because Studio deploys an app with `global_fetch_strictly_public`; without that flag
+Cloudflare answers a call to a `workers.dev` address of the same account with 404 (error 1042).
 
 `scripts/test/live-timed-jobs.node.test.ts` rehearses it offline.
 
@@ -485,8 +486,9 @@ exercised against the live API are marked in `packages/deploy/src/provisioner/cl
   row (key hint `generated`, never the value's last characters), binds the ref, and deploys. A redeploy reuses the stored
   value. Production never generates: it stays `MISSING_REQUIRED_SECRETS` until the owner binds a value or promotes from
   preview. An `"optional": true` secret never blocks.
-- A bundle that imports `node:*` is uploaded with `compatibility_flags: ["nodejs_compat"]`; one that does not is uploaded with
-  the same metadata as before.
+- Every app is uploaded with the compatibility flag `global_fetch_strictly_public` (what an app fetches goes over the public
+  internet, also on its own zone), and one whose bundle imports `node:*` with `nodejs_compat` too. The flags are not part of the code's
+  hash: an app that is live gets a new one with the next deploy that uploads code.
 - Story 3.3: it binds `PX_APP_BASE_URL` (plain text) to the Worker's own workers.dev address, read from the account
   before the upload, so core-auth's email links point at the app's own origin and never at a request's claimed one.
 - Static assets (story 3.1): the assembled `public/` files are uploaded with the Worker, and their hash joins the bundle's

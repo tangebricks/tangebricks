@@ -5,7 +5,7 @@ import { gzipSync } from "node:zlib";
 import type { Plugin, PluginBuild } from "esbuild";
 import { findDynamicEvaluation } from "@tangebricks/harness";
 import { PROJECT_ENTITIES_FILE } from "./project-entities.ts";
-import { IntegrationManifestSchema, PROJECT_INTEGRATIONS_FILE, formatIssues } from "@tangebricks/assembler";
+import { IntegrationManifestSchema, PROJECT_INTEGRATIONS_FILE, appCompatibilityFlags, formatIssues } from "@tangebricks/assembler";
 import { STARTUP_LIMIT_MS, WORKER_SIZE_LIMIT_BYTES } from "@tangebricks/sdk";
 import { WORKFLOW_CLASS } from "./worker/graph-run.ts";
 import { assetsHashOf, checkAssets } from "./provisioner/assets.ts";
@@ -39,8 +39,8 @@ export interface WorkerBundle {
   dynamicEvaluation: Array<{ rule: string; line: number; where: "in the Worker bundle" | "inside the demo page's own script"; text: string }>;
   limit: { bytes: number; percentUsed: number; within: boolean };
   /**
-   * The compatibility flags the upload must carry for this code to run: ["nodejs_compat"] when the bundle imports a `node:*`
-   * module (better-auth in core-auth imports node:crypto), otherwise none, so a project without one uploads the same metadata.
+   * The compatibility flags the upload carries: those of every app (appCompatibilityFlags), and "nodejs_compat" when the bundle
+   * imports a `node:*` module (better-auth in core-auth imports node:crypto).
    */
   compatibilityFlags: string[];
   /** Story 3.1: whether the gate serves /api and GET /healthz without the key (the project's identity is a real guard). */
@@ -99,9 +99,9 @@ export function readProjectIntegrations(projectDir: string): string | null {
 /** A `node:*` import (static, re-export or dynamic) left in bundled code: the Worker then needs nodejs_compat. */
 const NODE_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']node:[a-z_/]+["']/;
 
-/** The compatibility flags code needs at upload: ["nodejs_compat"] when it imports `node:*`, otherwise []. */
+/** The compatibility flags code gets at upload: those of every app, and "nodejs_compat" when it imports `node:*`. */
 export function compatibilityFlagsFor(code: string): string[] {
-  return NODE_IMPORT.test(code) ? ["nodejs_compat"] : [];
+  return appCompatibilityFlags(NODE_IMPORT.test(code));
 }
 
 /** Wraps the page's script in one HTML document. A `</script` inside the script would end the tag early and let the rest run as page markup, so it is written as `<\/script`, which JavaScript reads as the same text. */

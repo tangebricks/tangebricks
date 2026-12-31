@@ -182,7 +182,7 @@ export async function runH10(deps: H10Deps): Promise<{ calls: H10Calls; result: 
     bundle: build.bundle,
     migrations: [...build.migrations, ...GRAPH_MIGRATIONS],
     compatibilityDate: deps.compatibilityDate,
-    // story 1.19: nodejs_compat when the bundle imports node:* (bundleWorker reports it); otherwise the metadata is unchanged
+    // Those of every app, and nodejs_compat when the bundle imports node:* (story 1.19); bundleWorker reports them.
     ...(build.compatibilityFlags && build.compatibilityFlags.length > 0 ? { compatibilityFlags: build.compatibilityFlags } : {}),
     workflow: { binding: WORKFLOW_BINDING, className: WORKFLOW_CLASS },
     nowIso: deps.nowIso,

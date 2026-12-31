@@ -56,11 +56,22 @@ describe("UC7.6 — Cron Overlap, Missed-Run, and Double-Fire Semantics", () => 
     expect(history).toHaveLength(1);
     expect(history[0]?.status).toBe("success");
     expect(createFn).toHaveBeenCalledTimes(1);
-    expect(createFn).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: `cron:${created.schedule.id}:${pastTime}`,
-      }),
-    );
+    const idOf = (call: number) => (createFn.mock.calls[call]![0] as { id: string }).id;
+    expect(idOf(0)).toBe(`${created.schedule.id}-${pastTime.replace(/[-:.]/g, "")}`);
+    // Cloudflare's rule for an instance id: https://developers.cloudflare.com/workflows/reference/limits/
+    expect(idOf(0)).toMatch(/^[a-zA-Z0-9_][a-zA-Z0-9-_]*$/);
+    expect(idOf(0).length).toBeLessThanOrEqual(100);
+
+    // The same slot, delivered again, has the same id; the next one has another.
+    const again = async (slot: string) => {
+      await db.prepare("UPDATE cron_schedules SET next_run_at = ? WHERE id = ?").bind(slot, created.schedule.id).run();
+      await service.triggerDueSchedules(now);
+    };
+    await again(pastTime);
+    await again(new Date(Date.parse(pastTime) - 60_000).toISOString());
+    expect(createFn).toHaveBeenCalledTimes(3);
+    expect(idOf(1)).toBe(idOf(0));
+    expect(idOf(2)).not.toBe(idOf(0));
   });
 
   it("Task (b): double-fire with identical scheduledTime delivered twice produces exactly 1 history row", async () => {

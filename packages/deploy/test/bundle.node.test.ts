@@ -80,7 +80,7 @@ describe("the bundle is one self-contained module", () => {
     expect(bundle.code.match(/^export \{[^}]*\bas default\b[^}]*\};?$/gm)).toHaveLength(1);
     expect(bundle.code.match(/^export /gm)).toHaveLength(1);
     expect(bundle.warnings).toEqual([]);
-    expect(bundle.compatibilityFlags).toEqual([]); // no node:* import: the upload metadata stays as before (story 1.19)
+    expect(bundle.compatibilityFlags).toEqual(["global_fetch_strictly_public"]); // no node:* import, so no nodejs_compat (story 1.19)
   });
 
   test("story 1.1: the shipped bundle wires the real catalog executors (credit-wallet's D1 debit) and carries no proof stubs", () => {
@@ -240,7 +240,7 @@ describe("what the bundler refuses", () => {
     });
     const withNode = await bundleWorker({ projectDir: dir, demoHtml: "<p>x</p>" });
     expect(withNode.code).toMatch(/from "node:crypto"/);
-    expect(withNode.compatibilityFlags).toEqual(["nodejs_compat"]);
+    expect(withNode.compatibilityFlags).toEqual(["nodejs_compat", "global_fetch_strictly_public"]);
   });
 
   test("a bare Node builtin import (no node: prefix) still fails to bundle, with the module named", async () => {
@@ -250,11 +250,11 @@ describe("what the bundler refuses", () => {
   });
 
   test("compatibilityFlagsFor: only code importing node:* needs nodejs_compat", () => {
-    expect(compatibilityFlagsFor('import { x } from "cloudflare:workers";\nexport default {};')).toEqual([]);
-    expect(compatibilityFlagsFor('const s = "node:crypto";')).toEqual([]);
-    expect(compatibilityFlagsFor('import { randomBytes } from "node:crypto";')).toEqual(["nodejs_compat"]);
-    expect(compatibilityFlagsFor('export * from "node:buffer";')).toEqual(["nodejs_compat"]);
-    expect(compatibilityFlagsFor('await import("node:async_hooks");')).toEqual(["nodejs_compat"]);
+    expect(compatibilityFlagsFor('import { x } from "cloudflare:workers";\nexport default {};')).toEqual(["global_fetch_strictly_public"]);
+    expect(compatibilityFlagsFor('const s = "node:crypto";')).toEqual(["global_fetch_strictly_public"]);
+    expect(compatibilityFlagsFor('import { randomBytes } from "node:crypto";')).toEqual(["nodejs_compat", "global_fetch_strictly_public"]);
+    expect(compatibilityFlagsFor('export * from "node:buffer";')).toEqual(["nodejs_compat", "global_fetch_strictly_public"]);
+    expect(compatibilityFlagsFor('await import("node:async_hooks");')).toEqual(["nodejs_compat", "global_fetch_strictly_public"]);
   });
 
   test("a folder that is not an assembled project is refused before any bundling", async () => {

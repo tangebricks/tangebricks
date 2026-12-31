@@ -45,14 +45,24 @@ To prevent race conditions, concurrent double-firing, and overlapping executions
 ### Deterministic Target Invocation & Deduplication
 - **Workflows (`target_workflow_id`)**: Invokes the Workflow binding using a deterministic instance ID:
   ```
-  cron:<scheduleId>:<slotIso>
+  <scheduleId>-<slot>        for example cron_0123456789abcdef0123456789abcdef-20261231T152500000Z
   ```
-  Because Cloudflare Workflows deduplicates instance IDs within the retention window, any redelivered alarm is safely ignored by the engine.
+  Cloudflare allows letters, digits, `-` and `_` in it, and 100 characters. Because Cloudflare Workflows deduplicates instance IDs within the retention window, any redelivered alarm is safely ignored by the engine.
 - **HTTP URLs (`target_url`)**: Outbound webhook calls transmit the deterministic ID in the `Idempotency-Key` header:
   ```http
   Idempotency-Key: cron:<scheduleId>:<slotIso>
   ```
   The target endpoint can use this header to deduplicate duplicate webhook dispatches.
+
+### A schedule that calls the app itself
+`targetUrl` can be an address of the same app. The call is a `POST` from outside: it has no session and no API key, so it reaches only a
+route that is open to anybody. It needs the compatibility flag `global_fetch_strictly_public` in the app's `wrangler.jsonc`. A deploy from
+Studio and a new app have it; without it Cloudflare answers 404 (error 1042) on a `workers.dev` address.
+
+What keeps this from going round in circles: a schedule starts at most once a minute (10 times when it catches up), it follows at most
+5 redirects, and no route of this brick runs a schedule. A route of your own that calls a schedule's address again is a chain of calls, which
+Cloudflare ends after 16 Workers (error 1019). A route that starts something for later, such as a workflow that
+calls the route again, has no such end: do not build one.
 
 ### Missed-Run Catch-Up Policies (`catch_up`)
 When a Worker is offline, redeploying, or delayed such that one or more schedule intervals were missed, `cron-alarms` applies the declared `catch_up` policy:

@@ -2,6 +2,7 @@ import { BlueprintSchema, IMPORTABLE_MODULES, capabilityReference, entryBindingC
 import type { ObservabilityConfig } from "./schemas.ts";
 import { lintMigration } from "./migration-lint.ts";
 import { unknownOmittedColumns } from "./migration-columns.ts";
+import { appCompatibilityFlags } from "./compatibility-flags.ts";
 import { ASSETS_BINDING, ASSETS_CONFIG, MAX_ASSET_COUNT, MAX_ASSET_FILE_BYTES, MAX_ASSETS_TOTAL_BYTES, assetPathProblem } from "./assets.ts";
 import { PX_RATE_LIMITS_DDL, entityDdl, entityPrivacyTable, parseEntities, tableName } from "@tangebricks/sdk";
 import type { Entity, EntityToolsConfig } from "@tangebricks/sdk";
@@ -1751,7 +1752,7 @@ function renderWrangler(
       name: project,
       main: "src/index.ts",
       compatibility_date: COMPATIBILITY_DATE,
-      ...(nodejsCompat ? { compatibility_flags: ["nodejs_compat"] } : {}),
+      compatibility_flags: appCompatibilityFlags(nodejsCompat),
       // Story 3.1: public/ is served by Cloudflare in front of the Worker; a path with no file goes on to the Worker.
       ...(hasAssets ? { assets: { directory: "public", binding: ASSETS_BINDING, ...ASSETS_CONFIG } } : {}),
       d1_databases: [{ binding: DB_BINDING, database_name: project, database_id: "REPLACE_AT_DEPLOY", migrations_dir: "migrations" }],
@@ -1829,6 +1830,7 @@ function renderIsolatedBrickWrangler(project: string, brick: Chosen): string {
     name: `${project}-b-${brick.id}`,
     main: "src/index.ts",
     compatibility_date: COMPATIBILITY_DATE,
+    compatibility_flags: appCompatibilityFlags(false),
   };
 
   if (declaredSecrets.length > 0) {

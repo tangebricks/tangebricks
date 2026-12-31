@@ -130,6 +130,7 @@ describe("the assembler knows no brick", () => {
     expect(sources.map((s) => s.file).sort()).toEqual([
       "assemble.ts",
       "assets.ts",
+      "compatibility-flags.ts",
       "declared-routes.ts",
       "entity-runtime.ts",
       "hash.ts",
