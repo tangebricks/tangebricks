@@ -1,7 +1,7 @@
 {
   "suite": "integrations-pack-v1",
   "story": "story-openapi-discovery-importer-and-curated-pack-v1",
-  "generatedAt": "2026-12-31T17:28:48.561Z",
+  "generatedAt": "2026-12-31T18:10:28.734Z",
   "ok": true,
   "totalApps": 5,
   "totalOperations": 61,
@@ -95,8 +95,8 @@
     }
   },
   "provenance": {
-    "generatedAt": "2026-12-31T17:28:48.561Z",
-    "gitSha": "abcdfc8025b7f1c18787368b26f11db366d32348",
+    "generatedAt": "2026-12-31T18:10:28.734Z",
+    "gitSha": "bb17e55a113afa1bb4566dc02ce28e503c4999ba",
     "gitDirty": false,
     "generator": "scripts/integrations-live-smoke.ts",
     "inputKind": "measured"
