@@ -35,7 +35,9 @@ export async function moveTheSandbox(d: Drill) {
   };
   must("the same build moved, and the sandbox's rows stayed behind", step.sameBuild && step.sandboxRemoved && copied === 0, step);
   // Nothing is deployed in between: what moved is what people sign in to.
-  const [preview, production] = await Promise.all([d.signUp("preview"), d.signUp("production")]);
+  // One after the other, so that a run that fails here always names the same environment.
+  const preview = await d.signUp("preview");
+  const production = await d.signUp("production");
   p.steps.move = { ...step, signedInAfterMove: { preview: await preview.signedIn(), production: await production.signedIn() } };
   p.steps.unchanged = await d.nothingToDo("an unchanged redeploy", "unchanged");
   d.say("1s. the sandbox moved to preview and production; people sign in on both; an unchanged redeploy of both wrote nothing");
