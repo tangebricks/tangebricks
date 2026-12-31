@@ -68,7 +68,7 @@ describe("a token caller is told its project (story 4.15)", () => {
     for (const asked of [OTHER, "never-made-4-15"]) {
       const reply = await rpc(headers, "tools/call", { name: "get_blueprint_summary", arguments: { project: asked } });
       expect(reply.status, asked).toBe(403);
-      expect(reply.body.error.code).toBe("FORBIDDEN_PROJECT");
+      expect(reply.body.error.data.code).toBe("FORBIDDEN_PROJECT");
       expect(reply.body.error.message).toContain(`"${BOUND}"`);
       expect(reply.text).not.toContain(asked);
     }

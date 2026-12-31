@@ -21,7 +21,7 @@ import { orgStoppedSql, personSuspendedSql } from "./suspension-sql.ts";
  * A running sandbox deploy younger than this refuses another one and a project delete (story 8.11's rule; 8.10 measured
  * ~2.4 s for a first deploy).
  */
-const SANDBOX_DEPLOY_RUNNING_MS = 120_000;
+export const SANDBOX_DEPLOY_RUNNING_MS = 120_000;
 
 const claims = new WeakMap<Request, { deployId: string; started: boolean }>();
 
@@ -179,7 +179,7 @@ class SuspendedDuringDeployError extends Error {
 }
 
 /**
- * Wraps the sandbox apply's step-start listener: right before the Worker upload step (`worker_bundle`), the project
+ * Wraps the sandbox apply's step-start listener: right before the Worker upload step (`worker_bundle`), or a secret set without one (`worker_secrets`), the project
  * must still be the deploying org's. If it is gone, or the slug now belongs to another org (deleted and created again
  * meanwhile), the apply stops (ProjectDeletedDuringDeployError, 404) before anything is uploaded. What this deploy made
  * is destroyed: its sandbox, unless the slug's new owner already holds that sandbox. Only a slug with no project at all
@@ -198,7 +198,7 @@ export function guardSandboxUpload(
   listener: ProvisionerStepStartListener,
 ): ProvisionerStepStartListener {
   return async (step) => {
-    if (step.stepName === "worker_bundle") {
+    if (step.stepName === "worker_bundle" || step.stepName === "worker_secrets") {
       const db = input.env.STUDIO_DB;
       const row = await db
         .prepare(`SELECT org_id, (${orgStoppedSql("projects.org_id")} OR ${personSuspendedSql("?")}) AS suspended FROM projects WHERE project_id = ? LIMIT 1`)

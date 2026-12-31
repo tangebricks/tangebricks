@@ -102,3 +102,17 @@ export async function withSandboxHeld(
   }
   return true;
 }
+
+/** Whether another sandbox of the project moved to the account after this one was last deployed. */
+export async function olderThanLastMove(db: D1Like, project: string, sandbox: { sandboxId: string; createdAt: string }): Promise<boolean> {
+  const row = await db
+    .prepare(
+      `SELECT 1 AS hit FROM studio_sandboxes
+       WHERE project_id = ?1 AND sandbox_id <> ?2 AND status = 'promoted' AND destroyed_at >= COALESCE(
+         (SELECT MAX(started_at) FROM sandbox_deploys WHERE project_id = ?1 AND sandbox_id = ?2 AND status = 'succeeded'), ?3)
+       LIMIT 1`,
+    )
+    .bind(project, sandbox.sandboxId, sandbox.createdAt)
+    .first();
+  return row !== null;
+}

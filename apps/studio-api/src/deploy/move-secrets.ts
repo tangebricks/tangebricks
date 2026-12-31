@@ -5,8 +5,9 @@
 // sandbox's build at the revision it was made from, planned again with the stored secrets. A retry finds them and makes none.
 import { recordStudioAuditLog } from "../auth.ts";
 import type { StudioCaller } from "../auth.ts";
-import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
+import type { StudioApiEnv } from "../blueprint-do.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
+import { readHeadState } from "../head-state.ts";
 import { generatedSecretRef } from "../generated-secrets.ts";
 import { secretsFromPreview } from "../secret-scope.ts";
 import type { DeployTokenMetadata } from "../security/token-vault.ts";
@@ -119,8 +120,7 @@ export async function readyToMove(p: Mover, approved: MoveSecrets, deployContext
   const changed = notApproved(p, secrets.map((s) => s.name), approved.generateSecrets); // prettier-ignore
   if (changed) return Response.json({ ok: false, error: changed }, { status: 409 });
 
-  const res = await getBlueprintStub(p.env, p.project).fetch(`http://blueprint-do/state?project=${encodeURIComponent(p.project)}`, { method: "GET" });
-  const draft = ((await res.json()) as ProjectStatePayload).state;
+  const draft = (await readHeadState(getBlueprintStub(p.env, p.project), p.project)).state;
   const refs = draft.secretRefs ?? [];
   // The draft may have moved on since the sandbox: a brick it no longer has, or a secret somebody bound, stays as it is.
   const leave = (s: { name: string; brick: string }) =>

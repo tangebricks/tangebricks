@@ -263,13 +263,17 @@ export interface SandboxDoRpc {
 
 /**
  * A Worker record as Studio receives it (review 8.15, finding 3): without its code and with its secrets' values blanked
- * (their names stay: the provisioner binds only the ones missing). The connection and telemetry keys stay: the
+ * (their names stay, and `sealed:<name>`, which holds no value: the provisioner sets the ones that are missing or differ). The connection and telemetry keys stay: the
  * provisioner reports them as the deploy's bindings. The code and secret values never leave the DO.
  */
 function plainWorker(record: SandboxWorkerRecord | null): PlainWorker | null {
   if (!record) return null;
   const { customHandler: _handler, code: _code, secrets, ...rest } = record;
-  return { ...structuredClone(rest), code: "", secrets: Object.fromEntries(Object.keys(secrets).map((name) => [name, ""])) };
+  return {
+    ...structuredClone(rest),
+    code: "",
+    secrets: Object.fromEntries(Object.entries(secrets).map(([name, value]) => [name, value === `sealed:${name}` ? value : ""])),
+  };
 }
 
 function plainDatabase(record: SandboxDatabaseRecord | null): PlainDatabase | null {

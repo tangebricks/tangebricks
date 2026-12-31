@@ -11,7 +11,7 @@ import { loadProjectSandboxSummary } from "../sandbox-summary.ts";
 import { accountAsSeen, seesPrivateDetails, withoutAccountNames } from "../audit-details.ts";
 import { moveApprovalOf, moveDestination, refuseChangedMove, refuseMoverNow, stoppedAtProduction } from "../move-approval.ts";
 import { recordedAfter } from "../recorded-after.ts";
-import { withSandboxHeld } from "../sandbox-end.ts";
+import { olderThanLastMove, withSandboxHeld } from "../sandbox-end.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
@@ -125,6 +125,11 @@ export function createSandboxMoveRoutes(deployContext: DeployContext) {
     const promoted = { from: "sandbox" as const, buildHash: sandboxSummary.buildHash, revision: sandboxSummary.deployedRev };
     const unseen = refuseUnseenMove(rawBody, promoted);
     if (unseen) return unseen;
+    // Story 14.15: of two active sandboxes the newer one moves first. The same request again would put the older one over it.
+    if (!(rawBody as { shown?: unknown } | undefined)?.shown && (await olderThanLastMove(db, project, sandboxSummary))) {
+      const message = `The sandbox "${sandboxSummary.sandboxId}" was deployed before the last sandbox of "${project}" moved, so moving it would put older work over newer. Nothing was deployed. To move it anyway, send what it runs: shown.buildHash ${sandboxSummary.buildHash}.`;
+      return c.json({ error: { code: "SANDBOX_OLDER_THAN_MOVED", message } }, 409);
+    }
 
     // Step 1: If a plaintext Cloudflare API token was supplied inline, verify it (sealed after the approval gate below)
     const inlineToken = (bodyData?.token ?? bodyData?.apiToken ?? "").trim();
