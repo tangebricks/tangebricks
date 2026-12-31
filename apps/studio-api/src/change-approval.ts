@@ -1,7 +1,7 @@
 // What an approval of an import or a revert tells the person who decides: each setting before and after, and the risk,
 // found with the rules a proposal is rated by. A setting that differs always has a row, also when its value is a secret
 // (never shown), too long to show in full, or part of a step or workflow the change adds.
-import { MONEY_AFFECTING_BRICKS, classifyProposalRisk, isMoneyNodeType } from "@tangebricks/blueprint";
+import { MONEY_AFFECTING_BRICKS, classifyProposalRisk, isMoneyNodeType, ofWorkflow } from "@tangebricks/blueprint";
 import type { BlueprintState, Entity, SemanticDiff, WorkflowEdge, WorkflowNode } from "@tangebricks/blueprint";
 import { redactTelemetryString } from "@tangebricks/telemetry";
 import type { D1Like } from "@tangebricks/sdk";
@@ -167,8 +167,8 @@ function settingsOf(diff: SemanticDiff, from: BlueprintState | null, to: Bluepri
     ...diff.secretRefs.updated.map((s) => [s.before, s.after] as const),
   ];
   // Which secret goes where; a binding holds names only.
-  const boundTo = (s: { targetKind: string; targetId: string; secretName: string } | undefined) =>
-    s ? { boundTo: `${s.targetKind} ${s.targetId}: ${s.secretName}` } : {};
+  const boundTo = (s: { targetKind: string; targetId: string; secretName: string; workflowId?: string | undefined } | undefined) =>
+    s ? { boundTo: `${s.targetKind} ${s.workflowId ? `${s.workflowId}/` : ""}${s.targetId}: ${s.secretName}` } : {};
   for (const [a, b] of bindings)
     add(
       [a, b].some((s) => s && isMoneyBrick(s.targetId)),
@@ -210,7 +210,7 @@ function opsOf(diff: SemanticDiff, from: BlueprintState | null, to: BlueprintSta
         ...w.edgesRemoved.map((edge) => ({ type: "disconnect_edge", workflowId, edge })),
       ];
     }),
-    ...secrets.map((s) => ({ type: "bind_secret_ref", targetKind: s.targetKind, targetId: s.targetId, secretName: s.secretName })),
+    ...secrets.map((s) => ({ type: "bind_secret_ref", targetKind: s.targetKind, targetId: s.targetId, secretName: s.secretName, ...ofWorkflow(s) })),
     ...(diff.assets ? [{ type: "set_assets", assets: to.assets ?? {} }] : []),
     ...(diff.integrations?.added ?? []).map((i) => ({ type: "set_integration", app: i.app, integration: i })),
     ...(diff.integrations?.removed ?? []).map((i) => ({ type: "set_integration", app: i.app, integration: null })),

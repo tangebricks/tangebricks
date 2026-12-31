@@ -1,3 +1,4 @@
+import { ofWorkflow } from "@tangebricks/blueprint";
 import { useState } from "react";
 import type { UpsertSecretInput } from "../../api.ts";
 import { CONNECTIONS_COPY, KIND_WORDS } from "../../copy/connections.ts";
@@ -59,7 +60,9 @@ export function SecretSheet({ mode, bindOptions, saving, failure, onSave, onClos
       value: value.trim(),
       // A new secret never replaces a saved one: the server refuses a handle in use (SECRET_HANDLE_IN_USE).
       ...(rotating ? {} : { createOnly: true }),
-      ...(chosen && !rotating ? { bindTarget: { targetKind: chosen.targetKind, targetId: chosen.targetId, secretName: chosen.secretName } } : {}),
+      ...(chosen && !rotating
+        ? { bindTarget: { targetKind: chosen.targetKind, targetId: chosen.targetId, secretName: chosen.secretName, ...ofWorkflow(chosen) } }
+        : {}),
     };
     // Write-only: the value leaves the form as it is sent.
     setValue("");

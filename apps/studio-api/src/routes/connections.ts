@@ -2,7 +2,7 @@
 import { reservedNameRefusal } from "../reserved-secret-names.ts";
 import { Hono } from "hono";
 import { z } from "zod";
-import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
+import { ofWorkflow, PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import {
   OAUTH_APP_NOT_CONFIGURED,
   beginConnectionSignIn,
@@ -48,6 +48,8 @@ const UpsertConnectionBodySchema = z.object({
       targetKind: z.enum(["brick", "node", "connection"]),
       targetId: z.string().min(1).max(120),
       secretName: z.string().min(1).max(120),
+      /** The step's workflow, when two workflows have a step of this id. */
+      workflowId: z.string().min(1).max(64).optional(),
     })
     .optional(),
 });
@@ -439,6 +441,7 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
             targetKind: target.targetKind === "node" ? "connection" : target.targetKind,
             targetId: target.targetId,
             secretName: target.secretName,
+            ...ofWorkflow(target),
             ref: data.ref,
           },
         ],

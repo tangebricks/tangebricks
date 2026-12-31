@@ -548,6 +548,7 @@ export interface UpsertSecretInput {
     targetKind: "brick" | "node" | "connection";
     targetId: string;
     secretName: string;
+    workflowId?: string;
   };
 }
 

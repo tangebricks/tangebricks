@@ -1,3 +1,4 @@
+import { isSharedStepId } from "@tangebricks/blueprint";
 import type { BlueprintState, CatalogBrickManifest, CatalogIntegrationManifest, CatalogNodeDefinition } from "../../types.ts";
 import { brickSecretNames } from "../../types.ts";
 
@@ -13,6 +14,8 @@ export interface BindOption {
   targetKind: "brick" | "node";
   targetId: string;
   secretName: string;
+  /** The step's workflow, when another workflow has a step of this id. */
+  workflowId?: string;
   /** The app or brick a secret bound here belongs to. */
   appOrBrick: string;
 }
@@ -43,12 +46,14 @@ export function bindOptions(
     for (const node of workflow.nodes) {
       if (!takesCredential(node.type)) continue;
       const secretName = node.type === "core.webhook" ? "WEBHOOK_SIGNING_SECRET" : "AUTHORIZATION_BEARER";
+      const isShared = isSharedStepId(state.workflows, node.id);
       options.push({
-        value: `node:${node.id}:${secretName}`,
+        value: `node:${isShared ? `${workflow.id}:` : ""}${node.id}:${secretName}`,
         label: `Step ${node.label ?? node.id} in ${workflow.name}: ${secretName}`,
         targetKind: "node",
         targetId: node.id,
         secretName,
+        ...(isShared ? { workflowId: workflow.id } : {}),
         appOrBrick: node.type,
       });
     }

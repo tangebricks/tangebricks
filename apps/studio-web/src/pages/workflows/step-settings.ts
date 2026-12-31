@@ -273,6 +273,8 @@ export function saveOps(
       targetKind: "connection",
       targetId: node.id,
       secretName: stepSecretName(node.type),
+      // Two workflows have a step of this id: the key is for this one.
+      ...(sharedId ? { workflowId: draft.workflowId } : {}),
       ref,
     });
   }

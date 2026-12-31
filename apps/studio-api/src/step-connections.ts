@@ -9,25 +9,27 @@ import { ensureStudioD1Schema } from "./blueprint-do.ts";
 
 type State = Partial<Pick<BlueprintState, "secretRefs" | "workflows" | "integrations">> | null | undefined;
 type StepLike = { id: string; type: string; data?: unknown };
+type InWorkflow = StepLike & { workflowId: string };
 
 const dataOf = (step: StepLike) => (step.data as Record<string, unknown> | undefined) ?? {};
 const catalogOf = (state: State, catalog: Catalog) => catalogForState(catalog, state ?? {});
-const boundTo = (state: State, step: StepLike, catalog: Catalog) =>
+const boundTo = (state: State, step: InWorkflow, catalog: Catalog) =>
   boundStepConnection(
     { secretRefs: state?.secretRefs ?? [], workflows: state?.workflows ?? [] },
-    { id: step.id, type: step.type, data: dataOf(step) },
+    { id: step.id, workflowId: step.workflowId, type: step.type, data: dataOf(step) },
     catalog,
   );
 
 /** A run's steps as the runtime gets them: an app step's bound key is the connection it names. */
 export function stepsForRun(
   state: State,
+  workflowId: string,
   steps: readonly StepLike[] | undefined,
   catalog: Catalog,
 ): Array<{ id: string; type: string; data: Record<string, unknown> }> {
   const known = catalogOf(state, catalog);
   return (steps ?? []).map((step) => {
-    const bound = boundTo(state, step, known);
+    const bound = boundTo(state, { ...step, workflowId }, known);
     return { id: step.id, type: step.type, data: bound ? { ...dataOf(step), connectionRef: bound } : dataOf(step) };
   });
 }
@@ -71,11 +73,11 @@ export async function needsWithSavedConnections<N extends Need>(
   const shared: Need[] = [];
   for (const wf of state?.workflows ?? []) {
     for (const step of wf.nodes ?? []) {
-      const ref = stepConnectionName({ type: step.type, data: dataOf(step) }, known) ?? boundTo(state, step, known);
+      const ref = stepConnectionName({ type: step.type, data: dataOf(step) }, known) ?? boundTo(state, { ...step, workflowId: wf.id }, known);
       const app = /^int:([^.]+)\./.exec(step.type)?.[1] ?? null;
       const path = `workflows.${wf.id}.nodes.${step.id}.data.connectionRef`;
-      // Its settings name none, and a key is bound to an id that another workflow's step has too: whose it is can't be told.
-      const alone = { secretRefs: state?.secretRefs ?? [] };
+      // Its settings name none, and a key is bound to the id for a step of another workflow, or without saying which.
+      const alone = { secretRefs: (state?.secretRefs ?? []).map((s) => ({ ...s, workflowId: undefined })) };
       const unclear = !ref && isSharedStepId(state?.workflows, step.id) && boundStepConnection(alone, { ...step, data: dataOf(step) }, known);
       if (unclear) {
         shared.push({

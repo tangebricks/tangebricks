@@ -11,6 +11,7 @@ import { app as studioApp, createStudioApiApp } from "../src/index.ts";
 import { giveOAuthClient } from "./oauth-client.ts";
 import type { StudioApiEnv } from "../src/index.ts";
 import { ensureStudioD1Schema } from "../src/blueprint-do.ts";
+import { secretsForUpload } from "../src/deploy/upload-secrets.ts";
 import { matchSecretsFor, planWithSecretScopes, secretServes, secretsLeftOutOfRun } from "../src/secret-scope.ts";
 import { readHeldSecret, singleValueOf, writeSecret } from "../src/secret-writes.ts";
 import { decryptSecretValue } from "../src/secrets-vault.ts";
@@ -473,6 +474,18 @@ describe("a change made meanwhile is never undone", () => {
     const spelled = await at(w, "connections/oauth/slack/start", { ref: "sec_new_one", envScope: "Production" });
     expect((await finish(w, spelled.body.state)).status).toBe(200);
     expect(await held(w, "sec_new_one")).toMatchObject({ env_name: "production" });
+  });
+});
+
+describe("a secret saved again while a deploy runs", () => {
+  it("for Preview only goes to Production with a promotion, not with a direct deploy", async () => {
+    const w = await world();
+    const upload = (promoted: boolean) => secretsForUpload(TEST_ENV, w.project, "production", { API_KEY: "sealed:sec_again" }, promoted);
+    expect((await save(w, "sec_again", "value_11111111")).status).toBe(200);
+    expect(await upload(false)).toEqual({ API_KEY: "value_11111111" });
+    await db.prepare("UPDATE studio_secret_vault SET env_scope = 'preview' WHERE project_id = ?").bind(w.project).run();
+    await expect(upload(false)).rejects.toThrow(/saved for preview only while this deploy ran/);
+    expect(await upload(true)).toEqual({ API_KEY: "value_11111111" });
   });
 });
 
