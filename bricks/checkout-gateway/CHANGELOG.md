@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0 — the routes are declared (story 15.12)
+
+### Added
+
+- The manifest lists the brick's five routes with what they take and answer (`httpRoutes`), and the two that need no workspace
+  permission (`permissionExempt`), so the app's [typed client](../../docs/typed-client.md) covers them. No route behaves
+  differently, and none becomes an MCP tool.
+
 ## 1.2.2 — hono 4.13.26
 
 ### Security

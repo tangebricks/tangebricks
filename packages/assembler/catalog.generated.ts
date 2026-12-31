@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "647cab1882e704351d6df1a3817365921cd39fbd6832c3bb67beb7cb6fb87976",
+  "catalogVersion": "64ff0f9c4f2019e44814e13c0d75ba3324ec53683a54be07801b0476f2abf2b0",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -314,7 +314,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "checkout-gateway",
-        "version": "1.2.2",
+        "version": "1.3.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -443,6 +443,563 @@ export const catalog: Catalog = {
             }
           ]
         },
+        "permissionExempt": [
+          {
+            "method": "POST",
+            "path": "/checkout/webhook",
+            "reason": "the payment provider calls it; its signature over the raw body is the authentication",
+            "guard": "paymentGateway.verifyWebhook(",
+            "kind": "webhook"
+          },
+          {
+            "method": "POST",
+            "path": "/checkout/sessions",
+            "reason": "any member of the workspace may start a payment; it is paid by whoever completes it, and nothing is marked paid here",
+            "guard": "c.get(\"ctx\")",
+            "kind": "self"
+          }
+        ],
+        "httpRoutes": [
+          {
+            "method": "POST",
+            "path": "/checkout/webhook",
+            "operationId": "receive_checkout_payment_webhook",
+            "summary": "The payment provider's signed notification",
+            "exempt": "webhook"
+          },
+          {
+            "method": "POST",
+            "path": "/checkout/sessions",
+            "operationId": "create_checkout_session",
+            "summary": "Start a payment for a list of items",
+            "exempt": "self",
+            "body": {
+              "from": "CreateSessionSchema",
+              "required": true,
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "amountCents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "currency": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 3
+                  },
+                  "gateway": {
+                    "type": "string",
+                    "enum": [
+                      "stripe",
+                      "lemonsqueezy",
+                      "cashfree",
+                      "paddle",
+                      "custom"
+                    ]
+                  },
+                  "customerEmail": {
+                    "type": "string",
+                    "maxLength": 255,
+                    "format": "email",
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                  },
+                  "countryCode": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 2
+                  },
+                  "lineItems": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "description": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255
+                        },
+                        "quantity": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000
+                        },
+                        "unitAmountCents": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1000000000000
+                        }
+                      },
+                      "required": [
+                        "description",
+                        "quantity",
+                        "unitAmountCents"
+                      ]
+                    }
+                  },
+                  "metadata": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {}
+                  },
+                  "customerPhone": {
+                    "type": "string",
+                    "pattern": "^\\+?[0-9]{8,15}$"
+                  }
+                },
+                "required": [
+                  "lineItems"
+                ]
+              }
+            },
+            "answers": {
+              "201": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "session": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "workspace_id": {
+                          "type": "string"
+                        },
+                        "gateway": {
+                          "type": "string",
+                          "enum": [
+                            "stripe",
+                            "lemonsqueezy",
+                            "cashfree",
+                            "paddle",
+                            "custom"
+                          ]
+                        },
+                        "amount_cents": {
+                          "type": "integer"
+                        },
+                        "currency": {
+                          "type": "string",
+                          "description": "Lower case, for example usd"
+                        },
+                        "tax_cents": {
+                          "type": "integer"
+                        },
+                        "total_cents": {
+                          "type": "integer"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "completed",
+                            "expired",
+                            "canceled"
+                          ]
+                        },
+                        "customer_email": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "checkout_url": {
+                          "type": "string",
+                          "description": "Empty when a payment provider is set up: use payment_session_id"
+                        },
+                        "payment_session_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "For the provider's own checkout script; null without a provider"
+                        },
+                        "customer_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "metadata": {
+                          "type": "object",
+                          "additionalProperties": true
+                        },
+                        "created_at": {
+                          "type": "string"
+                        },
+                        "completed_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "workspace_id",
+                        "gateway",
+                        "amount_cents",
+                        "currency",
+                        "tax_cents",
+                        "total_cents",
+                        "status",
+                        "customer_email",
+                        "checkout_url",
+                        "payment_session_id",
+                        "customer_id",
+                        "metadata",
+                        "created_at",
+                        "completed_at"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "session"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "method": "GET",
+            "path": "/checkout/sessions/:id",
+            "operationId": "get_checkout_session",
+            "summary": "One payment of the workspace",
+            "tool": false,
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "session": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "workspace_id": {
+                          "type": "string"
+                        },
+                        "gateway": {
+                          "type": "string",
+                          "enum": [
+                            "stripe",
+                            "lemonsqueezy",
+                            "cashfree",
+                            "paddle",
+                            "custom"
+                          ]
+                        },
+                        "amount_cents": {
+                          "type": "integer"
+                        },
+                        "currency": {
+                          "type": "string",
+                          "description": "Lower case, for example usd"
+                        },
+                        "tax_cents": {
+                          "type": "integer"
+                        },
+                        "total_cents": {
+                          "type": "integer"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "completed",
+                            "expired",
+                            "canceled"
+                          ]
+                        },
+                        "customer_email": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "checkout_url": {
+                          "type": "string",
+                          "description": "Empty when a payment provider is set up: use payment_session_id"
+                        },
+                        "payment_session_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "For the provider's own checkout script; null without a provider"
+                        },
+                        "customer_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "metadata": {
+                          "type": "object",
+                          "additionalProperties": true
+                        },
+                        "created_at": {
+                          "type": "string"
+                        },
+                        "completed_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "workspace_id",
+                        "gateway",
+                        "amount_cents",
+                        "currency",
+                        "tax_cents",
+                        "total_cents",
+                        "status",
+                        "customer_email",
+                        "checkout_url",
+                        "payment_session_id",
+                        "customer_id",
+                        "metadata",
+                        "created_at",
+                        "completed_at"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "session"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "method": "GET",
+            "path": "/checkout/invoices",
+            "operationId": "list_invoices",
+            "summary": "The workspace's invoices, newest first",
+            "tool": false,
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "invoices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "session_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "workspace_id": {
+                            "type": "string"
+                          },
+                          "invoice_number": {
+                            "type": "string"
+                          },
+                          "subtotal_cents": {
+                            "type": "integer"
+                          },
+                          "tax_cents": {
+                            "type": "integer"
+                          },
+                          "total_cents": {
+                            "type": "integer"
+                          },
+                          "currency": {
+                            "type": "string",
+                            "description": "Lower case, for example usd"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "draft",
+                              "open",
+                              "paid",
+                              "void",
+                              "uncollectible"
+                            ]
+                          },
+                          "billing_details": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": true
+                          },
+                          "line_items": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "description": {
+                                  "type": "string"
+                                },
+                                "quantity": {
+                                  "type": "integer"
+                                },
+                                "unitAmountCents": {
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "description",
+                                "quantity",
+                                "unitAmountCents"
+                              ]
+                            }
+                          },
+                          "created_at": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "session_id",
+                          "workspace_id",
+                          "invoice_number",
+                          "subtotal_cents",
+                          "tax_cents",
+                          "total_cents",
+                          "currency",
+                          "status",
+                          "billing_details",
+                          "line_items",
+                          "created_at"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "invoices"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "method": "GET",
+            "path": "/checkout/invoices/:id",
+            "operationId": "get_invoice",
+            "summary": "One invoice of the workspace",
+            "tool": false,
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "invoice": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "session_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "workspace_id": {
+                          "type": "string"
+                        },
+                        "invoice_number": {
+                          "type": "string"
+                        },
+                        "subtotal_cents": {
+                          "type": "integer"
+                        },
+                        "tax_cents": {
+                          "type": "integer"
+                        },
+                        "total_cents": {
+                          "type": "integer"
+                        },
+                        "currency": {
+                          "type": "string",
+                          "description": "Lower case, for example usd"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "draft",
+                            "open",
+                            "paid",
+                            "void",
+                            "uncollectible"
+                          ]
+                        },
+                        "billing_details": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "additionalProperties": true
+                        },
+                        "line_items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "description": {
+                                "type": "string"
+                              },
+                              "quantity": {
+                                "type": "integer"
+                              },
+                              "unitAmountCents": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "description",
+                              "quantity",
+                              "unitAmountCents"
+                            ]
+                          }
+                        },
+                        "created_at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "session_id",
+                        "workspace_id",
+                        "invoice_number",
+                        "subtotal_cents",
+                        "tax_cents",
+                        "total_cents",
+                        "currency",
+                        "status",
+                        "billing_details",
+                        "line_items",
+                        "created_at"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "invoice"
+                  ]
+                }
+              }
+            }
+          }
+        ],
         "worker": {
           "package": "@tangebricks/checkout-gateway",
           "routes": [
@@ -1175,126 +1732,915 @@ export const catalog: Catalog = {
             "path": "/auth/methods",
             "operationId": "get_auth_methods",
             "summary": "What this app offers for signing in",
-            "tool": false
+            "tool": false,
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "profile": {
+                      "type": "string",
+                      "enum": [
+                        "free",
+                        "paid"
+                      ]
+                    },
+                    "passwords": {
+                      "type": "boolean"
+                    },
+                    "emailOtp": {
+                      "type": "boolean"
+                    },
+                    "magicLink": {
+                      "type": "boolean"
+                    },
+                    "passkeys": {
+                      "type": "boolean"
+                    },
+                    "social": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The sign-in providers that are set up, for example github"
+                    },
+                    "turnstileSiteKey": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "profile",
+                    "passwords",
+                    "emailOtp",
+                    "magicLink",
+                    "passkeys",
+                    "social",
+                    "turnstileSiteKey"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "POST",
             "path": "/auth/signup",
             "operationId": "sign_up",
             "summary": "Create an account",
-            "exempt": "auth"
+            "exempt": "auth",
+            "body": {
+              "from": "SignupBody",
+              "required": true,
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "maxLength": 255,
+                    "format": "email",
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 256
+                  },
+                  "displayName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  }
+                },
+                "required": [
+                  "email",
+                  "password"
+                ]
+              }
+            },
+            "answers": {
+              "201": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string",
+                      "description": "The session's token, for a client without cookies: Authorization: Bearer"
+                    },
+                    "user": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "email": {
+                          "type": "string"
+                        },
+                        "displayName": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "email",
+                        "displayName"
+                      ]
+                    },
+                    "session": {
+                      "type": "object",
+                      "properties": {
+                        "token": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "token",
+                        "expiresAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "token",
+                    "user",
+                    "session"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "POST",
             "path": "/auth/login",
             "operationId": "log_in",
             "summary": "Sign in with a password",
-            "exempt": "auth"
+            "exempt": "auth",
+            "body": {
+              "from": "LoginBody",
+              "required": true,
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "maxLength": 255,
+                    "format": "email",
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "email",
+                  "password"
+                ]
+              }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string",
+                      "description": "The session's token, for a client without cookies: Authorization: Bearer"
+                    },
+                    "user": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "email": {
+                          "type": "string"
+                        },
+                        "displayName": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "email",
+                        "displayName"
+                      ]
+                    },
+                    "session": {
+                      "type": "object",
+                      "properties": {
+                        "token": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "token",
+                        "expiresAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "token",
+                    "user",
+                    "session"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "POST",
             "path": "/auth/logout",
             "operationId": "log_out",
             "summary": "End the caller's session",
-            "exempt": "auth"
+            "exempt": "auth",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "GET",
             "path": "/auth/me",
             "operationId": "get_current_user",
             "summary": "The signed-in user and session",
-            "tool": false
+            "tool": false,
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "email": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "displayName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "email",
+                        "displayName"
+                      ]
+                    },
+                    "session": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "expiresAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "expiresAt"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "user",
+                    "session"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "POST",
             "path": "/auth/magic-link/confirm",
             "operationId": "confirm_magic_link",
             "summary": "Complete an emailed sign-in link",
-            "exempt": "auth"
+            "exempt": "auth",
+            "body": {
+              "from": "ConfirmBody",
+              "required": true,
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "token"
+                ]
+              }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "user": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "email": {
+                          "type": "string"
+                        },
+                        "displayName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "email",
+                        "displayName"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "user"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "GET",
             "path": "/auth/sessions",
             "operationId": "list_own_sessions",
             "summary": "The caller's own signed-in sessions",
-            "tool": false
+            "tool": false,
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sessions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "current": {
+                            "type": "boolean",
+                            "description": "The session that asks"
+                          },
+                          "device": {
+                            "type": "string"
+                          },
+                          "userAgent": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "ipAddress": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "signedInAt": {
+                            "type": "string"
+                          },
+                          "lastUsedAt": {
+                            "type": "string"
+                          },
+                          "expiresAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "current",
+                          "device",
+                          "userAgent",
+                          "ipAddress",
+                          "signedInAt",
+                          "lastUsedAt",
+                          "expiresAt"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "sessions"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "POST",
             "path": "/auth/sessions/revoke-others",
             "operationId": "revoke_other_sessions",
             "summary": "Sign out every other session of the caller",
-            "exempt": "auth"
+            "exempt": "auth",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "revoked": {
+                      "type": "integer",
+                      "description": "How many were signed out"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "revoked"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "DELETE",
             "path": "/auth/sessions/:id",
             "operationId": "revoke_own_session",
             "summary": "Sign out one of the caller's sessions",
-            "exempt": "auth"
+            "exempt": "auth",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "POST",
             "path": "/auth/email-change/request",
             "operationId": "request_email_change",
             "summary": "Email a code to the caller's new address",
-            "exempt": "auth"
+            "exempt": "auth",
+            "body": {
+              "from": "EmailChangeRequestBody",
+              "required": true,
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "newEmail": {
+                    "type": "string",
+                    "maxLength": 255,
+                    "format": "email",
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                  }
+                },
+                "required": [
+                  "newEmail"
+                ]
+              }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "POST",
             "path": "/auth/email-change/confirm",
             "operationId": "confirm_email_change",
             "summary": "Change the caller's email with the code",
-            "exempt": "auth"
+            "exempt": "auth",
+            "body": {
+              "from": "EmailChangeConfirmBody",
+              "required": true,
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "newEmail": {
+                    "type": "string",
+                    "maxLength": 255,
+                    "format": "email",
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                  },
+                  "code": {
+                    "type": "string",
+                    "pattern": "^\\d{6}$"
+                  },
+                  "twoFactorCode": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "description": "Needed when the caller has two-factor sign-in on"
+                  }
+                },
+                "required": [
+                  "newEmail",
+                  "code"
+                ]
+              }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "email": {
+                      "type": "string"
+                    },
+                    "otherSessionsRevoked": {
+                      "type": "boolean"
+                    },
+                    "providersUnlinked": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "email",
+                    "otherSessionsRevoked",
+                    "providersUnlinked"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "POST",
             "path": "/auth/account/delete",
             "operationId": "delete_own_account",
             "summary": "Delete the caller's account",
-            "exempt": "auth"
+            "exempt": "auth",
+            "body": {
+              "from": "DeleteAccountBody",
+              "required": false,
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "twoFactorCode": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "description": "Needed when the caller has two-factor sign-in on"
+                  }
+                }
+              }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "GET",
             "path": "/auth/two-factor",
             "operationId": "get_two_factor",
             "summary": "Whether the caller has two-factor sign-in on",
-            "tool": false
+            "tool": false,
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "enabledAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "recoveryCodesLeft": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "enabledAt",
+                    "recoveryCodesLeft"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "POST",
             "path": "/auth/two-factor/setup",
             "operationId": "start_two_factor",
             "summary": "Get a new authenticator secret to scan",
-            "exempt": "auth"
+            "exempt": "auth",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "secret": {
+                      "type": "string",
+                      "description": "For the authenticator app. Shown in this answer only"
+                    },
+                    "otpauthUrl": {
+                      "type": "string",
+                      "description": "The same secret as the address a QR code holds"
+                    }
+                  },
+                  "required": [
+                    "secret",
+                    "otpauthUrl"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "POST",
             "path": "/auth/two-factor/enable",
             "operationId": "enable_two_factor",
             "summary": "Turn on two-factor sign-in with a first code",
-            "exempt": "auth"
+            "exempt": "auth",
+            "body": {
+              "from": "CodeBody",
+              "required": true,
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 40
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "recoveryCodes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Shown in this answer only"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "recoveryCodes"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "POST",
             "path": "/auth/two-factor/disable",
             "operationId": "disable_two_factor",
             "summary": "Turn off two-factor sign-in with a code",
-            "exempt": "auth"
+            "exempt": "auth",
+            "body": {
+              "from": "CodeBody",
+              "required": true,
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 40
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "POST",
             "path": "/auth/two-factor/recovery-codes",
             "operationId": "renew_recovery_codes",
             "summary": "Replace the caller's recovery codes",
-            "exempt": "auth"
+            "exempt": "auth",
+            "body": {
+              "from": "CodeBody",
+              "required": true,
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 40
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "recoveryCodes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Shown in this answer only"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "recoveryCodes"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "POST",
             "path": "/auth/two-factor/verify",
             "operationId": "verify_two_factor",
             "summary": "Finish a sign-in with a second-factor code",
-            "exempt": "auth"
+            "exempt": "auth",
+            "body": {
+              "from": "VerifyBody",
+              "required": true,
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 40
+                  },
+                  "challenge": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                },
+                "required": [
+                  "code",
+                  "challenge"
+                ]
+              }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string",
+                      "description": "The session's token, for a client without cookies: Authorization: Bearer"
+                    },
+                    "user": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "email": {
+                          "type": "string"
+                        },
+                        "displayName": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "email",
+                        "displayName"
+                      ]
+                    },
+                    "session": {
+                      "type": "object",
+                      "properties": {
+                        "token": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "token",
+                        "expiresAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "token",
+                    "user",
+                    "session"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "ALL",
@@ -4223,6 +5569,769 @@ export const catalog: Catalog = {
             "kind": "self"
           }
         ],
+        "httpRoutes": [
+          {
+            "method": "GET",
+            "path": "/workspaces",
+            "operationId": "list_workspaces",
+            "summary": "The workspaces the caller is a member of",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "workspaces": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "ownerId": {
+                            "type": "string"
+                          },
+                          "suspended": {
+                            "type": "boolean"
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "owner",
+                              "admin",
+                              "member"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "ownerId",
+                          "suspended",
+                          "createdAt",
+                          "role"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "workspaces"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/workspaces",
+            "operationId": "create_workspace",
+            "summary": "Create a workspace that the caller owns",
+            "exempt": "self",
+            "body": {
+              "from": "CreateWorkspaceSchema",
+              "required": true,
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            },
+            "answers": {
+              "201": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "workspace": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "ownerId": {
+                          "type": "string"
+                        },
+                        "suspended": {
+                          "const": false
+                        },
+                        "role": {
+                          "const": "owner"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "ownerId",
+                        "suspended",
+                        "role"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "workspace"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/workspaces/invites/:token/accept",
+            "operationId": "accept_invite",
+            "summary": "Join a workspace with an invite",
+            "exempt": "self",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "workspaceId": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "owner",
+                        "admin",
+                        "member"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "workspaceId",
+                    "role"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "method": "GET",
+            "path": "/workspaces/invites/mine",
+            "operationId": "list_own_invites",
+            "summary": "The open invites sent to the caller's verified email",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "invites": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "token": {
+                            "type": "string",
+                            "description": "Accepts the invite"
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "owner",
+                              "admin",
+                              "member"
+                            ]
+                          },
+                          "email": {
+                            "type": "string"
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "expiresAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "Null: it does not expire"
+                          },
+                          "workspace": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "token",
+                          "role",
+                          "email",
+                          "createdAt",
+                          "expiresAt",
+                          "workspace"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "invites"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "method": "GET",
+            "path": "/workspaces/:id",
+            "operationId": "get_workspace",
+            "summary": "One workspace of the caller",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "workspace": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "ownerId": {
+                          "type": "string"
+                        },
+                        "suspended": {
+                          "type": "boolean"
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "owner",
+                            "admin",
+                            "member"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "ownerId",
+                        "suspended",
+                        "createdAt",
+                        "role"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "workspace"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "method": "DELETE",
+            "path": "/workspaces/:id",
+            "operationId": "delete_workspace",
+            "summary": "Delete a workspace and its data",
+            "permission": "workspace.delete",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "const": true
+                    },
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "deleted",
+                    "id"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/workspaces/:id/invites",
+            "operationId": "create_invite",
+            "summary": "Make an invite that works once",
+            "permission": "invites.create",
+            "body": {
+              "from": "InviteSchema",
+              "required": false,
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "default": "member",
+                    "type": "string",
+                    "enum": [
+                      "owner",
+                      "admin",
+                      "member"
+                    ]
+                  },
+                  "email": {
+                    "type": "string",
+                    "maxLength": 254
+                  },
+                  "expiresInSeconds": {
+                    "type": "integer",
+                    "minimum": 60,
+                    "maximum": 7776000
+                  }
+                }
+              }
+            },
+            "answers": {
+              "201": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string",
+                      "description": "Accepts the invite"
+                    },
+                    "workspaceId": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "owner",
+                        "admin",
+                        "member"
+                      ]
+                    },
+                    "email": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "expiresAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Null: it does not expire"
+                    }
+                  },
+                  "required": [
+                    "token",
+                    "workspaceId",
+                    "role",
+                    "email",
+                    "expiresAt"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "method": "DELETE",
+            "path": "/workspaces/:id/members/:userId",
+            "operationId": "remove_member",
+            "summary": "Remove a member, or leave the workspace",
+            "permission": "members.remove",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "removed": {
+                      "const": true
+                    },
+                    "userId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "removed",
+                    "userId"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "method": "GET",
+            "path": "/workspaces/:id/members",
+            "operationId": "list_members",
+            "summary": "The members of a workspace",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "members": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "userId": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "owner",
+                              "admin",
+                              "member"
+                            ]
+                          },
+                          "joinedAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "userId",
+                          "role",
+                          "joinedAt"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "members"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "method": "PATCH",
+            "path": "/workspaces/:id",
+            "operationId": "rename_workspace",
+            "summary": "Rename a workspace",
+            "permission": "workspace.rename",
+            "body": {
+              "from": "CreateWorkspaceSchema",
+              "required": true,
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "workspace": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "ownerId": {
+                          "type": "string"
+                        },
+                        "suspended": {
+                          "const": false
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "owner",
+                            "admin",
+                            "member"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "ownerId",
+                        "suspended",
+                        "createdAt",
+                        "role"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "workspace"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "method": "GET",
+            "path": "/workspaces/:id/two-factor",
+            "operationId": "get_workspace_two_factor_rule",
+            "summary": "Who has to use two-factor sign-in in a workspace",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rule": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "admins",
+                        "everyone"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "rule"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "method": "PUT",
+            "path": "/workspaces/:id/two-factor",
+            "operationId": "set_workspace_two_factor_rule",
+            "summary": "Set who has to use two-factor sign-in in a workspace",
+            "permission": "workspace.set_two_factor",
+            "body": {
+              "from": "TwoFactorRuleSchema",
+              "required": true,
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "rule": {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "admins",
+                      "everyone"
+                    ]
+                  },
+                  "stopApiKeys": {
+                    "default": false,
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "rule"
+                ]
+              }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rule": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "admins",
+                        "everyone"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "rule"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "method": "PATCH",
+            "path": "/workspaces/:id/members/:userId",
+            "operationId": "set_member_role",
+            "summary": "Set the role of a member below the caller's own",
+            "permission": "members.set_role",
+            "body": {
+              "from": "SetRoleSchema",
+              "required": true,
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "owner",
+                      "admin",
+                      "member"
+                    ]
+                  }
+                },
+                "required": [
+                  "role"
+                ]
+              }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "userId": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "owner",
+                        "admin",
+                        "member"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "userId",
+                    "role"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "method": "GET",
+            "path": "/workspaces/:id/invites",
+            "operationId": "list_invites",
+            "summary": "The unused invites of a workspace (owner or admin)",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "invites": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "token": {
+                            "type": "string",
+                            "description": "Accepts the invite"
+                          },
+                          "workspaceId": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "owner",
+                              "admin",
+                              "member"
+                            ]
+                          },
+                          "email": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "createdBy": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "expiresAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "Null: it does not expire"
+                          },
+                          "expired": {
+                            "type": "boolean"
+                          },
+                          "revoked": {
+                            "type": "boolean",
+                            "description": "Its maker can no longer grant it, so it cannot be accepted"
+                          }
+                        },
+                        "required": [
+                          "token",
+                          "workspaceId",
+                          "role",
+                          "email",
+                          "createdBy",
+                          "createdAt",
+                          "expiresAt",
+                          "expired",
+                          "revoked"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "invites"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "method": "DELETE",
+            "path": "/workspaces/:id/invites/:token",
+            "operationId": "revoke_invite",
+            "summary": "Delete an unused invite",
+            "permission": "invites.revoke",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revoked": {
+                      "const": true
+                    },
+                    "token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "revoked",
+                    "token"
+                  ]
+                }
+              }
+            }
+          }
+        ],
         "permissionHelpers": [
           {
             "name": "checkPermission",
@@ -5347,7 +7456,105 @@ export const catalog: Catalog = {
             "path": "/api-keys",
             "operationId": "list_api_keys",
             "summary": "List the workspace's API keys (masked)",
-            "permission": "api_keys.read"
+            "permission": "api_keys.read",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "keys": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "workspace_id": {
+                            "type": "string"
+                          },
+                          "key_prefix": {
+                            "type": "string",
+                            "description": "The first characters of the key, to recognise it"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "scopes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "member",
+                              "admin"
+                            ]
+                          },
+                          "created_by": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "revoked": {
+                            "type": "boolean"
+                          },
+                          "last_used_at": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "expires_at": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "Null: it does not expire"
+                          },
+                          "created_at": {
+                            "type": "string"
+                          },
+                          "stopped_reason": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "membership_ended",
+                              "creator_role",
+                              "creator_two_factor",
+                              null
+                            ],
+                            "description": "Why the key is refused although it is neither revoked nor expired"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "workspace_id",
+                          "key_prefix",
+                          "name",
+                          "scopes",
+                          "role",
+                          "created_by",
+                          "revoked",
+                          "last_used_at",
+                          "expires_at",
+                          "created_at",
+                          "stopped_reason"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "keys"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "POST",
@@ -5394,6 +7601,216 @@ export const catalog: Catalog = {
                   "name"
                 ]
               }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rawKey": {
+                      "type": "null",
+                      "description": "An earlier request with this Idempotency-Key made the key, and only its answer had it"
+                    },
+                    "key": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "workspace_id": {
+                          "type": "string"
+                        },
+                        "key_prefix": {
+                          "type": "string",
+                          "description": "The first characters of the key, to recognise it"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "scopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "member",
+                            "admin"
+                          ]
+                        },
+                        "created_by": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "revoked": {
+                          "type": "boolean"
+                        },
+                        "last_used_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "expires_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Null: it does not expire"
+                        },
+                        "created_at": {
+                          "type": "string"
+                        },
+                        "stopped_reason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "membership_ended",
+                            "creator_role",
+                            "creator_two_factor",
+                            null
+                          ],
+                          "description": "Why the key is refused although it is neither revoked nor expired"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "workspace_id",
+                        "key_prefix",
+                        "name",
+                        "scopes",
+                        "role",
+                        "created_by",
+                        "revoked",
+                        "last_used_at",
+                        "expires_at",
+                        "created_at",
+                        "stopped_reason"
+                      ]
+                    },
+                    "replayed": {
+                      "const": true
+                    },
+                    "warning": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "rawKey",
+                    "key",
+                    "replayed",
+                    "warning"
+                  ]
+                }
+              },
+              "201": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rawKey": {
+                      "type": "string",
+                      "description": "The key itself. Shown in this answer only"
+                    },
+                    "key": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "workspace_id": {
+                          "type": "string"
+                        },
+                        "key_prefix": {
+                          "type": "string",
+                          "description": "The first characters of the key, to recognise it"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "scopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "member",
+                            "admin"
+                          ]
+                        },
+                        "created_by": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "revoked": {
+                          "type": "boolean"
+                        },
+                        "last_used_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "expires_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Null: it does not expire"
+                        },
+                        "created_at": {
+                          "type": "string"
+                        },
+                        "stopped_reason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "membership_ended",
+                            "creator_role",
+                            "creator_two_factor",
+                            null
+                          ],
+                          "description": "Why the key is refused although it is neither revoked nor expired"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "workspace_id",
+                        "key_prefix",
+                        "name",
+                        "scopes",
+                        "role",
+                        "created_by",
+                        "revoked",
+                        "last_used_at",
+                        "expires_at",
+                        "created_at",
+                        "stopped_reason"
+                      ]
+                    },
+                    "warning": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "rawKey",
+                    "key",
+                    "warning"
+                  ]
+                }
+              }
             }
           },
           {
@@ -5401,7 +7818,22 @@ export const catalog: Catalog = {
             "path": "/api-keys/:id",
             "operationId": "revoke_api_key",
             "summary": "Revoke an API key",
-            "permission": "api_keys.revoke"
+            "permission": "api_keys.revoke",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "success"
+                  ]
+                }
+              }
+            }
           }
         ],
         "permissionHelpers": [
@@ -5641,7 +8073,75 @@ export const catalog: Catalog = {
             "path": "/roles",
             "operationId": "list_roles",
             "summary": "List the workspace's roles",
-            "permission": "roles.read"
+            "permission": "roles.read",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "roles": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "workspace_id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "is_system": {
+                            "type": "integer"
+                          },
+                          "created_at": {
+                            "type": "string"
+                          },
+                          "permissions": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "resource": {
+                                  "type": "string"
+                                },
+                                "action": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "resource",
+                                "action"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "workspace_id",
+                          "name",
+                          "description",
+                          "is_system",
+                          "created_at",
+                          "permissions"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "roles"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "POST",
@@ -5692,6 +8192,142 @@ export const catalog: Catalog = {
                   "name"
                 ]
               }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "workspace_id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "is_system": {
+                          "type": "integer"
+                        },
+                        "created_at": {
+                          "type": "string"
+                        },
+                        "permissions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "resource": {
+                                "type": "string"
+                              },
+                              "action": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "resource",
+                              "action"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "workspace_id",
+                        "name",
+                        "description",
+                        "is_system",
+                        "created_at",
+                        "permissions"
+                      ]
+                    },
+                    "replayed": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "replayed"
+                  ]
+                }
+              },
+              "201": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "workspace_id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "is_system": {
+                          "type": "integer"
+                        },
+                        "created_at": {
+                          "type": "string"
+                        },
+                        "permissions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "resource": {
+                                "type": "string"
+                              },
+                              "action": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "resource",
+                              "action"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "workspace_id",
+                        "name",
+                        "description",
+                        "is_system",
+                        "created_at",
+                        "permissions"
+                      ]
+                    },
+                    "replayed": {
+                      "const": false,
+                      "description": "Only with an Idempotency-Key"
+                    }
+                  },
+                  "required": [
+                    "role"
+                  ]
+                }
+              }
             }
           },
           {
@@ -5721,6 +8357,21 @@ export const catalog: Catalog = {
                   "userId",
                   "roleId"
                 ]
+              }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "success"
+                  ]
+                }
               }
             }
           },
@@ -5752,6 +8403,22 @@ export const catalog: Catalog = {
                   "roleId"
                 ]
               }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "description": "False: the person did not have the role"
+                    }
+                  },
+                  "required": [
+                    "success"
+                  ]
+                }
+              }
             }
           },
           {
@@ -5771,6 +8438,28 @@ export const catalog: Catalog = {
               "action": {
                 "type": "string",
                 "description": "A custom permission's action (with resource)"
+              }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "allowed": {
+                      "type": "boolean"
+                    },
+                    "permission": {
+                      "type": "string",
+                      "description": "The permission asked about, when the request named one"
+                    },
+                    "reason": {
+                      "const": "workspace_owner"
+                    }
+                  },
+                  "required": [
+                    "allowed"
+                  ]
+                }
               }
             }
           }
@@ -6562,13 +9251,236 @@ export const catalog: Catalog = {
             "method": "GET",
             "path": "/plans",
             "operationId": "list_plans",
-            "summary": "List the plans"
+            "summary": "List the plans",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "plans": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "price_cents": {
+                            "type": "integer"
+                          },
+                          "billing_interval": {
+                            "type": "string",
+                            "enum": [
+                              "month",
+                              "year",
+                              "one_time"
+                            ]
+                          },
+                          "features": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": [
+                                "boolean",
+                                "number",
+                                "string"
+                              ]
+                            }
+                          },
+                          "created_at": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "price_cents",
+                          "billing_interval",
+                          "features",
+                          "created_at"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "plans"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "GET",
             "path": "/plans/unapplied-payments",
             "operationId": "list_unapplied_plan_payments",
-            "summary": "List subscription payments that were received and not applied (platform operators)"
+            "summary": "List subscription payments that were received and not applied (platform operators)",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "payments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "event_id": {
+                            "type": "string"
+                          },
+                          "workspace_id": {
+                            "type": "string"
+                          },
+                          "provider_subscription_id": {
+                            "type": "string"
+                          },
+                          "occurred_at": {
+                            "type": "string"
+                          },
+                          "amount_minor": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "currency": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "event_id",
+                          "workspace_id",
+                          "provider_subscription_id",
+                          "occurred_at",
+                          "amount_minor",
+                          "currency",
+                          "reason"
+                        ]
+                      }
+                    },
+                    "paid_not_in_force": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "workspace_id": {
+                            "type": "string"
+                          },
+                          "plan_id": {
+                            "type": "string"
+                          },
+                          "paid_through": {
+                            "type": "string"
+                          },
+                          "provider_subscription_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "Null for a plan that was paid once"
+                          }
+                        },
+                        "required": [
+                          "workspace_id",
+                          "plan_id",
+                          "paid_through",
+                          "provider_subscription_id"
+                        ]
+                      }
+                    },
+                    "unlinked_events": {
+                      "type": "integer"
+                    },
+                    "unconfirmed_starts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "workspace_id": {
+                            "type": "string"
+                          },
+                          "start_id": {
+                            "type": "string"
+                          },
+                          "plan_id": {
+                            "type": "string"
+                          },
+                          "provider_session_id": {
+                            "type": "string"
+                          },
+                          "expires_at": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "waiting",
+                              "not_known",
+                              "not_asked"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "workspace_id",
+                          "start_id",
+                          "plan_id",
+                          "provider_session_id",
+                          "expires_at",
+                          "state"
+                        ]
+                      }
+                    },
+                    "never_paid": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "workspace_id": {
+                            "type": "string"
+                          },
+                          "provider_subscription_id": {
+                            "type": "string"
+                          },
+                          "plan_id": {
+                            "type": "string"
+                          },
+                          "linked_at": {
+                            "type": "string"
+                          },
+                          "ended_at": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "workspace_id",
+                          "provider_subscription_id",
+                          "plan_id",
+                          "linked_at",
+                          "ended_at"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "payments",
+                    "paid_not_in_force",
+                    "unlinked_events",
+                    "unconfirmed_starts",
+                    "never_paid"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "POST",
@@ -6627,6 +9539,61 @@ export const catalog: Catalog = {
                   "billingInterval"
                 ]
               }
+            },
+            "answers": {
+              "201": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "plan": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "price_cents": {
+                          "type": "integer"
+                        },
+                        "billing_interval": {
+                          "type": "string",
+                          "enum": [
+                            "month",
+                            "year",
+                            "one_time"
+                          ]
+                        },
+                        "features": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": [
+                              "boolean",
+                              "number",
+                              "string"
+                            ]
+                          }
+                        },
+                        "created_at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "price_cents",
+                        "billing_interval",
+                        "features",
+                        "created_at"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "plan"
+                  ]
+                }
+              }
             }
           },
           {
@@ -6640,7 +9607,162 @@ export const catalog: Catalog = {
             "method": "GET",
             "path": "/subscriptions/current",
             "operationId": "get_current_subscription",
-            "summary": "The workspace's subscription"
+            "summary": "The workspace's subscription",
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "subscription": {
+                      "type": "object",
+                      "properties": {
+                        "workspace_id": {
+                          "type": "string"
+                        },
+                        "plan_id": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "active",
+                            "past_due",
+                            "canceled",
+                            "trialing"
+                          ]
+                        },
+                        "current_period_end": {
+                          "type": "string"
+                        },
+                        "cancel_at_period_end": {
+                          "type": "boolean"
+                        },
+                        "created_at": {
+                          "type": "string"
+                        },
+                        "updated_at": {
+                          "type": "string"
+                        },
+                        "plan": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "price_cents": {
+                              "type": "integer"
+                            },
+                            "billing_interval": {
+                              "type": "string",
+                              "enum": [
+                                "month",
+                                "year",
+                                "one_time"
+                              ]
+                            },
+                            "features": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": [
+                                  "boolean",
+                                  "number",
+                                  "string"
+                                ]
+                              }
+                            },
+                            "created_at": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name",
+                            "price_cents",
+                            "billing_interval",
+                            "features",
+                            "created_at"
+                          ]
+                        },
+                        "provider_subscription_id": {
+                          "type": "string",
+                          "description": "Only while a subscription at the payment provider manages the plan, as the next two"
+                        },
+                        "grace_ends_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "past_due_since": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "workspace_id",
+                        "plan_id",
+                        "status",
+                        "current_period_end",
+                        "cancel_at_period_end",
+                        "created_at",
+                        "updated_at"
+                      ]
+                    },
+                    "unapplied_payment": {
+                      "type": "object",
+                      "properties": {
+                        "reason": {
+                          "type": "string"
+                        },
+                        "occurred_at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "reason",
+                        "occurred_at"
+                      ],
+                      "description": "A payment that was received and not applied"
+                    },
+                    "paid_not_in_force": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "plan_id": {
+                            "type": "string"
+                          },
+                          "paid_through": {
+                            "type": "string"
+                          },
+                          "provider_subscription_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "Null for a plan that was paid once"
+                          }
+                        },
+                        "required": [
+                          "plan_id",
+                          "paid_through",
+                          "provider_subscription_id"
+                        ]
+                      },
+                      "description": "Plans that are paid for while another one is in force"
+                    }
+                  },
+                  "required": [
+                    "subscription"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "POST",
@@ -6663,6 +9785,118 @@ export const catalog: Catalog = {
                 "required": [
                   "planId"
                 ]
+              }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "subscription": {
+                      "type": "object",
+                      "properties": {
+                        "workspace_id": {
+                          "type": "string"
+                        },
+                        "plan_id": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "active",
+                            "past_due",
+                            "canceled",
+                            "trialing"
+                          ]
+                        },
+                        "current_period_end": {
+                          "type": "string"
+                        },
+                        "cancel_at_period_end": {
+                          "type": "boolean"
+                        },
+                        "created_at": {
+                          "type": "string"
+                        },
+                        "updated_at": {
+                          "type": "string"
+                        },
+                        "plan": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "price_cents": {
+                              "type": "integer"
+                            },
+                            "billing_interval": {
+                              "type": "string",
+                              "enum": [
+                                "month",
+                                "year",
+                                "one_time"
+                              ]
+                            },
+                            "features": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": [
+                                  "boolean",
+                                  "number",
+                                  "string"
+                                ]
+                              }
+                            },
+                            "created_at": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name",
+                            "price_cents",
+                            "billing_interval",
+                            "features",
+                            "created_at"
+                          ]
+                        },
+                        "provider_subscription_id": {
+                          "type": "string",
+                          "description": "Only while a subscription at the payment provider manages the plan, as the next two"
+                        },
+                        "grace_ends_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "past_due_since": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "workspace_id",
+                        "plan_id",
+                        "status",
+                        "current_period_end",
+                        "cancel_at_period_end",
+                        "created_at",
+                        "updated_at"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "subscription"
+                  ]
+                }
               }
             }
           },
@@ -6691,6 +9925,84 @@ export const catalog: Catalog = {
                 "required": [
                   "planId"
                 ]
+              }
+            },
+            "answers": {
+              "201": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "order": {
+                      "type": "object",
+                      "properties": {
+                        "orderId": {
+                          "type": "string"
+                        },
+                        "planId": {
+                          "type": "string"
+                        },
+                        "amountMinor": {
+                          "type": "integer"
+                        },
+                        "currency": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "const": "pending"
+                        }
+                      },
+                      "required": [
+                        "orderId",
+                        "planId",
+                        "amountMinor",
+                        "currency",
+                        "status"
+                      ]
+                    },
+                    "order_id": {
+                      "type": "string"
+                    },
+                    "payment_session_id": {
+                      "type": "string",
+                      "description": "For the provider's own checkout script"
+                    },
+                    "replaces_plan": {
+                      "type": "object",
+                      "properties": {
+                        "plan_id": {
+                          "type": "string"
+                        },
+                        "paid_through": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "plan_id",
+                        "paid_through"
+                      ],
+                      "description": "The plan paid once that ends when this one is paid"
+                    },
+                    "other_subscriptions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Recurring subscriptions that go on beside this one"
+                    },
+                    "open_checkouts": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Plans with another checkout still open"
+                    }
+                  },
+                  "required": [
+                    "order",
+                    "order_id",
+                    "payment_session_id"
+                  ]
+                }
               }
             }
           },
@@ -6722,6 +10034,30 @@ export const catalog: Catalog = {
                   "planId"
                 ]
               }
+            },
+            "answers": {
+              "201": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "description": "The provider's payment page"
+                    },
+                    "plan_id": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "url",
+                    "plan_id",
+                    "expires_at"
+                  ]
+                }
+              }
             }
           },
           {
@@ -6730,7 +10066,22 @@ export const catalog: Catalog = {
             "operationId": "close_recurring_subscription_page",
             "summary": "Close the open payment page of a recurring subscription (beta, test mode)",
             "permission": "subscriptions.change",
-            "tool": false
+            "tool": false,
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "closed": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "closed"
+                  ]
+                }
+              }
+            }
           },
           {
             "method": "POST",
@@ -6750,6 +10101,122 @@ export const catalog: Catalog = {
                     "minLength": 1,
                     "maxLength": 128
                   }
+                }
+              }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "subscription": {
+                      "type": "object",
+                      "properties": {
+                        "workspace_id": {
+                          "type": "string"
+                        },
+                        "plan_id": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "active",
+                            "past_due",
+                            "canceled",
+                            "trialing"
+                          ]
+                        },
+                        "current_period_end": {
+                          "type": "string"
+                        },
+                        "cancel_at_period_end": {
+                          "type": "boolean"
+                        },
+                        "created_at": {
+                          "type": "string"
+                        },
+                        "updated_at": {
+                          "type": "string"
+                        },
+                        "plan": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "price_cents": {
+                              "type": "integer"
+                            },
+                            "billing_interval": {
+                              "type": "string",
+                              "enum": [
+                                "month",
+                                "year",
+                                "one_time"
+                              ]
+                            },
+                            "features": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": [
+                                  "boolean",
+                                  "number",
+                                  "string"
+                                ]
+                              }
+                            },
+                            "created_at": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name",
+                            "price_cents",
+                            "billing_interval",
+                            "features",
+                            "created_at"
+                          ]
+                        },
+                        "provider_subscription_id": {
+                          "type": "string",
+                          "description": "Only while a subscription at the payment provider manages the plan, as the next two"
+                        },
+                        "grace_ends_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "past_due_since": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "workspace_id",
+                        "plan_id",
+                        "status",
+                        "current_period_end",
+                        "cancel_at_period_end",
+                        "created_at",
+                        "updated_at"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "subscription"
+                  ]
                 }
               }
             }
@@ -6773,6 +10240,22 @@ export const catalog: Catalog = {
                     "maxLength": 500,
                     "pattern": "^\\/(?![/\\\\])[^\\\\\\s]*$"
                   }
+                }
+              }
+            },
+            "answers": {
+              "201": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "description": "The provider's page for the card and the invoices"
+                    }
+                  },
+                  "required": [
+                    "url"
+                  ]
                 }
               }
             }
@@ -6803,6 +10286,133 @@ export const catalog: Catalog = {
                     "minLength": 1,
                     "maxLength": 64
                   }
+                }
+              }
+            },
+            "answers": {
+              "200": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "description": "False: there was nothing to cancel"
+                    },
+                    "subscription": {
+                      "type": "object",
+                      "properties": {
+                        "workspace_id": {
+                          "type": "string"
+                        },
+                        "plan_id": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "active",
+                            "past_due",
+                            "canceled",
+                            "trialing"
+                          ]
+                        },
+                        "current_period_end": {
+                          "type": "string"
+                        },
+                        "cancel_at_period_end": {
+                          "type": "boolean"
+                        },
+                        "created_at": {
+                          "type": "string"
+                        },
+                        "updated_at": {
+                          "type": "string"
+                        },
+                        "plan": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "price_cents": {
+                              "type": "integer"
+                            },
+                            "billing_interval": {
+                              "type": "string",
+                              "enum": [
+                                "month",
+                                "year",
+                                "one_time"
+                              ]
+                            },
+                            "features": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": [
+                                  "boolean",
+                                  "number",
+                                  "string"
+                                ]
+                              }
+                            },
+                            "created_at": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name",
+                            "price_cents",
+                            "billing_interval",
+                            "features",
+                            "created_at"
+                          ]
+                        },
+                        "provider_subscription_id": {
+                          "type": "string",
+                          "description": "Only while a subscription at the payment provider manages the plan, as the next two"
+                        },
+                        "grace_ends_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "past_due_since": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "workspace_id",
+                        "plan_id",
+                        "status",
+                        "current_period_end",
+                        "cancel_at_period_end",
+                        "created_at",
+                        "updated_at"
+                      ]
+                    },
+                    "other_subscription_goes_on": {
+                      "const": true
+                    },
+                    "other_subscriptions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Subscriptions the provider goes on charging for"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "subscription"
+                  ]
                 }
               }
             }

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "checkout-gateway",
-  "version": "1.2.2",
+  "version": "1.3.0",
   "trust": "first-party",
   "provides": [
     "checkout-engine"
@@ -91,7 +91,14 @@
     "displayName": "Multi-Gateway Checkout & Taxes",
     "category": "billing",
     "summary": "Multi-gateway checkout sessions, tax, and invoicing.",
-    "keywords": ["payments", "stripe", "cashfree", "checkout", "invoices", "tax"],
+    "keywords": [
+      "payments",
+      "stripe",
+      "cashfree",
+      "checkout",
+      "invoices",
+      "tax"
+    ],
     "maturity": "beta",
     "maturityReason": "Sessions, tax and invoices persist in D1. Stripe, Cashfree adapters are wired by configuration (paymentProvider plus secrets); none is wired by default, so a session gets a synthetic placeholder URL",
     "behaviourTest": "test/checkout.test.ts"
@@ -108,6 +115,563 @@
       }
     ]
   },
+  "permissionExempt": [
+    {
+      "method": "POST",
+      "path": "/checkout/webhook",
+      "reason": "the payment provider calls it; its signature over the raw body is the authentication",
+      "guard": "paymentGateway.verifyWebhook(",
+      "kind": "webhook"
+    },
+    {
+      "method": "POST",
+      "path": "/checkout/sessions",
+      "reason": "any member of the workspace may start a payment; it is paid by whoever completes it, and nothing is marked paid here",
+      "guard": "c.get(\"ctx\")",
+      "kind": "self"
+    }
+  ],
+  "httpRoutes": [
+    {
+      "method": "POST",
+      "path": "/checkout/webhook",
+      "operationId": "receive_checkout_payment_webhook",
+      "summary": "The payment provider's signed notification",
+      "exempt": "webhook"
+    },
+    {
+      "method": "POST",
+      "path": "/checkout/sessions",
+      "operationId": "create_checkout_session",
+      "summary": "Start a payment for a list of items",
+      "exempt": "self",
+      "body": {
+        "from": "CreateSessionSchema",
+        "required": true,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "amountCents": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "currency": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 3
+            },
+            "gateway": {
+              "type": "string",
+              "enum": [
+                "stripe",
+                "lemonsqueezy",
+                "cashfree",
+                "paddle",
+                "custom"
+              ]
+            },
+            "customerEmail": {
+              "type": "string",
+              "maxLength": 255,
+              "format": "email",
+              "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+            },
+            "countryCode": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 2
+            },
+            "lineItems": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000
+                  },
+                  "unitAmountCents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000000000
+                  }
+                },
+                "required": [
+                  "description",
+                  "quantity",
+                  "unitAmountCents"
+                ]
+              }
+            },
+            "metadata": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            },
+            "customerPhone": {
+              "type": "string",
+              "pattern": "^\\+?[0-9]{8,15}$"
+            }
+          },
+          "required": [
+            "lineItems"
+          ]
+        }
+      },
+      "answers": {
+        "201": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "session": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "workspace_id": {
+                    "type": "string"
+                  },
+                  "gateway": {
+                    "type": "string",
+                    "enum": [
+                      "stripe",
+                      "lemonsqueezy",
+                      "cashfree",
+                      "paddle",
+                      "custom"
+                    ]
+                  },
+                  "amount_cents": {
+                    "type": "integer"
+                  },
+                  "currency": {
+                    "type": "string",
+                    "description": "Lower case, for example usd"
+                  },
+                  "tax_cents": {
+                    "type": "integer"
+                  },
+                  "total_cents": {
+                    "type": "integer"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "pending",
+                      "completed",
+                      "expired",
+                      "canceled"
+                    ]
+                  },
+                  "customer_email": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "checkout_url": {
+                    "type": "string",
+                    "description": "Empty when a payment provider is set up: use payment_session_id"
+                  },
+                  "payment_session_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "For the provider's own checkout script; null without a provider"
+                  },
+                  "customer_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "metadata": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "completed_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "workspace_id",
+                  "gateway",
+                  "amount_cents",
+                  "currency",
+                  "tax_cents",
+                  "total_cents",
+                  "status",
+                  "customer_email",
+                  "checkout_url",
+                  "payment_session_id",
+                  "customer_id",
+                  "metadata",
+                  "created_at",
+                  "completed_at"
+                ]
+              }
+            },
+            "required": [
+              "session"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/checkout/sessions/:id",
+      "operationId": "get_checkout_session",
+      "summary": "One payment of the workspace",
+      "tool": false,
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "session": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "workspace_id": {
+                    "type": "string"
+                  },
+                  "gateway": {
+                    "type": "string",
+                    "enum": [
+                      "stripe",
+                      "lemonsqueezy",
+                      "cashfree",
+                      "paddle",
+                      "custom"
+                    ]
+                  },
+                  "amount_cents": {
+                    "type": "integer"
+                  },
+                  "currency": {
+                    "type": "string",
+                    "description": "Lower case, for example usd"
+                  },
+                  "tax_cents": {
+                    "type": "integer"
+                  },
+                  "total_cents": {
+                    "type": "integer"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "pending",
+                      "completed",
+                      "expired",
+                      "canceled"
+                    ]
+                  },
+                  "customer_email": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "checkout_url": {
+                    "type": "string",
+                    "description": "Empty when a payment provider is set up: use payment_session_id"
+                  },
+                  "payment_session_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "For the provider's own checkout script; null without a provider"
+                  },
+                  "customer_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "metadata": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "completed_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "workspace_id",
+                  "gateway",
+                  "amount_cents",
+                  "currency",
+                  "tax_cents",
+                  "total_cents",
+                  "status",
+                  "customer_email",
+                  "checkout_url",
+                  "payment_session_id",
+                  "customer_id",
+                  "metadata",
+                  "created_at",
+                  "completed_at"
+                ]
+              }
+            },
+            "required": [
+              "session"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/checkout/invoices",
+      "operationId": "list_invoices",
+      "summary": "The workspace's invoices, newest first",
+      "tool": false,
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "invoices": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "session_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "workspace_id": {
+                      "type": "string"
+                    },
+                    "invoice_number": {
+                      "type": "string"
+                    },
+                    "subtotal_cents": {
+                      "type": "integer"
+                    },
+                    "tax_cents": {
+                      "type": "integer"
+                    },
+                    "total_cents": {
+                      "type": "integer"
+                    },
+                    "currency": {
+                      "type": "string",
+                      "description": "Lower case, for example usd"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "draft",
+                        "open",
+                        "paid",
+                        "void",
+                        "uncollectible"
+                      ]
+                    },
+                    "billing_details": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": true
+                    },
+                    "line_items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "description": {
+                            "type": "string"
+                          },
+                          "quantity": {
+                            "type": "integer"
+                          },
+                          "unitAmountCents": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "description",
+                          "quantity",
+                          "unitAmountCents"
+                        ]
+                      }
+                    },
+                    "created_at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "session_id",
+                    "workspace_id",
+                    "invoice_number",
+                    "subtotal_cents",
+                    "tax_cents",
+                    "total_cents",
+                    "currency",
+                    "status",
+                    "billing_details",
+                    "line_items",
+                    "created_at"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "invoices"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/checkout/invoices/:id",
+      "operationId": "get_invoice",
+      "summary": "One invoice of the workspace",
+      "tool": false,
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "invoice": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "session_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "workspace_id": {
+                    "type": "string"
+                  },
+                  "invoice_number": {
+                    "type": "string"
+                  },
+                  "subtotal_cents": {
+                    "type": "integer"
+                  },
+                  "tax_cents": {
+                    "type": "integer"
+                  },
+                  "total_cents": {
+                    "type": "integer"
+                  },
+                  "currency": {
+                    "type": "string",
+                    "description": "Lower case, for example usd"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "draft",
+                      "open",
+                      "paid",
+                      "void",
+                      "uncollectible"
+                    ]
+                  },
+                  "billing_details": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": true
+                  },
+                  "line_items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "description": {
+                          "type": "string"
+                        },
+                        "quantity": {
+                          "type": "integer"
+                        },
+                        "unitAmountCents": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "description",
+                        "quantity",
+                        "unitAmountCents"
+                      ]
+                    }
+                  },
+                  "created_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "session_id",
+                  "workspace_id",
+                  "invoice_number",
+                  "subtotal_cents",
+                  "tax_cents",
+                  "total_cents",
+                  "currency",
+                  "status",
+                  "billing_details",
+                  "line_items",
+                  "created_at"
+                ]
+              }
+            },
+            "required": [
+              "invoice"
+            ]
+          }
+        }
+      }
+    }
+  ],
   "worker": {
     "package": "@tangebricks/checkout-gateway",
     "routes": [

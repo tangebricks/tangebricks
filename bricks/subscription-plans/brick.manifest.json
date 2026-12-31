@@ -410,13 +410,236 @@
       "method": "GET",
       "path": "/plans",
       "operationId": "list_plans",
-      "summary": "List the plans"
+      "summary": "List the plans",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "plans": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "price_cents": {
+                      "type": "integer"
+                    },
+                    "billing_interval": {
+                      "type": "string",
+                      "enum": [
+                        "month",
+                        "year",
+                        "one_time"
+                      ]
+                    },
+                    "features": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": [
+                          "boolean",
+                          "number",
+                          "string"
+                        ]
+                      }
+                    },
+                    "created_at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "price_cents",
+                    "billing_interval",
+                    "features",
+                    "created_at"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "plans"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "GET",
       "path": "/plans/unapplied-payments",
       "operationId": "list_unapplied_plan_payments",
-      "summary": "List subscription payments that were received and not applied (platform operators)"
+      "summary": "List subscription payments that were received and not applied (platform operators)",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "payments": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "event_id": {
+                      "type": "string"
+                    },
+                    "workspace_id": {
+                      "type": "string"
+                    },
+                    "provider_subscription_id": {
+                      "type": "string"
+                    },
+                    "occurred_at": {
+                      "type": "string"
+                    },
+                    "amount_minor": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "currency": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "event_id",
+                    "workspace_id",
+                    "provider_subscription_id",
+                    "occurred_at",
+                    "amount_minor",
+                    "currency",
+                    "reason"
+                  ]
+                }
+              },
+              "paid_not_in_force": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "workspace_id": {
+                      "type": "string"
+                    },
+                    "plan_id": {
+                      "type": "string"
+                    },
+                    "paid_through": {
+                      "type": "string"
+                    },
+                    "provider_subscription_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Null for a plan that was paid once"
+                    }
+                  },
+                  "required": [
+                    "workspace_id",
+                    "plan_id",
+                    "paid_through",
+                    "provider_subscription_id"
+                  ]
+                }
+              },
+              "unlinked_events": {
+                "type": "integer"
+              },
+              "unconfirmed_starts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "workspace_id": {
+                      "type": "string"
+                    },
+                    "start_id": {
+                      "type": "string"
+                    },
+                    "plan_id": {
+                      "type": "string"
+                    },
+                    "provider_session_id": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "waiting",
+                        "not_known",
+                        "not_asked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "workspace_id",
+                    "start_id",
+                    "plan_id",
+                    "provider_session_id",
+                    "expires_at",
+                    "state"
+                  ]
+                }
+              },
+              "never_paid": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "workspace_id": {
+                      "type": "string"
+                    },
+                    "provider_subscription_id": {
+                      "type": "string"
+                    },
+                    "plan_id": {
+                      "type": "string"
+                    },
+                    "linked_at": {
+                      "type": "string"
+                    },
+                    "ended_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "workspace_id",
+                    "provider_subscription_id",
+                    "plan_id",
+                    "linked_at",
+                    "ended_at"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "payments",
+              "paid_not_in_force",
+              "unlinked_events",
+              "unconfirmed_starts",
+              "never_paid"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
@@ -475,6 +698,61 @@
             "billingInterval"
           ]
         }
+      },
+      "answers": {
+        "201": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "plan": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "price_cents": {
+                    "type": "integer"
+                  },
+                  "billing_interval": {
+                    "type": "string",
+                    "enum": [
+                      "month",
+                      "year",
+                      "one_time"
+                    ]
+                  },
+                  "features": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "boolean",
+                        "number",
+                        "string"
+                      ]
+                    }
+                  },
+                  "created_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "price_cents",
+                  "billing_interval",
+                  "features",
+                  "created_at"
+                ]
+              }
+            },
+            "required": [
+              "plan"
+            ]
+          }
+        }
       }
     },
     {
@@ -488,7 +766,162 @@
       "method": "GET",
       "path": "/subscriptions/current",
       "operationId": "get_current_subscription",
-      "summary": "The workspace's subscription"
+      "summary": "The workspace's subscription",
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "subscription": {
+                "type": "object",
+                "properties": {
+                  "workspace_id": {
+                    "type": "string"
+                  },
+                  "plan_id": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "past_due",
+                      "canceled",
+                      "trialing"
+                    ]
+                  },
+                  "current_period_end": {
+                    "type": "string"
+                  },
+                  "cancel_at_period_end": {
+                    "type": "boolean"
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "updated_at": {
+                    "type": "string"
+                  },
+                  "plan": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "price_cents": {
+                        "type": "integer"
+                      },
+                      "billing_interval": {
+                        "type": "string",
+                        "enum": [
+                          "month",
+                          "year",
+                          "one_time"
+                        ]
+                      },
+                      "features": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": [
+                            "boolean",
+                            "number",
+                            "string"
+                          ]
+                        }
+                      },
+                      "created_at": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "price_cents",
+                      "billing_interval",
+                      "features",
+                      "created_at"
+                    ]
+                  },
+                  "provider_subscription_id": {
+                    "type": "string",
+                    "description": "Only while a subscription at the payment provider manages the plan, as the next two"
+                  },
+                  "grace_ends_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "past_due_since": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "workspace_id",
+                  "plan_id",
+                  "status",
+                  "current_period_end",
+                  "cancel_at_period_end",
+                  "created_at",
+                  "updated_at"
+                ]
+              },
+              "unapplied_payment": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string"
+                  },
+                  "occurred_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "reason",
+                  "occurred_at"
+                ],
+                "description": "A payment that was received and not applied"
+              },
+              "paid_not_in_force": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "plan_id": {
+                      "type": "string"
+                    },
+                    "paid_through": {
+                      "type": "string"
+                    },
+                    "provider_subscription_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Null for a plan that was paid once"
+                    }
+                  },
+                  "required": [
+                    "plan_id",
+                    "paid_through",
+                    "provider_subscription_id"
+                  ]
+                },
+                "description": "Plans that are paid for while another one is in force"
+              }
+            },
+            "required": [
+              "subscription"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
@@ -511,6 +944,118 @@
           "required": [
             "planId"
           ]
+        }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "subscription": {
+                "type": "object",
+                "properties": {
+                  "workspace_id": {
+                    "type": "string"
+                  },
+                  "plan_id": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "past_due",
+                      "canceled",
+                      "trialing"
+                    ]
+                  },
+                  "current_period_end": {
+                    "type": "string"
+                  },
+                  "cancel_at_period_end": {
+                    "type": "boolean"
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "updated_at": {
+                    "type": "string"
+                  },
+                  "plan": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "price_cents": {
+                        "type": "integer"
+                      },
+                      "billing_interval": {
+                        "type": "string",
+                        "enum": [
+                          "month",
+                          "year",
+                          "one_time"
+                        ]
+                      },
+                      "features": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": [
+                            "boolean",
+                            "number",
+                            "string"
+                          ]
+                        }
+                      },
+                      "created_at": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "price_cents",
+                      "billing_interval",
+                      "features",
+                      "created_at"
+                    ]
+                  },
+                  "provider_subscription_id": {
+                    "type": "string",
+                    "description": "Only while a subscription at the payment provider manages the plan, as the next two"
+                  },
+                  "grace_ends_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "past_due_since": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "workspace_id",
+                  "plan_id",
+                  "status",
+                  "current_period_end",
+                  "cancel_at_period_end",
+                  "created_at",
+                  "updated_at"
+                ]
+              }
+            },
+            "required": [
+              "subscription"
+            ]
+          }
         }
       }
     },
@@ -539,6 +1084,84 @@
           "required": [
             "planId"
           ]
+        }
+      },
+      "answers": {
+        "201": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "order": {
+                "type": "object",
+                "properties": {
+                  "orderId": {
+                    "type": "string"
+                  },
+                  "planId": {
+                    "type": "string"
+                  },
+                  "amountMinor": {
+                    "type": "integer"
+                  },
+                  "currency": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "const": "pending"
+                  }
+                },
+                "required": [
+                  "orderId",
+                  "planId",
+                  "amountMinor",
+                  "currency",
+                  "status"
+                ]
+              },
+              "order_id": {
+                "type": "string"
+              },
+              "payment_session_id": {
+                "type": "string",
+                "description": "For the provider's own checkout script"
+              },
+              "replaces_plan": {
+                "type": "object",
+                "properties": {
+                  "plan_id": {
+                    "type": "string"
+                  },
+                  "paid_through": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "plan_id",
+                  "paid_through"
+                ],
+                "description": "The plan paid once that ends when this one is paid"
+              },
+              "other_subscriptions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Recurring subscriptions that go on beside this one"
+              },
+              "open_checkouts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Plans with another checkout still open"
+              }
+            },
+            "required": [
+              "order",
+              "order_id",
+              "payment_session_id"
+            ]
+          }
         }
       }
     },
@@ -570,6 +1193,30 @@
             "planId"
           ]
         }
+      },
+      "answers": {
+        "201": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "The provider's payment page"
+              },
+              "plan_id": {
+                "type": "string"
+              },
+              "expires_at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "url",
+              "plan_id",
+              "expires_at"
+            ]
+          }
+        }
       }
     },
     {
@@ -578,7 +1225,22 @@
       "operationId": "close_recurring_subscription_page",
       "summary": "Close the open payment page of a recurring subscription (beta, test mode)",
       "permission": "subscriptions.change",
-      "tool": false
+      "tool": false,
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "closed": {
+                "const": true
+              }
+            },
+            "required": [
+              "closed"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
@@ -600,7 +1262,123 @@
           }
         }
       },
-      "tool": false
+      "tool": false,
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "success": {
+                "const": true
+              },
+              "subscription": {
+                "type": "object",
+                "properties": {
+                  "workspace_id": {
+                    "type": "string"
+                  },
+                  "plan_id": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "past_due",
+                      "canceled",
+                      "trialing"
+                    ]
+                  },
+                  "current_period_end": {
+                    "type": "string"
+                  },
+                  "cancel_at_period_end": {
+                    "type": "boolean"
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "updated_at": {
+                    "type": "string"
+                  },
+                  "plan": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "price_cents": {
+                        "type": "integer"
+                      },
+                      "billing_interval": {
+                        "type": "string",
+                        "enum": [
+                          "month",
+                          "year",
+                          "one_time"
+                        ]
+                      },
+                      "features": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": [
+                            "boolean",
+                            "number",
+                            "string"
+                          ]
+                        }
+                      },
+                      "created_at": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "price_cents",
+                      "billing_interval",
+                      "features",
+                      "created_at"
+                    ]
+                  },
+                  "provider_subscription_id": {
+                    "type": "string",
+                    "description": "Only while a subscription at the payment provider manages the plan, as the next two"
+                  },
+                  "grace_ends_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "past_due_since": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "workspace_id",
+                  "plan_id",
+                  "status",
+                  "current_period_end",
+                  "cancel_at_period_end",
+                  "created_at",
+                  "updated_at"
+                ]
+              }
+            },
+            "required": [
+              "success",
+              "subscription"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
@@ -623,7 +1401,23 @@
           }
         }
       },
-      "tool": false
+      "tool": false,
+      "answers": {
+        "201": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "The provider's page for the card and the invoices"
+              }
+            },
+            "required": [
+              "url"
+            ]
+          }
+        }
+      }
     },
     {
       "method": "POST",
@@ -651,6 +1445,133 @@
               "minLength": 1,
               "maxLength": 64
             }
+          }
+        }
+      },
+      "answers": {
+        "200": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "success": {
+                "type": "boolean",
+                "description": "False: there was nothing to cancel"
+              },
+              "subscription": {
+                "type": "object",
+                "properties": {
+                  "workspace_id": {
+                    "type": "string"
+                  },
+                  "plan_id": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "past_due",
+                      "canceled",
+                      "trialing"
+                    ]
+                  },
+                  "current_period_end": {
+                    "type": "string"
+                  },
+                  "cancel_at_period_end": {
+                    "type": "boolean"
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "updated_at": {
+                    "type": "string"
+                  },
+                  "plan": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "price_cents": {
+                        "type": "integer"
+                      },
+                      "billing_interval": {
+                        "type": "string",
+                        "enum": [
+                          "month",
+                          "year",
+                          "one_time"
+                        ]
+                      },
+                      "features": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": [
+                            "boolean",
+                            "number",
+                            "string"
+                          ]
+                        }
+                      },
+                      "created_at": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "price_cents",
+                      "billing_interval",
+                      "features",
+                      "created_at"
+                    ]
+                  },
+                  "provider_subscription_id": {
+                    "type": "string",
+                    "description": "Only while a subscription at the payment provider manages the plan, as the next two"
+                  },
+                  "grace_ends_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "past_due_since": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "workspace_id",
+                  "plan_id",
+                  "status",
+                  "current_period_end",
+                  "cancel_at_period_end",
+                  "created_at",
+                  "updated_at"
+                ]
+              },
+              "other_subscription_goes_on": {
+                "const": true
+              },
+              "other_subscriptions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Subscriptions the provider goes on charging for"
+              }
+            },
+            "required": [
+              "success",
+              "subscription"
+            ]
           }
         }
       }

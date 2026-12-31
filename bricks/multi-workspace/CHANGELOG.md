@@ -4,6 +4,8 @@
 
 ### Added
 
+- The manifest says what each route takes and what it answers (`httpRoutes`, with the new `answers`), so the app's [typed
+  client](../../docs/typed-client.md) covers them. No route behaves differently (story 15.12).
 - `PUT /workspaces/:id/two-factor` `{ rule }` (`off`, `admins` or `everyone`; the owner only, permission
   `workspace.set_two_factor`) and `GET /workspaces/:id/two-factor`. A member the rule covers who has no second factor gets
   403 `TWO_FACTOR_SETUP_REQUIRED` from the workspace middleware and from the routes under `/workspaces/:id`. Needs
