@@ -19,6 +19,8 @@ See [Using bricks outside the monorepo](../../docs/using-bricks-outside-the-mono
   widget in `client/` is not included.
 - **Built output.** In the tarball `exports` point at `dist/index.js` (types in `dist/index.d.ts`), built by `pnpm pack`'s
   `prepack`; in this repository they point at `src/index.ts`. Bundle with wrangler or esbuild.
+- **Only the ledger.** `@tangebricks/credit-wallet/service` has `createWallet` and `walletCharger` without the routes. See
+  [Using part of a brick](../../docs/using-bricks-outside-the-monorepo.md#using-part-of-a-brick) for what you then check yourself.
 - **Mount.** The routes are `/wallet`, `/wallet/history`, `/wallet/deduct`, `/wallet/costs`, `/wallet/costs/:action`,
   `/wallet/charge`, `/wallet/transfer`, `/payments/create-order`, `/payments/verify` and `/payments/webhook`, relative to your prefix. Put multi-workspace's `workspaceMiddleware` in
   front of `/wallet`, `/wallet/*` and `/payments/create-order` (not `/payments/verify`, which finds the workspace from

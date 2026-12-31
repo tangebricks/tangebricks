@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0 — the audit service without the routes (story 15.8)
+
+### Added
+
+- `@tangebricks/audit-trail/service` exports `AuditTrailService` and its types, without the HTTP routes and without Hono. It is the
+  same class as in the main import. Nothing else changes: no migration, and the main import is as it was.
+
 ## 1.3.2 — the event listing retries a temporary D1 error (story 4.29)
 
 ### Changed

@@ -217,10 +217,11 @@ describe("compose", () => {
     // Story 15.5: hono 4.13.28 changes package.json, so both hashes move.
     // Story 14.50: dynamic-entities 1.2.0 (a version bump only) changes project.json and the entry.
     // Story 14.15: with entities, /readyz reads their tables' columns, so only the hash of invoice-flow moves.
-    expect(await computeBuildHash(files)).toBe("463ece3eb927a6d79a7e09ad4a6bf3c2e1fe664eda0fb9bded5da8c3ab6c35b5");
+    // Story 15.8: minor versions for the sub-path exports (version bumps only) change project.json and the entry.
+    expect(await computeBuildHash(files)).toBe("4425a56fa48ba283c714b995b5810261e1b72bb211ebfdc4a18141471a725bcb");
     const two = assemble(TWO_BRICK_BLUEPRINT, catalog);
     if (!two.ok) throw new Error(two.errors.join("; "));
-    expect(await computeBuildHash(two.files)).toBe("7b316b1fc953b45ca1010a2cd352fb7640394b75f09f434751fef2c59343dc15");
+    expect(await computeBuildHash(two.files)).toBe("1cab0f9ac91fbf49c26a948f12006348a9e150ca673db75f3cd27437c44468b6");
   });
 
   test.each([
