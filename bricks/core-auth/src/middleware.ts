@@ -30,6 +30,8 @@ function setIdentity(c: Context<AuthAppEnv>, user: AuthUser, session: AuthSessio
     uid: user.id,
     email: user.email,
     displayName: user.displayName ?? undefined,
+    // Story 14.49: always said, so that a brick never has to guess about an address nobody has proven.
+    emailVerified: user.emailVerified === true,
   });
   c.set("authSession", {
     id: session.id,

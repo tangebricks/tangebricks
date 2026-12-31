@@ -497,7 +497,8 @@ describe("agent tokens and invitations", () => {
 describe("for operators", () => {
   it("shows each limit with who uses most of it, what is wrong with the setting, and forgets what is gone", async () => {
     // The list names the 20 who use most. The people of the tests above use as much, so which 20 it names would be chance.
-    await db.prepare("DELETE FROM studio_limit_uses").run();
+    // An owner and a project of before count without a row of their own in studio_limit_uses.
+    for (const table of ["studio_limit_uses", "studio_org_members", "projects"]) await db.prepare(`DELETE FROM ${table}`).run();
     vi.spyOn(console, "error").mockImplementation(() => {});
     const who = await person({ ...OFF, PX_STUDIO_LIMITS: '{"projectsPerOrganization": 7, "projectPerPerson": 1}' });
     who.env.PX_PLATFORM_OPERATORS = who.id;
