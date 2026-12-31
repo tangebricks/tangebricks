@@ -667,7 +667,7 @@ describe("Story 2.1 — Studio Better Auth login, organizations, roles, and audi
       { token: veraMcp.token },
     );
     expect(veraMcpApply.status).toBe(403);
-    expect(veraMcpApply.body.error).toEqual({
+    expect(veraMcpApply.body.error.data).toEqual({
       code: "FORBIDDEN_ROLE",
       message: "Viewer role cannot mutate project",
     });

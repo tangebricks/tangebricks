@@ -47,6 +47,7 @@ import { entityMigrations } from "./entity-migrations.ts";
 import { stateInAccount } from "./other-account.ts";
 import { recordedTimedJobs, timedJobsPlan } from "./timed-jobs.ts";
 import type { TimedJobsPlan } from "./timed-jobs.ts";
+import { readHeadState } from "../head-state.ts";
 import { isDeployFallbackToken } from "./fallback-token.ts";
 import { usableBuild } from "./outdated-build.ts";
 import { promotedRevision } from "./promoted-revision.ts";
@@ -204,8 +205,7 @@ export async function buildEnvironmentPlanContext(
   }
 
   const stub = getBlueprintStub(env, project);
-  const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-  const head = (await stateRes.json()) as ProjectStatePayload;
+  const head = await readHeadState(stub, project);
   const shipped = params.promoted ? await promotedRevision(db, stub, project, params.promoted, head) : { ok: true as const, current: head };
   if (!shipped.ok) return shipped;
   const { current } = shipped;

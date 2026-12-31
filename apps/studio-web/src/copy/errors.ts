@@ -349,6 +349,10 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     sentence: "This sandbox was already moved to your Cloudflare account.",
     fix: "Deploy from the Deploys page, or start a new sandbox first.",
   },
+  SANDBOX_OLDER_THAN_MOVED: {
+    sentence: "This sandbox is older than the one that moved last.",
+    fix: "Load the page again and look at what it runs, then move it.",
+  },
   SANDBOX_ID_IN_USE: { sentence: "That sandbox is already in use.", fix: "Try again; Studio picks a new one." },
   SANDBOX_ID_REQUIRED: BAD_REQUEST,
   SANDBOX_ID_RESERVED: { sentence: "That sandbox name is kept for the project's test data.", fix: "Leave the name empty and Studio picks one." },

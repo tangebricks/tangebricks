@@ -222,6 +222,34 @@ describe("which sandbox moves", () => {
     expect((await p.recorded("preview")).buildHash).toBe(live);
   });
 
+  it("an older one is moved over what was moved last only when the request says what it runs", async () => {
+    const p = await startProject("move-older");
+    const older = await run(p, { sandboxId: `a-${p.project}`.slice(0, 60) });
+    await p.edit({ type: "add_workflow", workflow: cronWorkflow("wf-newer", "0 6 * * *") });
+    await run(p, { sandboxId: `b-${p.project}`.slice(0, 60) });
+    expect((await move(p)).status).toBe(200);
+    const live = await p.recorded("preview");
+    for (const as of [undefined, await agentOf(p)]) {
+      const again = await move(p, {}, as);
+      expect([again.status, again.body.error?.code], JSON.stringify(again.body).slice(0, 300)).toEqual([409, "SANDBOX_OLDER_THAN_MOVED"]);
+    }
+    expect(await count(p, "studio_approval_requests")).toBe(0);
+    expect((await p.recorded("preview")).buildHash).toBe(live.buildHash);
+    expect((await move(p, { shown: { buildHash: older.buildHash } })).status).toBe(200);
+  });
+
+  it("an older one that was deployed again since the last move needs no such word", async () => {
+    const p = await startProject("move-older-again");
+    const sandboxId = `a-${p.project}`.slice(0, 60);
+    await run(p, { sandboxId });
+    await run(p, { sandboxId: `b-${p.project}`.slice(0, 60) });
+    expect((await move(p)).status).toBe(200);
+    await p.edit({ type: "add_workflow", workflow: cronWorkflow("wf-newer", "0 6 * * *") });
+    await run(p, { sandboxId });
+    const moved = await move(p);
+    expect(moved.status, JSON.stringify(moved.body).slice(0, 300)).toBe(200);
+  });
+
   it("the newest is the one made last, and a sandbox that is made again counts from then", async () => {
     const p = await startProject("newest");
     const first = `a-${p.project}`.slice(0, 60);

@@ -3,7 +3,7 @@ import type { D1Like } from "@tangebricks/sdk";
 import { isLivePaymentCredential } from "../../../packages/deploy/src/target.ts";
 
 /** Every text in a credential, field names included, each checked by itself: a key is recognised by how its own text begins. */
-function textsIn(value: unknown): string[] {
+export function textsIn(value: unknown): string[] {
   if (typeof value === "string") return [value];
   return typeof value === "object" && value !== null ? Object.entries(value).flatMap(([field, inner]) => [field, ...textsIn(inner)]) : [];
 }

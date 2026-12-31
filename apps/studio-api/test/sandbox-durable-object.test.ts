@@ -880,6 +880,24 @@ describe("Story 14.15: a sandbox ends when Studio says it does", () => {
     expect(await s.platform.getSandbox(s.sandboxId)).not.toBeNull();
   });
 
+  it("the same build again sets a changed or new secret, and nothing when none is (story 14.15)", async () => {
+    const { token, orgId, project, headers } = await studioProjectReadyToDeploy(isolateOne, DO_ENV);
+    const deploy = async (secrets?: Record<string, string>) => {
+      const res = await call(isolateOne, `/api/projects/${project}/sandbox/deploy`, { token, headers, body: { orgId, ...(secrets ? { secrets } : {}) } });
+      expect(res.status, res.text).toBe(200);
+      return res.body;
+    };
+    const { sandboxId } = await deploy({ OPENAI_API_KEY: "value-one" });
+    // The stored secrets are the same names, so nothing is set again.
+    expect((await deploy()).deployment).toMatchObject({ action: "noop", changes: 0 });
+    expect((await deploy({ OPENAI_API_KEY: "value-two" })).deployment).toMatchObject({ action: "update", changes: 1 });
+    const held = await runInDurableObject(
+      stubOf(project, sandboxId),
+      (instance) => platformInside(instance).getWorker("px-sandboxes", sandboxId)?.secrets.OPENAI_API_KEY,
+    );
+    expect(held).toBe("value-two");
+  });
+
   it("nothing but a finished deploy moves the end its page shows, and the sandbox is never gone before it", async () => {
     const s = await deployed();
     await s.made(3 * DAY);

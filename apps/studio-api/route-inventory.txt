@@ -1384,8 +1384,7 @@ POST /api/projects/:project/sandbox/deploy
     refuses authz.status if !authz.ok
     guard claimSandboxDeploy(c.env, c.req.raw, claimed) -> exits if !claim.ok with claim.status
     refuses claim.status if !claim.ok
-    refuses 403 if check.blocked
-    refuses 403 if check.blocked
+    refuses 403 if !given.ok
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "sandbox_deploy", env: "preview", target: sandboxId, blueprintRev: current.revision, planFingerprint: await sha256Hex(JSON.stringify({ buildHash, codeHash, graphHash, sandboxId, dispatchNamespace, secrets: sandboxSecretsDigest, expiresAt: callerExpiresAt ?? null, now: callerNow ?? null})), summary: { revision: current.revision, buildHash, sandboxId, secretNames: Object.keys(bodyData?.secrets ?? {}).sort(), expiresAt: callerExpiresAt ?? `default (${Math.round(SANDBOX_TTL_MS / 3600000)} h after the deploy)`, ...(callerNow !== undefined ? { clock: String(callerNow) } : {})}}, bodyData?.approvalId) -> exits if sandboxGate with its own answer
     guard guardSandboxUpload({ env: c.env, project, orgId: authz.orgId, userId: resolved.caller.userId, target: sandboxTarget, platform: sandboxPlatform }, (step) => reporter.provisionerStepStarted(step)) -> no exit found on its result
     calls applyPreviewDataSchema [when liveProvisionedSandbox]
@@ -1420,7 +1419,7 @@ POST /api/projects/:project/environments/:envName/check-drift
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
-    guard authorizeProjectAccess(db, resolved.caller, project, bodyData?.simulateOutOfBand ? "mutate" : "read", bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
+    guard authorizeProjectAccess(db, resolved.caller, project, bodyData?.simulateOutOfBand ? "mutate" : "read", namedOrg ?? c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     guard simulationHookRefusal(c.env, rawBody) -> exits if hookRefused with 400
     calls seesPrivateDetails
@@ -1928,8 +1927,8 @@ generateApprovedDeploySecrets
     calls buildEnvironmentPlanContext
     calls asShown
 guardSandboxUpload
-    body c2ea1154
-    calls orgStoppedSql [when step.stepName === "worker_bundle"]
+    body 150d0ac3
+    calls orgStoppedSql [when step.stepName === "worker_bundle" || step.stepName === "worker_secrets"]
 handleApprovalDecision
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with { status: 401 }
     refuses { status: 401 } if !resolved.ok
@@ -2058,11 +2057,11 @@ handleStudioMcp
     calls recordStudioAuditLog [when method === "tools/call" && targetProject !== undefined && !authz.ok && mode !== "read"]
     test caller.kind === "mcp_token" -> exits if tool === revertToRevisionTool && caller.kind === "mcp_token" && targetProject !== undefined && authzOrgId !== null with its own answer [when method === "tools/call"]
     guard requireApproval(c.env.STUDIO_DB, caller, { orgId: authzOrgId, projectId: targetProject, action: "revert", target: String(revertArgs.targetRevision), ...revertBinding}, revertArgs.approvalId, { inbox: inboxTargetOf(c) }) -> exits if !gate.ok with its own answer [when method === "tools/call" && tool === revertToRevisionTool && caller.kind === "mcp_token" && targetProject !== undefined && authzOrgId !== null]
+    calls recordStudioAuditLog
     test caller.kind !== "session" -> no exit found on its result [when method === "tools/call"]
     calls releaseApproval [when method === "tools/call" && mcpRevertLease]
-    refuses { status: 403 } if error instanceof ProjectOutOfScopeError [when method === "tools/call"]
+    refuses { status: 403 } if outOfScope [when method === "tools/call"]
     calls releaseApproval [when method === "tools/call" && mcpRevertLease && toolResult.isError]
-    calls recordStudioAuditLog
 handleUpdateProjectRetentionSettings
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok

@@ -14,6 +14,7 @@ import { lastDeployOf } from "../deploy/environment-claim.ts";
 import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
 import type { DeployContext } from "../deploy/context.ts";
 import { accountPlanProbeCache } from "../deploy/account-plan-cache.ts";
+import { readHeadState } from "../head-state.ts";
 import { AcknowledgeUpgradesSchema, readDeployBody } from "../deploy/request-schemas.ts";
 import { deployedLockHistory, deployedLockOf, deployedLockUnreadable } from "../deploy/deployed-locks.ts";
 import type { PersistedDeployedState } from "../deploy/deployed-state.ts";
@@ -118,6 +119,7 @@ export function createEnvironmentRoutes(deployContext: DeployContext) {
       return c.json({ error: authz.error }, authz.status);
     }
 
+    const current = await readHeadState(getBlueprintStub(c.env, project), project);
     const saved = await readEnvironmentsAndRepair(db, project, authz.orgId);
     let { environments } = saved;
     const tokens = await listOrgDeployTokens(db, authz.orgId);
@@ -133,9 +135,6 @@ export function createEnvironmentRoutes(deployContext: DeployContext) {
       });
     }
 
-    const stub = getBlueprintStub(c.env, project);
-    const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-    const current = (await stateRes.json()) as ProjectStatePayload;
     const currentHashes = await computeCurrentBlueprintArtifactHashes(db, project, current, deployContext);
 
     const enrichedEnvironments = [];

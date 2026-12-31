@@ -135,11 +135,26 @@ interface SandboxApplyRun {
   beginStep: ReturnType<typeof timeSteps>["beginStep"];
 }
 
-/** No changes: one skipped step, and nothing written. */
+/** Sets the secrets the sandbox lacks or holds another value of. A Durable Object does not tell a value, so that one is set again. */
+async function setChangedSecrets(run: SandboxApplyRun, asSteps = false): Promise<number> {
+  const { platform, input, target, scriptName, existingRecord, appliedActions, beginStep } = run;
+  const changed = Object.entries(input.secrets ?? {}).filter(([name, value]) => existingRecord?.secrets[name] !== value);
+  for (const [name, value] of changed) {
+    const finish = asSteps ? await beginStep("worker_secrets", "secret", name) : null;
+    await platform.putSecret(target.dispatchNamespace, target.sandboxId, name, value);
+    const summary = `Bound secret ${name} on sandbox ${scriptName}`;
+    appliedActions.push({ kind: "secret", name, action: "update", summary });
+    await finish?.("update", "succeeded", summary);
+  }
+  return changed.length;
+}
+
+/** The same build: one skipped step, and nothing written but secrets that are new or changed. */
 async function applyNoChanges(run: SandboxApplyRun, existingRecord: SandboxWorkerRecord): Promise<ProvisionerApplyResult> {
   const { input, target, scriptName, databaseName, nextCodeHash, nextGraphHash, previewUrl, steps, beginStep } = run;
   const finishNoop = await beginStep("d1_database", "d1_database", databaseName);
   await finishNoop("noop", "skipped", `No changes — sandbox ${target.sandboxId} already at build ${input.buildHash.slice(0, 12)}`);
+  const changes = await setChangedSecrets(run, true);
   return {
     target,
     deployId: input.deployId ?? "dep_sandbox_apply",
@@ -152,13 +167,13 @@ async function applyNoChanges(run: SandboxApplyRun, existingRecord: SandboxWorke
     buildHash: input.buildHash,
     codeHash: nextCodeHash,
     graphHash: nextGraphHash,
-    action: "noop",
-    noChanges: true,
-    changes: 0,
+    action: changes > 0 ? "update" : "noop",
+    noChanges: changes === 0,
+    changes,
     liveWithoutRedeploy: false,
     rebuiltWorker: false,
-    mutatingCallCount: 0,
-    appliedActions: [],
+    mutatingCallCount: changes,
+    appliedActions: run.appliedActions,
     steps,
     bindings: {
       DB: databaseName,
@@ -205,6 +220,7 @@ async function hotApplyGraphs(run: SandboxApplyRun, existingRecord: SandboxWorke
   await platform.updateWorkerHashes(target.dispatchNamespace, target.sandboxId, { buildHash: input.buildHash, graphHash: nextGraphHash });
 
   await finishHotApply("hot_apply_graphs", "succeeded", `Live without redeploy — updated workflow graphs (${nextGraphHash.slice(0, 8)}) in ${databaseName}`);
+  await setChangedSecrets(run, true);
 
   return {
     target,
@@ -370,18 +386,7 @@ async function applyInFull(run: SandboxApplyRun): Promise<ProvisionerApplyResult
     await platform.putScheduleRows(target.sandboxId, scheduleObjs);
   }
 
-  const existingSecrets = new Set(Object.keys(existingRecord?.secrets ?? {}));
-  for (const [secName, secVal] of Object.entries(input.secrets ?? {})) {
-    if (!existingSecrets.has(secName)) {
-      await platform.putSecret(target.dispatchNamespace, target.sandboxId, secName, secVal);
-      appliedActions.push({
-        kind: "secret",
-        name: secName,
-        action: "update",
-        summary: `Bound secret ${secName} on sandbox ${scriptName}`,
-      });
-    }
-  }
+  await setChangedSecrets(run);
 
   return {
     target,
