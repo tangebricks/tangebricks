@@ -12,10 +12,10 @@ const LARGE_MAX_MIB = 32;
 /**
  * The routes that take more: a project's file, changes and suggestions (up to 1 MiB of assets and imported APIs, longer as
  * JSON), also through MCP; an uploaded API description (2 MiB); a test, run or pin of a step, which carries what the steps
- * before it gave; rows for a table (1,000,000 characters); and the access list for a restore, which grows with the Studio.
+ * before it gave; a plan or deploy, which carries the SQL of custom migrations; rows for a table (1,000,000 characters); and the access list for a restore, which grows with the Studio.
  */
 const LARGE_BODIES =
-  /^\/(?:api\/projects\/[^/]+\/(?:import|ops|proposals|integrations\/import\/(?:preview|proposal)|workflows\/[^/]+\/(?:runs?|nodes\/[^/]+\/(?:test-step|pin))|runs\/[^/]+\/rerun|environments\/[^/]+\/data\/seed)|(?:api\/)?mcp|api\/admin\/restore\/end-access)$/;
+  /^\/(?:api\/projects\/[^/]+\/(?:import|ops|proposals|integrations\/import\/(?:preview|proposal)|workflows\/[^/]+\/(?:runs?|nodes\/[^/]+\/(?:test-step|pin))|runs\/[^/]+\/rerun|environments\/[^/]+\/(?:data\/seed|plan|deploy|promote))|(?:api\/)?mcp|api\/admin\/restore\/end-access)$/;
 
 /** The whole body, or why not. `more` is asked once, when the body goes on after the usual size. */
 async function readWhole(

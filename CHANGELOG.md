@@ -226,7 +226,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   app gets this with `upgrade`, which rewrites `src/privacy.generated.ts`.
 - **Studio takes requests of up to 1 MiB.** Up to 32 MiB is read, for a known sign-in or agent token, where a request can be that
   long: importing a project or an API, changes and suggestions, the MCP endpoint, running or testing a workflow, pinning an output,
-  filling a table, and the access list for a restore.
+  a deploy with migrations of your own, filling a table, and the access list for a restore.
 - **Taking over a database works after a table was removed in Studio.** `adopt-database` of an ejected app no longer refuses when
   the migrations that ran explain the table that is still in the database, or that it is gone. It leaves the table and its rows
   as they are, and names it.

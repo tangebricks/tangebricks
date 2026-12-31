@@ -626,6 +626,9 @@ describe("a request with a large body", () => {
       `${steps}/nodes/n/test-step`,
       `${steps}/nodes/n/pin`,
       `/api/projects/${projectId}/environments/preview/data/seed`,
+      `/api/projects/${projectId}/environments/preview/plan`,
+      `/api/projects/${projectId}/environments/preview/deploy`,
+      `/api/projects/${projectId}/environments/preview/promote`,
     ]) {
       const answer = await upload(3, { cookie, "content-type": "application/json", "x-org-id": org }, path);
       expect([answer.sent, answer.code === "REQUEST_TOO_LARGE"], path).toEqual([3, false]);
