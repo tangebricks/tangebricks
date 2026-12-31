@@ -40,7 +40,7 @@ function SignInRoute() {
   }, [error, user, redirect, why, router]);
 
   const onGitHub = async () => {
-    await router.navigate({ href: await startGitHubSignIn(router.origin, redirect) });
+    await router.navigate({ href: await startGitHubSignIn(router.origin, redirect, why) });
   };
 
   if (!authChecked || user) return null;

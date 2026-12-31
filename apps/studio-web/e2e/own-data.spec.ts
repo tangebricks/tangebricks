@@ -201,7 +201,7 @@ test("without a password a new sign-in is the proof", async ({ page }) => {
   later(11);
   await page.reload();
   await page.getByTestId("delete-sign-in").getByRole("button").click();
-  await expect(page.getByTestId("session-ended")).toContainText("Nothing is deleted yet.");
+  await expect(page.getByTestId("session-ended")).toContainText("This page deleted nothing.");
   Date.now = realNow;
   await page.getByTestId("auth-github-button").click();
   await expect(page).toHaveURL(/\/account\?go=delete$/);
@@ -236,4 +236,80 @@ test("a lost answer: the page looks before it says anything", async ({ page }) =
   await fillDelete(page, person.email, PASSWORD);
   await page.getByTestId("delete-submit").click();
   await expect(page.getByTestId("account-deleted")).toContainText("Your account is most likely deleted.", { timeout: 20_000 });
+});
+
+test("a session that had ended, or belongs to somebody else now, deletes nothing and says so", async ({ page }) => {
+  const shown = await signUp(page, "shown");
+  await page.goto("/account");
+  await expect(page.getByTestId("delete-alone")).toBeVisible();
+  // In another tab they signed out and in as somebody else.
+  await page.request.post("/api/auth/sign-out", { data: {} });
+  const now = await signUp(page, "now");
+  await fillDelete(page, shown.email, PASSWORD);
+  await page.getByTestId("delete-submit").click();
+  await expect(page.getByTestId("delete-refused")).toContainText("signed in to another account now");
+  expect((await page.request.get("/api/auth/me")).status()).toBe(200);
+
+  await page.reload();
+  await expect(page.getByTestId("account-page")).toContainText(now.email);
+  await page.request.post("/api/auth/sign-out", { data: {} });
+  await fillDelete(page, now.email, PASSWORD);
+  await page.getByTestId("delete-submit").click();
+  await expect(page.getByTestId("auth-screen")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("account-deleted")).toHaveCount(0);
+  await signIn(page, now.email);
+  await expect(page.getByTestId("account-page")).toContainText(now.email);
+});
+
+test("a tab with a refused try shows what another tab did since", async ({ page, context }) => {
+  const person = await signUp(page, "twice");
+  const org = await organization(page, "Twice");
+  const other = await context.newPage();
+  await other.route(`**/api/orgs/${org.id}`, (route) => route.fulfill({ status: 409, json: { error: { code: "ORG_DEPLOY_RUNNING", message: "running" } } }));
+  await other.goto(`/o/${org.id}/settings`);
+  await fillDelete(other, "Twice");
+  await other.getByTestId("delete-submit").click();
+  await expect(other.getByTestId("delete-refused")).toContainText("deploy or rollback");
+  await page.goto(`/o/${org.id}/settings`);
+  await fillDelete(page, "Twice");
+  await page.getByTestId("delete-submit").click();
+  await expect(page.getByTestId("organization-deleted")).toBeVisible();
+  await expect(other.getByTestId("organization-gone")).toBeVisible();
+  await expect(other.getByTestId("settings-members")).toHaveCount(0);
+
+  await other.goto("/account");
+  await fillDelete(other, person.email, "not the password");
+  await other.getByTestId("delete-submit").click();
+  await expect(other.getByTestId("delete-refused")).toBeVisible();
+  await page.goto("/account");
+  await fillDelete(page, person.email, PASSWORD);
+  await page.getByTestId("delete-submit").click();
+  await expect(page.getByTestId("account-deleted")).toBeVisible();
+  await expect(other.getByTestId("account-deleted")).toContainText("It was deleted from another tab.");
+  await expect(other.locator("body")).not.toContainText(person.email);
+});
+
+test("what is not finished can be finished, and a failure on the way is said", async ({ page }) => {
+  await signUp(page, "slow");
+  const org = await organization(page, "Slow team");
+  const kept = [{ project: org.project, envName: "production", accountName: "My account" }];
+  const answers = [
+    { status: 202, json: { ok: true, finished: false, pendingPurges: ["a", "b"], environmentsKept: kept, cloudflareNotConfirmed: 1 } },
+    { status: 202, json: { ok: true, finished: false, pendingPurges: ["a", "b"] } },
+    { status: 500, json: { error: { code: "INTERNAL" } } },
+    { status: 200, json: { ok: true, finished: true, pendingPurges: [] } },
+  ];
+  await page.route(`**/api/orgs/${org.id}`, (route) => route.fulfill(answers.shift()!));
+  await page.goto(`/o/${org.id}/settings`);
+  await fillDelete(page, "Slow team");
+  await page.getByTestId("delete-submit").click();
+  const page202 = page.getByTestId("organization-deleted");
+  await expect(page202).toContainText("the contents of 2 projects must still be removed");
+  await expect(page.getByTestId("kept-environments")).toContainText(`${org.project}, production, on My account`);
+  await expect(page.getByTestId("not-confirmed")).toBeVisible();
+  await page.getByTestId("delete-finish").click();
+  await expect(page.getByTestId("finish-failed")).toBeFocused();
+  await page.getByTestId("delete-finish").click();
+  await expect(page202).toContainText("Slow team is deleted.");
+  await expect(page.getByTestId("kept-environments")).toBeVisible();
 });

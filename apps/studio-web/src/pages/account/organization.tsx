@@ -18,7 +18,7 @@ import { Link } from "../../ui/link.tsx";
 import { NotFoundPage } from "../not-found/index.tsx";
 import { MembersSection } from "../settings/index.tsx";
 import { DownloadSection } from "./download.tsx";
-import { Lines, OwnFrame, OwnSection, Said, useFocusWhen } from "./frame.tsx";
+import { Lines, OwnFrame, OwnSection, Said, useFocusWhen, useStayWhile } from "./frame.tsx";
 import { useSignInAgain } from "./index.tsx";
 import { LeftAtCloudflare, NotDone } from "./outcome.tsx";
 
@@ -43,6 +43,7 @@ export function OrganizationPage({ orgId, go }: { orgId: string; go?: "download"
   }, [org, active, orgId]);
   useEffect(() => () => setLeaving(null), []);
 
+  const titleRef = useFocusWhen<HTMLHeadingElement>(go === undefined && Boolean(org) && active);
   const outcome = leaving?.outcome;
   if (outcome?.kind === "deleted") return <OrganizationDeleted orgId={orgId} name={leaving!.name} answer={outcome.answer} working={leaving!.step !== "over"} />;
   if (outcome?.kind === "not-theirs") return <NotTheirs />;
@@ -50,9 +51,9 @@ export function OrganizationPage({ orgId, go }: { orgId: string; go?: "download"
   if (org && !active) return null;
   const owner = shown.role === "owner";
   return (
-    <OwnFrame title={COPY.title(shown.name)} description={COPY.description} testId="organization-page">
+    <OwnFrame title={COPY.title(shown.name)} description={COPY.description} titleRef={titleRef} testId="organization-page">
       <OwnSection id="members" heading={COPY.membersHeading}>
-        <MembersSection />
+        {org ? <MembersSection /> : null}
       </OwnSection>
       {owner ? <OwnerSections org={shown} {...(go ? { go } : {})} /> : <AskAnOwner orgId={orgId} />}
     </OwnFrame>
@@ -75,6 +76,8 @@ export function AskAnOwner({ orgId }: { orgId: string }) {
   );
 }
 
+const plain = (name: string) => name.trim().replace(/\s+/g, " ");
+
 function OwnerSections({ org, go }: { org: StudioOrg; go?: "download" | "delete" }) {
   const queryClient = useQueryClient();
   const signInAgain = useSignInAgain(`/o/${encodeURIComponent(org.id)}/settings?go=download`, "download");
@@ -84,13 +87,16 @@ function OwnerSections({ org, go }: { org: StudioOrg; go?: "download" | "delete"
   const [typed, setTyped] = useState("");
   const sending = useRef(false);
   const working = leaving !== null && leaving.step !== "over";
+  useStayWhile(working);
   const outcome = leaving?.outcome ?? null;
-  const problem = typed.trim() === "" ? COPY.typeFirst : typed.trim() === org.name.trim() ? null : COPY.mismatch;
+  // Shown and compared with single spaces; a name of nothing but spaces is confirmed by the id.
+  const name = plain(org.name) || org.id;
+  const problem = plain(typed) === "" ? COPY.typeFirst : plain(typed) === name ? null : COPY.mismatch;
 
-  const run = (work: (onLost: () => void) => Promise<Outcome>) => {
+  const run = (work: (onLost: () => void) => Promise<Outcome>, checking = false) => {
     if (sending.current) return;
     sending.current = true;
-    setLeaving({ id: org.id, name: org.name, step: "sending", outcome: null });
+    setLeaving({ id: org.id, name: org.name, step: checking ? "checking" : "sending", outcome: checking ? outcome : null });
     void work(() => changeLeaving(org.id, { step: "checking" }))
       .then(async (found) => {
         changeLeaving(org.id, { step: "over", outcome: found });
@@ -106,7 +112,7 @@ function OwnerSections({ org, go }: { org: StudioOrg; go?: "download" | "delete"
   };
   const refusal: Record<string, string> = {
     ORG_DEPLOY_RUNNING: COPY.deployRunning,
-    ORG_SUSPENDED: COPY.suspended,
+    ORGANIZATION_SUSPENDED: COPY.suspended,
     FORBIDDEN_ROLE: COPY.notOwner,
   };
 
@@ -130,11 +136,11 @@ function OwnerSections({ org, go }: { org: StudioOrg; go?: "download" | "delete"
           </Said>
         ) : null}
         {outcome?.kind === "still-there" || outcome?.kind === "unknown" ? (
-          <NotDone unknown={outcome.kind === "unknown"} checking={working} onCheck={() => run(() => whetherOrganizationIsGone(org.id))} />
+          <NotDone on={outcome} unknown={outcome.kind === "unknown"} checking={working} onCheck={() => run(() => whetherOrganizationIsGone(org.id), true)} />
         ) : null}
         {outcome?.kind === "unknown" ? null : (
           <form data-testid="delete-form" className="flex min-w-0 flex-col gap-4" onSubmit={onSubmit} noValidate>
-            <Field label={COPY.confirmLabel(org.name)} helper={COPY.confirmHelper}>
+            <Field label={COPY.confirmLabel(name)} helper={COPY.confirmHelper}>
               <Input data-testid="delete-confirm" value={typed} autoComplete="off" spellCheck={false} onChange={(e) => setTyped(e.target.value)} />
             </Field>
             <div className="flex min-w-0 justify-end">
@@ -163,10 +169,16 @@ function OwnerSections({ org, go }: { org: StudioOrg; go?: "download" | "delete"
 function OrganizationDeleted({ orgId, name, answer, working }: { orgId: string; name: string; answer: DeletionAnswer; working: boolean }) {
   const titleRef = useFocusWhen<HTMLHeadingElement>(answer);
   const others = answer.membersWithoutAccess ?? 0;
+  const [failed, setFailed] = useState(0);
+  useStayWhile(working);
   const goOn = () => {
     if (working) return;
+    setFailed(0);
     changeLeaving(orgId, { step: "sending" });
-    void finishOrganization(orgId, answer).then((next) => changeLeaving(orgId, { step: "over", outcome: { kind: "deleted", answer: { ...next } } }));
+    void finishOrganization(orgId, answer).then((next) => {
+      changeLeaving(orgId, { step: "over", ...(next.failed ? {} : { outcome: { kind: "deleted", answer: { ...next.answer } } }) });
+      if (next.failed) setFailed((n) => n + 1);
+    });
   };
   return (
     <OwnFrame title={answer.finished ? COPY.doneTitle(name) : COPY.unfinishedTitle(name)} titleRef={titleRef} testId="organization-deleted">
@@ -175,6 +187,13 @@ function OrganizationDeleted({ orgId, name, answer, working }: { orgId: string; 
         {others > 0 ? <p className="type-body text-text-secondary">{COPY.others(others)}</p> : null}
         <LeftAtCloudflare answer={answer} />
       </div>
+      {failed ? (
+        <Said on={failed} testId="finish-failed">
+          <Callout variant="danger" title={COPY.finishFailedTitle}>
+            {COPY.finishFailed}
+          </Callout>
+        </Said>
+      ) : null}
       {answer.finished ? null : (
         <div>
           <Button data-testid="delete-finish" variant="primary" loading={working} onClick={goOn}>

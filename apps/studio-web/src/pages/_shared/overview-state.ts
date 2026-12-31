@@ -319,6 +319,16 @@ export function choseStartEmpty(project: string): boolean {
   return startEmptyProjects().includes(project);
 }
 
+/** The project is deleted (story 16.8). */
+export function forgetStartEmpty(project: string): void {
+  try {
+    const projects = startEmptyProjects();
+    if (projects.includes(project)) globalThis.sessionStorage?.setItem(START_EMPTY_KEY, JSON.stringify(projects.filter((p) => p !== project)));
+  } catch {
+    // Nothing is kept in a browser without storage.
+  }
+}
+
 /** Remembers "Start empty" for this project for the rest of the session. Without storage, the page's state holds it. */
 export function rememberStartEmpty(project: string): void {
   try {

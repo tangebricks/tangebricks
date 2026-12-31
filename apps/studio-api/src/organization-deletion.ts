@@ -262,6 +262,7 @@ async function finish(deletion: OrganizationDeletion, more: Record<string, unkno
     ...(notConfirmed > 0 ? { cloudflareNotConfirmed: notConfirmed } : {}),
     deletedProjects: round?.deleted ?? [],
     ...(round ? { pendingPurges: round.left } : {}),
+    ...(round?.answering ? { previewsMayAnswer: round.answering } : {}),
   };
   if (!round || round.left.length > 0 || !signIns || signIns.left > 0) {
     const what =

@@ -1,6 +1,8 @@
 import type { ReactNode, Ref } from "react";
+import { useBlocker } from "@tanstack/react-router";
 import { useLayoutEffect, useRef } from "react";
 import { ACCOUNT_COPY } from "../../copy/account.ts";
+import { useLeaving } from "../../shell/deleted.ts";
 import { Link } from "../../ui/link.tsx";
 import { PageHeader } from "../../ui/page-header.tsx";
 import { Toaster } from "../../ui/toast.tsx";
@@ -61,6 +63,11 @@ export function Lines({ title, lines }: { title: string; lines: readonly string[
       </ul>
     </div>
   );
+}
+
+/** Keeps the person on the page until the answer is there: it is shown nowhere else. Asks the store, which is ahead of the render. */
+export function useStayWhile(working: boolean): void {
+  useBlocker({ shouldBlockFn: () => (useLeaving.getState().leaving?.step ?? "over") !== "over", enableBeforeUnload: working, disabled: !working });
 }
 
 /** Focus goes to what has just appeared, so that a keyboard and a screen reader are where the news is. */

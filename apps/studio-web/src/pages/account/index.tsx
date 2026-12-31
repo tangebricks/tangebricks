@@ -19,7 +19,7 @@ import { Input } from "../../ui/input.tsx";
 import { Link } from "../../ui/link.tsx";
 import { toast } from "../../ui/toast.tsx";
 import { DownloadSection } from "./download.tsx";
-import { Lines, OwnFrame, OwnSection, Said, useFocusWhen } from "./frame.tsx";
+import { Lines, OwnFrame, OwnSection, Said, useFocusWhen, useStayWhile } from "./frame.tsx";
 import { LeftAtCloudflare, NotDone } from "./outcome.tsx";
 
 // Story 16.8: the person's own account: who they are, their organizations, their data as a file, and the end of the account.
@@ -51,6 +51,7 @@ export function AccountPage({ go }: { go?: "download" | "delete" }) {
   const router = useRouter();
   const downloadRef = useFocusWhen<HTMLHeadingElement>(go === "download");
   const deleteRef = useFocusWhen<HTMLHeadingElement>(go === "delete");
+  const titleRef = useFocusWhen<HTMLHeadingElement>(go === undefined);
   // The person stays on the page while their session ends under it.
   const [person, setPerson] = useState<StudioUser | null>(user);
   useLayoutEffect(() => {
@@ -66,7 +67,7 @@ export function AccountPage({ go }: { go?: "download" | "delete" }) {
     return <AccountDeleted answer={over.kind === "deleted" ? over.answer : null} certain={over.kind === "deleted" || mine.heard === true} />;
 
   return (
-    <OwnFrame title={ACCOUNT_COPY.title} testId="account-page">
+    <OwnFrame title={ACCOUNT_COPY.title} titleRef={titleRef} testId="account-page">
       <OwnSection id="who" heading={ACCOUNT_COPY.who.heading}>
         <dl className="flex min-w-0 flex-col gap-2 type-body">
           <dt className="type-label text-text-secondary">{ACCOUNT_COPY.who.name}</dt>
@@ -88,7 +89,7 @@ export function AccountPage({ go }: { go?: "download" | "delete" }) {
               </li>
             ))}
             {(person.suspendedOrgs ?? []).map((org) => (
-              <li key={org.name} className="flex min-w-0 flex-col">
+              <li key={org.id} className="flex min-w-0 flex-col">
                 <span>{org.name}</span>
                 <span className="type-caption text-text-secondary">{ACCOUNT_COPY.organizations.suspended}</span>
               </li>
@@ -117,6 +118,7 @@ function DeleteAccountSection({
   downloadRef: React.RefObject<HTMLHeadingElement | null>;
 }) {
   const queryClient = useQueryClient();
+  const router = useRouter();
   const leaving = useLeaving((s) => (s.leaving?.id === person.id ? s.leaving : null));
   const facts = useQuery({ queryKey: ["me", person.id, "account"], queryFn: fetchAccountFacts, staleTime: 0, enabled: leaving === null });
   const signInAgain = useSignInAgain("/account?go=delete", "delete");
@@ -124,6 +126,7 @@ function DeleteAccountSection({
   const [password, setPassword] = useState("");
   const sending = useRef(false);
   const working = leaving !== null && leaving.step !== "over";
+  useStayWhile(working);
   const outcome = leaving?.outcome ?? null;
   const refused = outcome?.kind === "refused" ? outcome : null;
   const contact = facts.data?.contact ?? null;
@@ -132,15 +135,24 @@ function DeleteAccountSection({
   const typedRight = typed.trim().toLowerCase() === person.email.toLowerCase();
   const problem = typed.trim() === "" ? COPY.typeFirst : !typedRight ? COPY.mismatch : facts.data?.hasPassword && password === "" ? COPY.passwordFirst : null;
 
-  const run = (work: (onLost: () => void) => Promise<Outcome>) => {
+  const run = (work: (onLost: () => void) => Promise<Outcome>, checking = false) => {
     if (sending.current) return;
     sending.current = true;
-    setLeaving({ id: person.id, name: person.name, step: "sending", outcome: null });
+    setLeaving({ id: person.id, name: person.name, step: checking ? "checking" : "sending", outcome: checking ? outcome : null });
     void work(() => changeLeaving(person.id, { step: "checking" }))
-      .then(async (found) => {
+      .then(async (answered) => {
         setPassword("");
+        const signedOut = answered.kind === "refused" && answered.code === "UNAUTHORIZED";
+        // Another tab was faster.
+        const found: Outcome = signedOut && useLeaving.getState().leaving?.heard ? { kind: "signed-out" } : answered;
         // The words first: the page must not turn into the sign-in page when the session goes.
         changeLeaving(person.id, { step: "over", outcome: found });
+        if (found.kind === "refused" && signedOut) {
+          // The session had ended before, so nothing was deleted: sign in and come back.
+          useStudioStore.getState().signOut();
+          await router.navigate({ to: "/sign-in", search: { redirect: "/account?go=delete", why: "delete" }, replace: true });
+          return;
+        }
         if (found.kind === "deleted" || found.kind === "signed-out") await forgetPerson(queryClient, person.id);
       })
       .finally(() => {
@@ -159,6 +171,11 @@ function DeleteAccountSection({
       <Lines title={ACCOUNT_COPY.remove.goesTitle} lines={COPY.goes} />
       <Lines title={ACCOUNT_COPY.remove.staysTitle} lines={COPY.stays} />
       <Lines title={ACCOUNT_COPY.remove.runsTitle} lines={[ACCOUNT_COPY.remove.runs]} />
+      {facts.data && facts.data.onlyMemberOf.length > 0 ? (
+        <div data-testid="delete-alone">
+          <Lines title={COPY.alone(facts.data.onlyMemberOf.map((org) => org.name))} lines={facts.data.onlyMemberOf.map((org) => org.name)} />
+        </div>
+      ) : null}
       <Callout
         variant="warn"
         title={ACCOUNT_COPY.remove.downloadFirst}
@@ -172,14 +189,10 @@ function DeleteAccountSection({
       ) : null}
       {refused && !mustSignIn ? <Refusal refused={refused} contact={contact} /> : null}
       {outcome?.kind === "still-there" || outcome?.kind === "unknown" ? (
-        <NotDone unknown={outcome.kind === "unknown"} checking={working} onCheck={() => run(() => whetherPersonIsGone(person.id))} />
+        <NotDone on={outcome} unknown={outcome.kind === "unknown"} checking={working} onCheck={() => run(() => whetherPersonIsGone(person.id), true)} />
       ) : null}
       {mustSignIn ? (
-        <div data-testid="delete-sign-in">
-          <Callout variant="info" title={COPY.signInTitle} action={{ label: ACCOUNT_COPY.download.signInButton, onClick: signInAgain }}>
-            {COPY.signIn}
-          </Callout>
-        </div>
+        <SignInFirst refused={refused} onSignIn={signInAgain} />
       ) : facts.data && outcome?.kind !== "unknown" ? (
         <form data-testid="delete-form" className="flex min-w-0 flex-col gap-4" onSubmit={onSubmit} noValidate>
           <Field label={COPY.confirmLabel(person.email)} helper={COPY.confirmHelper}>
@@ -225,6 +238,23 @@ function DeleteAccountSection({
   );
 }
 
+/** Said aloud and focused when it is the answer to a try; just there when the page knew before. */
+function SignInFirst({ refused, onSignIn }: { refused: Outcome | null; onSignIn: () => void }) {
+  const callout = (
+    <Callout variant="info" title={COPY.signInTitle} action={{ label: ACCOUNT_COPY.download.signInButton, onClick: onSignIn }}>
+      {refused ? `${ACCOUNT_COPY.remove.failedTitle} ` : ""}
+      {COPY.signIn}
+    </Callout>
+  );
+  return refused ? (
+    <Said on={refused} testId="delete-sign-in">
+      {callout}
+    </Said>
+  ) : (
+    <div data-testid="delete-sign-in">{callout}</div>
+  );
+}
+
 function Refusal({ refused, contact }: { refused: Extract<Outcome, { kind: "refused" }>; contact: string | null }) {
   const words: Record<string, string> = {
     ACCOUNT_PASSWORD_WRONG: COPY.wrongPassword,
@@ -233,6 +263,7 @@ function Refusal({ refused, contact }: { refused: Extract<Outcome, { kind: "refu
     ACCOUNT_ORGANIZATION_SUSPENDED: COPY.suspended(contact),
     ACCOUNT_DEPLOY_RUNNING: COPY.deployRunning,
     ACCOUNT_CHANGED: COPY.changed,
+    ACCOUNT_OTHER: COPY.otherAccount,
     RATE_LIMITED: COPY.tooMany,
   };
   const { code, organizations } = refused;
@@ -245,7 +276,7 @@ function Refusal({ refused, contact }: { refused: Extract<Outcome, { kind: "refu
         <ul className="mt-3 flex min-w-0 list-disc flex-col gap-1 pl-5 type-body">
           {organizations.map((org) => (
             <li key={org.id}>
-              {code === "ACCOUNT_ORGANIZATION_SUSPENDED" ? (
+              {code === "ACCOUNT_ORGANIZATION_SUSPENDED" || org.suspended ? (
                 org.name
               ) : (
                 <Link to="/o/$org/settings" params={{ org: org.id }}>
@@ -253,6 +284,9 @@ function Refusal({ refused, contact }: { refused: Extract<Outcome, { kind: "refu
                 </Link>
               )}
               {org.otherMembers ? <span className="text-text-secondary">, {COPY.others(org.otherMembers)}</span> : null}
+              {code !== "ACCOUNT_ORGANIZATION_SUSPENDED" && org.suspended ? (
+                <span className="block text-text-secondary">{COPY.suspendedToo(contact)}</span>
+              ) : null}
             </li>
           ))}
         </ul>

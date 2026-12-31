@@ -8,6 +8,8 @@ export interface AccountFacts {
   justSignedIn: boolean;
   /** How to reach the people who run this Studio, when they set it. */
   contact: string | null;
+  /** These go with the account. */
+  onlyMemberOf: Named[];
 }
 
 export async function fetchAccountFacts(): Promise<AccountFacts> {
@@ -30,6 +32,7 @@ interface Named {
 }
 interface BlockingOrganization extends Named {
   otherMembers?: number;
+  suspended?: boolean;
 }
 
 export interface DeletionAnswer {
@@ -38,6 +41,7 @@ export interface DeletionAnswer {
   environmentsKept?: KeptEnvironment[];
   cloudflareNotConfirmed?: number;
   pendingPurges?: string[];
+  previewsMayAnswer?: number;
   membersWithoutAccess?: number;
   deletedOrganizations?: Named[];
   leftOrganizations?: Named[];
@@ -71,7 +75,8 @@ async function send(path: string, init: RequestInit): Promise<Sent> {
 /** The request may still be on its way when its answer is given up: look a few times before calling it not done. */
 const LOOK_AGAIN_MS = [0, 1500, 3500, 5000];
 
-async function lookUntil(gone: (me: Awaited<ReturnType<typeof fetchAuthMe>>) => boolean): Promise<"gone" | "there" | "unknown"> {
+async function lookUntil(gone: (me: Awaited<ReturnType<typeof fetchAuthMe>>) => boolean, times = 1): Promise<"gone" | "there" | "unknown"> {
+  let seen = 0;
   let last: "there" | "unknown" = "unknown";
   for (const wait of LOOK_AGAIN_MS) {
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
@@ -80,21 +85,28 @@ async function lookUntil(gone: (me: Awaited<ReturnType<typeof fetchAuthMe>>) => 
       last = "unknown";
       continue;
     }
-    if (gone(me)) return "gone";
+    if (gone(me)) {
+      seen += 1;
+      if (seen === times) return "gone";
+      continue;
+    }
+    seen = 0;
     last = "there";
   }
   return last;
 }
 
 export async function whetherPersonIsGone(personId: string): Promise<Outcome> {
-  const found = await lookUntil((me) => me.status === "signed-out" || (me.status === "signed-in" && me.user.id !== personId));
+  // Twice: the server also answers "signed out" when it could not read the session.
+  const found = await lookUntil((me) => me.status === "signed-out" || (me.status === "signed-in" && me.user.id !== personId), 2);
   return { kind: found === "gone" ? "signed-out" : found === "there" ? "still-there" : "unknown" };
 }
 
 export async function deleteAccount(personId: string, password: string | null, onLost: () => void): Promise<Outcome> {
-  const sent = await send("/api/me/delete", { method: "POST", body: JSON.stringify(password === null ? {} : { password }) });
+  const sent = await send("/api/me/delete", { method: "POST", body: JSON.stringify({ account: personId, ...(password === null ? {} : { password }) }) });
   if (sent?.ok) return { kind: "deleted", answer: sent.answer };
-  if (sent && sent.status < 500 && sent.status !== 401) return { kind: "refused", code: sent.code, organizations: sent.organizations };
+  // Also a 401: this request met no session, so it deleted nothing.
+  if (sent && sent.status < 500) return { kind: "refused", code: sent.code, organizations: sent.organizations };
   onLost();
   return whetherPersonIsGone(personId);
 }
@@ -127,18 +139,18 @@ export async function deleteOrganization(orgId: string, onLost: () => void): Pro
     if (found.kind !== "deleted") return found;
     answer = found.answer;
   }
-  return { kind: "deleted", answer: await finishOrganization(orgId, answer) };
+  return { kind: "deleted", answer: (await finishOrganization(orgId, answer)).answer };
 }
 
 /** What the first answer listed stays; how much is left comes from the last one. */
-export async function finishOrganization(orgId: string, sofar: DeletionAnswer): Promise<DeletionAnswer> {
+export async function finishOrganization(orgId: string, sofar: DeletionAnswer): Promise<{ answer: DeletionAnswer; failed: boolean }> {
   let answer = sofar;
   while (!answer.finished) {
     const next = await deleteOnce(orgId);
-    if (!next?.ok) return answer;
+    if (!next?.ok) return { answer, failed: true };
     const before = answer.pendingPurges?.length ?? Infinity;
     answer = { ...answer, ...next.answer };
-    if ((answer.pendingPurges?.length ?? Infinity) >= before) return answer;
+    if ((answer.pendingPurges?.length ?? Infinity) >= before) return { answer, failed: false };
   }
-  return answer;
+  return { answer, failed: false };
 }

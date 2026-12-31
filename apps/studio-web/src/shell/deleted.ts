@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { fetchAuthMe } from "../api.ts";
 import type { Outcome } from "../data/account.ts";
 import { forgetPushOf, releasePushOnSignOut } from "../notifications/push-subscribe.ts";
+import { forgetStartEmpty } from "../pages/_shared/overview-state.ts";
 import { useStudioStore } from "../store.ts";
 import { forgetSessionExpiry } from "./session-expiry.ts";
 import { forgetPlaces } from "./sidebar-memory.ts";
@@ -30,16 +31,21 @@ export const setLeaving = (leaving: Leaving | null) => useLeaving.setState({ lea
 export const changeLeaving = (id: string, change: Partial<Leaving>) =>
   useLeaving.setState(({ leaving }) => ({ leaving: leaving?.id === id ? { ...leaving, ...change } : leaving }));
 
+/** Whether a page about it must stay without a session: while it runs, and when it went through. */
+export const staysWithoutUser = (leaving: Leaving | null) =>
+  leaving !== null && (leaving.step !== "over" || ["deleted", "signed-out", "not-theirs"].includes(leaving.outcome?.kind ?? ""));
+
 /** Browser storage of Studio, whichever module wrote it. */
 const PREFIXES = ["studio:", "studio.", "tangebricks:", "px_studio_"];
 
-function removeKeys(storage: Storage | undefined, which: (key: string, value: string) => boolean): void {
-  try {
-    if (!storage) return;
-    const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i)).filter((key) => key !== null);
-    for (const key of keys) if (PREFIXES.some((prefix) => key.startsWith(prefix)) && which(key, storage.getItem(key) ?? "")) storage.removeItem(key);
-  } catch {
-    // Storage the browser refuses to read holds nothing of ours.
+function removeKeys(which: (key: string) => boolean): void {
+  for (const storage of [globalThis.sessionStorage, globalThis.localStorage]) {
+    try {
+      const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i)).filter((key) => key !== null);
+      for (const key of keys) if (which(key)) storage.removeItem(key);
+    } catch {
+      // Storage the browser refuses to read holds nothing of ours.
+    }
   }
 }
 
@@ -49,11 +55,11 @@ const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastCh
 (channel as { unref?: () => void } | null)?.unref?.();
 
 async function forgetPersonHere(queryClient: QueryClient): Promise<void> {
-  // The rows for push are gone on the server; this ends the browser's own subscription.
-  await releasePushOnSignOut();
   wipeClientState(queryClient);
   forgetSessionExpiry();
-  for (const storage of [globalThis.sessionStorage, globalThis.localStorage]) removeKeys(storage, () => true);
+  // The rows for push are gone on the server; without a user this only ends the browser's own subscription.
+  await releasePushOnSignOut();
+  removeKeys((key) => PREFIXES.some((prefix) => key.startsWith(prefix)));
 }
 
 export async function forgetPerson(queryClient: QueryClient, id: string): Promise<void> {
@@ -64,21 +70,26 @@ export async function forgetPerson(queryClient: QueryClient, id: string): Promis
 async function forgetOrganizationHere(queryClient: QueryClient, orgId: string): Promise<void> {
   const state = useStudioStore.getState();
   const projects = state.projects.filter((p) => p.orgId === orgId).map((p) => p.project);
-  const names = [orgId, ...projects];
   const others = state.orgs.filter((org) => org.id !== orgId);
+  const active = state.activeOrgId === orgId ? others[0]?.id : state.activeOrgId;
   if (state.activeOrgId === orgId) state.applyRoute({ org: others[0]?.id, project: null });
   useStudioStore.setState((now) => ({ orgs: others, projects: now.projects.filter((p) => p.orgId !== orgId) }));
-  queryClient.removeQueries({ predicate: ({ queryKey }) => names.some((name) => JSON.stringify(queryKey).includes(JSON.stringify(name))) });
+  queryClient.removeQueries({
+    predicate: ({ queryKey }) => JSON.stringify(queryKey).includes(JSON.stringify(orgId)) || (queryKey[0] === "p" && projects.includes(String(queryKey[1]))),
+  });
   forgetPlaces();
   await forgetPushOf(orgId);
-  for (const storage of [globalThis.sessionStorage, globalThis.localStorage])
-    removeKeys(storage, (key, value) =>
-      names.some((name) => key.split(/[:.]/).includes(name) || key.endsWith(`_${name}`) || value.includes(JSON.stringify(name))),
-    );
+  // The review's chosen changes, the data browser's place, and a sign-in with Cloudflare that is under way.
+  removeKeys(
+    (key) =>
+      key === "studio:cloudflareSignIn" ||
+      projects.some((project) => key.startsWith(`studio:proposalOps:${project}:`) || key === `px_studio_data_browser_${project}`),
+  );
+  for (const project of projects) forgetStartEmpty(project);
   // Somebody whose last organization this was has a personal one now.
   const me = await fetchAuthMe();
   if (me.status === "signed-in" && useStudioStore.getState().user?.id === me.user.id)
-    useStudioStore.getState().setAuth(me.user, me.orgs, me.orgs[0]?.id ?? null);
+    useStudioStore.getState().setAuth(me.user, me.orgs, me.orgs.find((org) => org.id === active)?.id ?? me.orgs[0]?.id ?? null);
 }
 
 export async function forgetOrganization(queryClient: QueryClient, orgId: string): Promise<void> {
@@ -86,17 +97,24 @@ export async function forgetOrganization(queryClient: QueryClient, orgId: string
   await forgetOrganizationHere(queryClient, orgId);
 }
 
-/** Hears what another tab deleted; `leave` takes a page of the deleted organization away. Render it once, at the root. */
-export function useDeletedElsewhere(queryClient: QueryClient, leave: () => void): void {
+/** Hears what another tab deleted; `leave` takes this tab away from it when it shows a page of the deleted organization. Render it once, at the root. */
+export function useDeletedElsewhere(queryClient: QueryClient, leave: (orgId: string, projects: string[]) => void): void {
   useEffect(() => {
     if (!channel) return;
     const hear = ({ data }: MessageEvent<Deleted>) => {
-      const { user, orgs, activeOrgId } = useStudioStore.getState();
+      const { user, orgs, projects } = useStudioStore.getState();
       const here = useLeaving.getState().leaving?.id === data.id;
       changeLeaving(data.id, { heard: true });
+      // An attempt that ended here before, without success, is no longer what is true. One that runs ends by itself.
+      if (useLeaving.getState().leaving?.step === "over" && useLeaving.getState().leaving?.outcome?.kind !== "deleted")
+        changeLeaving(data.id, { outcome: { kind: data.deleted === "person" ? "signed-out" : "not-theirs" } });
       if (data.deleted === "person" && user?.id === data.id) void forgetPersonHere(queryClient);
       if (data.deleted === "organization" && orgs.some((org) => org.id === data.id)) {
-        if (activeOrgId === data.id && !here) leave();
+        if (!here)
+          leave(
+            data.id,
+            projects.filter((p) => p.orgId === data.id).map((p) => p.project),
+          );
         void forgetOrganizationHere(queryClient, data.id);
       }
     };

@@ -175,7 +175,7 @@ An owner deletes it on the organization's page (account menu, **Your account**, 
 
 ### When a person deletes their account
 
-A signed-in person deletes their own account in Studio: account menu, **Your account**, **Delete your account**. The page sends `POST /api/me/delete` with `{"password": "..."}`. Somebody who has no password, because they sign in with GitHub, sends `{}` within ten minutes after signing in. An agent token can't do it, and neither can an operator for somebody else. Studio can't reset a password, so somebody who forgot theirs can't delete the account; the page tells them to ask you, with `PX_STUDIO_CONTACT` if you set it.
+A signed-in person deletes their own account in Studio: account menu, **Your account**, **Delete your account**. The page sends `POST /api/me/delete`, with the id of the account it shows as `account`: when the browser is signed in to another one meanwhile, the answer is 409 (`ACCOUNT_OTHER`) and nothing is deleted. Without the page, send `{"password": "..."}`. Somebody who has no password, because they sign in with GitHub, sends `{}` within ten minutes after signing in. An agent token can't do it, and neither can an operator for somebody else. Studio can't reset a password, so somebody who forgot theirs can't delete the account; the page tells them to ask you, with `PX_STUDIO_CONTACT` if you set it.
 
 - **Organizations they are alone in are deleted too**, as described above.
 - **Where other people are in an organization and they are its only owner, the answer is 409 and nothing is deleted.** The answer lists these organizations. They make somebody else an owner there, or delete the organization, and try again.

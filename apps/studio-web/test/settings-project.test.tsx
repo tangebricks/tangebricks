@@ -243,11 +243,11 @@ describe("the Settings sections and the old History retention link (story 11.17)
     expect(redirectOf("/p/acme/history", { tab: "audit" })).toBeNull();
   });
 
-  it("the page's tabs are Project, Members, Data retention and Danger zone, and choosing one sets the section", async () => {
+  it("the page's tabs are Project, Members, Data retention, Danger zone and Organization, and choosing one sets the section", async () => {
     signInAs("owner");
     vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise<Response>(() => {}));
     render(<SettingsPage />, { wrapper: withClient(newClient()) });
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Project", "Members", "Data retention", "Danger zone"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Project", "Members", "Data retention", "Danger zone", "Organization"]);
     fireEvent.click(screen.getByRole("tab", { name: "Data retention" }));
     await waitFor(() => expect(useStudioStore.getState().view.settingsSection).toBe("retention"));
     expect(await screen.findByTestId("retention-settings-panel")).toBeTruthy();

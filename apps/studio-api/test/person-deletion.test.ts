@@ -210,18 +210,32 @@ describe("deleting an account", () => {
     const org = await organization(asker);
     expect(codeOf(await send(null, "GET", "/api/me/account"))).toEqual([401, "UNAUTHORIZED"]);
     expect(codeOf(await send(await agentToken(asker, org, asker), "GET", "/api/me/account"))).toEqual([403, "FORBIDDEN_TOKEN_CALLER"]);
-    expect((await asker.send("GET", "/api/me/account")).body).toEqual({ hasPassword: true, justSignedIn: true, contact: null });
+    expect((await asker.send("GET", "/api/me/account")).body).toMatchObject({
+      hasPassword: true,
+      justSignedIn: true,
+      contact: null,
+      onlyMemberOf: expect.arrayContaining([{ id: org.id, name: "Team" }]),
+    });
     await db.prepare(`UPDATE "account" SET "password" = NULL WHERE "userId" = ?`).bind(asker.id).run();
     await db
       .prepare(`UPDATE "session" SET "createdAt" = ? WHERE "userId" = ?`)
       .bind(new Date(Date.now() - 11 * 60_000).toISOString(), asker.id)
       .run();
     const contact = "help@example.test";
-    expect((await asker.send("GET", "/api/me/account", undefined, { ...studioEnv, PX_STUDIO_CONTACT: contact } as StudioApiEnv)).body).toEqual({
+    expect((await asker.send("GET", "/api/me/account", undefined, { ...studioEnv, PX_STUDIO_CONTACT: contact } as StudioApiEnv)).body).toMatchObject({
       hasPassword: false,
       justSignedIn: false,
       contact,
     });
+  });
+
+  test("a page that shows another account than the signed-in one deletes nothing", async () => {
+    const [shown, signedIn] = [await person("shown"), await person("signed-in")];
+    const ask = (account: string) => signedIn.send("POST", "/api/me/delete", { password: PASSWORD, account });
+    expect(codeOf(await ask(shown.id))).toEqual([409, "ACCOUNT_OTHER"]);
+    expect([await isThere(shown), await isThere(signedIn)]).toEqual([true, true]);
+    expect((await ask(signedIn.id)).status).toBe(200);
+    expect([await isThere(shown), await isThere(signedIn)]).toEqual([true, false]);
   });
 
   test("only the person themselves, with the proof", async () => {

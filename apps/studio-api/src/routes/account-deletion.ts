@@ -7,9 +7,9 @@ import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { FRESH_SIGN_IN_MS, deletePerson } from "../person-deletion.ts";
 import { studioSandboxPlatformFor } from "../studio-sandbox-platform.ts";
-import { contactOf } from "../suspensions.ts";
+import { contactOf, organizationsOf } from "../suspensions.ts";
 
-const DeleteAccountSchema = z.object({ password: z.string().min(1).max(256).optional() }).strict();
+const DeleteAccountSchema = z.object({ password: z.string().min(1).max(256).optional(), account: z.string().min(1).max(128).optional() }).strict();
 
 export function createAccountDeletionRoutes(): Hono<{ Bindings: StudioApiEnv }> {
   const router = new Hono<{ Bindings: StudioApiEnv }>();
@@ -27,8 +27,9 @@ export function createAccountDeletionRoutes(): Hono<{ Bindings: StudioApiEnv }> 
     )
       .bind(sessionId, userId)
       .first<{ signed_in: string; has_password: number }>();
+    const onlyMemberOf = (await organizationsOf(c.env.STUDIO_DB, userId)).filter((org) => org.otherMembers === 0).map(({ id, name }) => ({ id, name }));
     const age = Date.now() - Date.parse(String(row?.signed_in));
-    return c.json({ hasPassword: Number(row?.has_password) === 1, justSignedIn: age >= 0 && age < FRESH_SIGN_IN_MS, contact: contactOf(c.env) });
+    return c.json({ hasPassword: Number(row?.has_password) === 1, justSignedIn: age >= 0 && age < FRESH_SIGN_IN_MS, contact: contactOf(c.env), onlyMemberOf });
   });
 
   router.post("/api/me/delete", async (c) => {
@@ -39,6 +40,9 @@ export function createAccountDeletionRoutes(): Hono<{ Bindings: StudioApiEnv }> 
     const parsed = DeleteAccountSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success)
       return c.json({ error: { code: "INVALID_ACCOUNT_DELETION", message: 'Send {"password": "..."}, or {} when you sign in without a password.' } }, 400);
+    // A page can still show one account while this browser is signed in to another: only the one it shows may go.
+    if (parsed.data.account !== undefined && parsed.data.account !== resolved.caller.userId)
+      return c.json({ error: { code: "ACCOUNT_OTHER", message: "This browser is signed in to another account now. Nothing was deleted." } }, 409);
     await ensureStudioD1Schema(c.env.STUDIO_DB);
     const { status, body } = await deletePerson({
       env: c.env,

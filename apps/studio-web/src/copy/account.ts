@@ -16,7 +16,7 @@ export const ACCOUNT_COPY = {
   organizations: {
     heading: "Your organizations",
     lead: "Open one to download or delete it, or to make somebody an owner.",
-    role: (role: string) => `You are ${role}.`,
+    role: (role: string) => `Your role: ${role}.`,
     suspended: "Suspended by the people who run this Studio.",
   },
 
@@ -54,7 +54,8 @@ export const ACCOUNT_COPY = {
     staysTitle: "What stays",
     runsTitle: "What keeps running",
     runs: APPS_KEEP_RUNNING,
-    downloadFirst: "This can't be undone. If you want to keep something, download it first.",
+    downloadFirst:
+      "This can't be undone. If you want to keep something, download it first. Wait until your browser has saved the file: deleting ends a download that still runs.",
     goToDownload: "Go to the download",
     deleting: "Studio is deleting it. Keep this page open.",
     checking: "Studio didn't answer. Checking what happened. Keep this page open.",
@@ -63,6 +64,7 @@ export const ACCOUNT_COPY = {
     unknownTitle: "Studio can't be reached.",
     unknown: "It is not clear yet whether it was deleted. Check again before you do anything else.",
     checkAgain: "Check again",
+    previews: (n: number) => `${countOf(n, "preview", "previews")} could not be stopped and may still answer for a while.`,
     environments: "These environments keep running in your own Cloudflare account:",
     environment: (project: string, env: string, account: string | null) =>
       `${project}, ${env === "production" ? "production" : env === "preview" ? "preview" : env}${account ? `, on ${account}` : ""}`,
@@ -79,13 +81,17 @@ export const ACCOUNT_COPY = {
       "Your name, email address, password and ways to sign in",
       "Every organization where you are the only member, with its projects and their history",
       "Your place in all other organizations",
-      "Agent tokens you made, also those you made for others",
+      "Agent tokens you made. Those you made for others stop working.",
     ],
     stays: [
       "Organizations with other members go on without you, with what you did there. It names you only by a random id.",
       "Text that somebody typed, such as the name of a project.",
+      "A log of what was done in the deleted organizations, by random ids. Nobody can open it in Studio.",
+      "If this Studio limits usage, what you used counts for a new account with the same address.",
       "Cloudflare accounts you connected for an organization that goes on stay connected there.",
     ],
+    alone: (names: readonly string[]) => `You are the only member of ${countOf(names.length, "organization", "organizations")}. Deleted with your account:`,
+    otherAccount: "This browser is signed in to another account now. Reload the page to see which one.",
     confirmLabel: (email: string) => `Type ${email} to confirm`,
     confirmHelper: "Your email address, as shown.",
     typeFirst: "Type your email address first.",
@@ -105,6 +111,7 @@ export const ACCOUNT_COPY = {
       "You are the only owner of these organizations, and other people are in them. In each one, make somebody else an owner or delete the organization. Then try again.",
     suspended: (contact: string | null) =>
       `These organizations would be deleted with your account, but the people who run this Studio suspended them. Ask them about it${contact ? `: ${contact}` : "."}`,
+    suspendedToo: (contact: string | null) => `Suspended by the people who run this Studio, so you can't change it. Ask them${contact ? `: ${contact}` : "."}`,
     deployRunning:
       "A deploy or rollback is running in these organizations, which would be deleted with your account. Wait until it has ended, then try again. One that was cut off stops counting after five minutes.",
     changed: "Something about your account changed at the same moment. Try again.",
@@ -117,7 +124,7 @@ export const ACCOUNT_COPY = {
     otherTab: "It was deleted from another tab. What keeps running is listed there.",
     likelyTitle: "Your account is most likely deleted.",
     likely:
-      "You are signed out, which is what happens when the account is deleted, but Studio's answer got lost. To be sure, try to sign in with your email address and password: that doesn't work for a deleted account. With GitHub, Studio makes a new, empty account when the old one is gone.",
+      "This browser is not signed in to it any more, which is what happens when the account is deleted, but Studio's answer got lost. To be sure, try to sign in with your email address and password: that doesn't work for a deleted account. With GitHub, Studio treats you as somebody new when the account is gone.",
     deletedOrganizations: "Deleted with your account:",
     leftOrganizations: "These organizations go on without you:",
     accountsKept: "Cloudflare accounts you connected that stay connected to an organization:",
@@ -159,6 +166,9 @@ export const ACCOUNT_COPY = {
     unfinished: (projects: number) =>
       `Nobody can open it any more, but ${projects > 0 ? `the contents of ${countOf(projects, "project", "projects")}` : "some of its contents"} must still be removed. Finish it here. If you leave this page, the people who run this Studio have to finish it.`,
     finish: "Finish deleting",
+    finishFailedTitle: "That did not finish it.",
+    finishFailed:
+      "Studio didn't answer, or you are signed out. Check your connection, then try again. If it keeps failing, the people who run this Studio can finish it.",
     others: (n: number) => `${countOf(n, "other person", "other people")} lost access to it. Studio doesn't tell them: let them know.`,
     toAccount: "Your account",
   },
@@ -167,6 +177,6 @@ export const ACCOUNT_COPY = {
     downloadTitle: "Sign in to download your data.",
     download: "You have ten minutes for it after you sign in. Studio takes you back to the page.",
     deleteTitle: "Sign in to delete your account.",
-    delete: "The new sign-in shows that it is you. Nothing is deleted yet. Studio takes you back to the page.",
+    delete: "The new sign-in shows that it is you. This page deleted nothing. Studio takes you back to the page.",
   },
 } as const;

@@ -21,6 +21,7 @@ export function LeftAtCloudflare({ answer }: { answer: DeletionAnswer }) {
           <Lines title={COPY.environments} lines={kept.map((env) => COPY.environment(env.project, env.envName, env.accountName))} />
         </div>
       ) : null}
+      {answer.previewsMayAnswer ? <p className="type-body text-text-secondary">{COPY.previews(answer.previewsMayAnswer)}</p> : null}
       {notConfirmed > 0 ? (
         <div data-testid="not-confirmed">
           <Callout variant="warn" title={COPY.notConfirmedTitle}>
@@ -33,9 +34,9 @@ export function LeftAtCloudflare({ answer }: { answer: DeletionAnswer }) {
 }
 
 /** Studio did not answer: it is still there, or nobody knows. */
-export function NotDone({ unknown, onCheck, checking }: { unknown: boolean; onCheck: () => void; checking: boolean }) {
+export function NotDone({ on, unknown, onCheck, checking }: { on: unknown; unknown: boolean; onCheck: () => void; checking: boolean }) {
   return (
-    <Said on testId="delete-not-done">
+    <Said on={on} testId="delete-not-done">
       <Callout variant={unknown ? "warn" : "danger"} title={unknown ? COPY.unknownTitle : COPY.failedTitle}>
         {unknown ? COPY.unknown : COPY.notDone}
       </Callout>

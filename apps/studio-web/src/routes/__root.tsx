@@ -31,7 +31,14 @@ function StudioRoot() {
   const router = useRouter();
   useDeletedElsewhere(
     queryClient,
-    useCallback(() => void router.navigate({ to: "/", replace: true }), [router]),
+    useCallback(
+      (orgId, projects) => {
+        const [, kind, id] = router.state.location.pathname.split("/");
+        const name = decodeURIComponent(id ?? "");
+        if ((kind === "o" && name === orgId) || (kind === "p" && projects.includes(name))) void router.navigate({ to: "/", replace: true });
+      },
+      [router],
+    ),
   );
   // Their own account is open to them with an unconfirmed address and a suspended organization too.
   const ownAccount = useLocation({ select: (l) => l.pathname === "/account" });
