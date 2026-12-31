@@ -142,13 +142,14 @@ function DeleteAccountSection({
     void work(() => changeLeaving(person.id, { step: "checking" }))
       .then(async (answered) => {
         setPassword("");
-        const signedOut = answered.kind === "refused" && answered.code === "UNAUTHORIZED";
         // Another tab was faster.
-        const found: Outcome = signedOut && useLeaving.getState().leaving?.heard ? { kind: "signed-out" } : answered;
+        const found: Outcome = answered.kind === "session-ended" && useLeaving.getState().leaving?.heard ? { kind: "signed-out" } : answered;
         // The words first: the page must not turn into the sign-in page when the session goes.
         changeLeaving(person.id, { step: "over", outcome: found });
-        if (found.kind === "refused" && signedOut) {
-          // The session had ended before, so nothing was deleted: sign in and come back.
+        if (found.kind === "refused") void facts.refetch();
+        if (found.kind === "session-ended") {
+          void queryClient.cancelQueries();
+          queryClient.clear();
           useStudioStore.getState().signOut();
           await router.navigate({ to: "/sign-in", search: { redirect: "/account?go=delete", why: "delete" }, replace: true });
           return;
@@ -163,7 +164,8 @@ function DeleteAccountSection({
     event.preventDefault();
     if (problem || !facts.data || mustSignIn) return;
     const secret = facts.data.hasPassword ? password : null;
-    run((onLost) => deleteAccount(person.id, secret, onLost));
+    const told = facts.data.onlyMemberOf.map((org) => org.id);
+    run((onLost) => deleteAccount(person.id, secret, told, onLost));
   };
 
   return (
@@ -264,6 +266,7 @@ function Refusal({ refused, contact }: { refused: Extract<Outcome, { kind: "refu
     ACCOUNT_DEPLOY_RUNNING: COPY.deployRunning,
     ACCOUNT_CHANGED: COPY.changed,
     ACCOUNT_OTHER: COPY.otherAccount,
+    ACCOUNT_ORGANIZATIONS_CHANGED: COPY.organizationsChanged,
     RATE_LIMITED: COPY.tooMany,
   };
   const { code, organizations } = refused;

@@ -91,6 +91,8 @@ export const ACCOUNT_COPY = {
       "Cloudflare accounts you connected for an organization that goes on stay connected there.",
     ],
     alone: (names: readonly string[]) => `You are the only member of ${countOf(names.length, "organization", "organizations")}. Deleted with your account:`,
+    organizationsChanged:
+      "You are now the only member of these organizations too, so they would be deleted with your account. Look at the list again, then decide.",
     otherAccount: "This browser is signed in to another account now. Reload the page to see which one.",
     confirmLabel: (email: string) => `Type ${email} to confirm`,
     confirmHelper: "Your email address, as shown.",

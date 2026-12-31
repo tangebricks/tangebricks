@@ -51,6 +51,8 @@ export interface PersonDeletion {
   request: Request;
   caller: Person;
   password: string | null;
+  /** The organizations the person was told would go too: when another one would, nothing is deleted. Null: they were told of none by name. */
+  organizations?: string[] | null;
   options: PurgeOptions;
   budget?: DeletionBudget;
 }
@@ -135,7 +137,7 @@ function addressIn(text: string) {
   };
 }
 
-function deletePersonStatements(db: D1Like, caller: Person, at: string, nowMs: number, countsAs: string): D1Statement[] {
+function deletePersonStatements(db: D1Like, caller: Person, at: string, nowMs: number, countsAs: string, told: string[] | null): D1Statement[] {
   const { sandbox, environment } = deployRunningSince(nowMs);
   return [
     db
@@ -144,9 +146,10 @@ function deletePersonStatements(db: D1Like, caller: Person, at: string, nowMs: n
          WHERE EXISTS (SELECT 1 FROM "session" s JOIN "user" u ON u."id" = s."userId" WHERE s."id" = ?5 AND s."userId" = ?1)
            AND NOT ${personSuspendedSql("?1")}
            AND NOT EXISTS (${ONLY_OWNER_OF})
-           AND NOT EXISTS (SELECT 1 FROM (${ALONE_IN}) a WHERE ${orgSuspendedSql("a.org_id")} OR ${deployRunningIn("a.org_id")})`,
+           AND NOT EXISTS (SELECT 1 FROM (${ALONE_IN}) a WHERE ${orgSuspendedSql("a.org_id")} OR ${deployRunningIn("a.org_id")})
+           AND (?6 IS NULL OR NOT EXISTS (SELECT 1 FROM (${ALONE_IN}) a WHERE a.org_id NOT IN (SELECT value FROM json_each(?6))))`,
       )
-      .bind(caller.userId, sandbox, environment, at, caller.sessionId),
+      .bind(caller.userId, sandbox, environment, at, caller.sessionId, told === null ? null : JSON.stringify(told)),
     db
       .prepare(`INSERT OR REPLACE INTO studio_deletions (kind, id, at, by_person) SELECT 'organization', a.org_id, ?2, ?1 FROM (${ALONE_IN}) a WHERE ${GONE}`)
       .bind(caller.userId, at),
@@ -241,7 +244,7 @@ export function personGoesStatements(db: D1Like, person: string, at: string, cou
 }
 
 /** Why the batch changed nothing. */
-async function whyNot({ env, caller }: PersonDeletion, nowMs: number): Promise<Answer> {
+async function whyNot({ env, caller, organizations: told }: PersonDeletion, nowMs: number): Promise<Answer> {
   const db = env.STUDIO_DB;
   const { sandbox, environment } = deployRunningSince(nowMs);
   const row = await db
@@ -282,6 +285,14 @@ async function whyNot({ env, caller }: PersonDeletion, nowMs: number): Promise<A
       "A deploy or rollback is running in an organization that would be deleted with your account, so nothing was deleted. Wait until it has ended, then try again. One that was cut off stops counting after five minutes.",
       listed(orgs.filter((org) => busy.has(org.id))),
     );
+  const notTold = orgs.filter((org) => org.otherMembers === 0 && told && !told.includes(org.id));
+  if (notTold.length > 0)
+    return refused(
+      409,
+      "ACCOUNT_ORGANIZATIONS_CHANGED",
+      "You are the only member of more organizations now, and they would be deleted with your account, so nothing was deleted. Look at the list again.",
+      listed(notTold),
+    );
   return refused(409, "ACCOUNT_CHANGED", "Something about your account changed at the same moment, so nothing was deleted. Try again.");
 }
 
@@ -294,10 +305,12 @@ export async function deletePerson(deletion: PersonDeletion): Promise<Answer> {
   const nowMs = Date.now();
   const at = new Date(nowMs).toISOString();
   let failure: unknown = null;
-  const results = await db.batch(deletePersonStatements(db, caller, at, nowMs, await addressDigest(env, caller.email, "used"))).catch((error: unknown) => {
-    failure = error;
-    return null;
-  });
+  const results = await db
+    .batch(deletePersonStatements(db, caller, at, nowMs, await addressDigest(env, caller.email, "used"), deletion.organizations ?? null))
+    .catch((error: unknown) => {
+      failure = error;
+      return null;
+    });
   // Asked again, because the answer of a batch that went through can get lost.
   const done = await db.prepare("SELECT 1 AS n FROM studio_deletions WHERE kind = 'person' AND id = ? AND at = ?").bind(caller.userId, at).first();
   if (!done) {
@@ -341,11 +354,12 @@ async function finishPerson({ env, caller, options, budget = BUDGET }: PersonDel
       );
       await refreshSandboxes(env, orgs);
     }
-    const sum = { deleted: [] as string[], left: [] as string[] };
+    const sum = { deleted: [] as string[], left: [] as string[], answering: 0 };
     for (const org of orgs) {
       const round = await purgeOrganization(env, org, options, { projects: budget.projects - sum.deleted.length - sum.left.length, ms: until - Date.now() });
       sum.deleted.push(...round.deleted);
       sum.left.push(...round.left);
+      sum.answering += round.answering;
     }
     return sum;
   };
@@ -375,7 +389,7 @@ async function finishPerson({ env, caller, options, budget = BUDGET }: PersonDel
       finished,
       ...more,
       deletedProjects: contents?.deleted ?? [],
-      ...(contents ? { pendingPurges: contents.left } : {}),
+      ...(contents ? { pendingPurges: contents.left, previewsMayAnswer: contents.answering } : {}),
       ...(notConfirmed > 0 ? { cloudflareNotConfirmed: notConfirmed } : {}),
       message,
     },

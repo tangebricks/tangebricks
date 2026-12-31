@@ -256,6 +256,7 @@ test("a session that had ended, or belongs to somebody else now, deletes nothing
   await fillDelete(page, now.email, PASSWORD);
   await page.getByTestId("delete-submit").click();
   await expect(page.getByTestId("auth-screen")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("session-ended")).toContainText("This page deleted nothing.");
   await expect(page.getByTestId("account-deleted")).toHaveCount(0);
   await signIn(page, now.email);
   await expect(page.getByTestId("account-page")).toContainText(now.email);

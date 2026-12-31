@@ -53,6 +53,8 @@ export type Outcome =
   | { kind: "refused"; code: string; organizations: BlockingOrganization[] }
   /** The person is signed out and the answer got lost. */
   | { kind: "signed-out" }
+  /** The session had ended before the request came, so it deleted nothing. */
+  | { kind: "session-ended" }
   /** The organization is not theirs any more, and they did not delete it. */
   | { kind: "not-theirs" }
   | { kind: "still-there" }
@@ -88,6 +90,7 @@ async function lookUntil(gone: (me: Awaited<ReturnType<typeof fetchAuthMe>>) => 
     if (gone(me)) {
       seen += 1;
       if (seen === times) return "gone";
+      last = "unknown";
       continue;
     }
     seen = 0;
@@ -102,10 +105,17 @@ export async function whetherPersonIsGone(personId: string): Promise<Outcome> {
   return { kind: found === "gone" ? "signed-out" : found === "there" ? "still-there" : "unknown" };
 }
 
-export async function deleteAccount(personId: string, password: string | null, onLost: () => void): Promise<Outcome> {
-  const sent = await send("/api/me/delete", { method: "POST", body: JSON.stringify({ account: personId, ...(password === null ? {} : { password }) }) });
+export async function deleteAccount(personId: string, password: string | null, told: string[], onLost: () => void): Promise<Outcome> {
+  const sent = await send("/api/me/delete", {
+    method: "POST",
+    body: JSON.stringify({ account: personId, organizations: told, ...(password === null ? {} : { password }) }),
+  });
   if (sent?.ok) return { kind: "deleted", answer: sent.answer };
-  // Also a 401: this request met no session, so it deleted nothing.
+  if (sent?.status === 401 && sent.code === "UNAUTHORIZED") {
+    // This request met no session, so it deleted nothing. The server also says so when it could not read the session.
+    const me = await fetchAuthMe();
+    return { kind: me.status === "signed-out" ? "session-ended" : "still-there" };
+  }
   if (sent && sent.status < 500) return { kind: "refused", code: sent.code, organizations: sent.organizations };
   onLost();
   return whetherPersonIsGone(personId);

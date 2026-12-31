@@ -33,7 +33,7 @@ export const changeLeaving = (id: string, change: Partial<Leaving>) =>
 
 /** Whether a page about it must stay without a session: while it runs, and when it went through. */
 export const staysWithoutUser = (leaving: Leaving | null) =>
-  leaving !== null && (leaving.step !== "over" || ["deleted", "signed-out", "not-theirs"].includes(leaving.outcome?.kind ?? ""));
+  leaving !== null && (leaving.step !== "over" || ["deleted", "signed-out", "session-ended", "not-theirs"].includes(leaving.outcome?.kind ?? ""));
 
 /** Browser storage of Studio, whichever module wrote it. */
 const PREFIXES = ["studio:", "studio.", "tangebricks:", "px_studio_"];

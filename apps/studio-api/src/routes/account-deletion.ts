@@ -9,7 +9,13 @@ import { FRESH_SIGN_IN_MS, deletePerson } from "../person-deletion.ts";
 import { studioSandboxPlatformFor } from "../studio-sandbox-platform.ts";
 import { contactOf, organizationsOf } from "../suspensions.ts";
 
-const DeleteAccountSchema = z.object({ password: z.string().min(1).max(256).optional(), account: z.string().min(1).max(128).optional() }).strict();
+const DeleteAccountSchema = z
+  .object({
+    password: z.string().min(1).max(256).optional(),
+    account: z.string().min(1).max(128).optional(),
+    organizations: z.array(z.string().max(128)).max(500).optional(),
+  })
+  .strict();
 
 export function createAccountDeletionRoutes(): Hono<{ Bindings: StudioApiEnv }> {
   const router = new Hono<{ Bindings: StudioApiEnv }>();
@@ -49,6 +55,7 @@ export function createAccountDeletionRoutes(): Hono<{ Bindings: StudioApiEnv }> 
       request: c.req.raw,
       caller: resolved.caller,
       password: parsed.data.password ?? null,
+      organizations: parsed.data.organizations ?? null,
       options: { sandboxPlatformFor: (project) => studioSandboxPlatformFor(c.env, project) },
     });
     if (body.ok === true) {

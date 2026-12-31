@@ -238,6 +238,20 @@ describe("deleting an account", () => {
     expect([await isThere(shown), await isThere(signedIn)]).toEqual([true, false]);
   });
 
+  test("an organization the page did not name is not deleted with the account", async () => {
+    const leaver = await person("told");
+    const [named, unnamed] = [await organization(leaver, "Named"), await organization(leaver, "Unnamed")];
+    const { onlyMemberOf } = (await leaver.send("GET", "/api/me/account")).body as { onlyMemberOf: { id: string }[] };
+    const all = onlyMemberOf.map((org) => org.id);
+    expect(all).toEqual(expect.arrayContaining([named.id, unnamed.id]));
+    const ask = (organizations: string[]) => leaver.send("POST", "/api/me/delete", { password: PASSWORD, organizations });
+    const refused = await ask(all.filter((id) => id !== unnamed.id));
+    expect(codeOf(refused)).toEqual([409, "ACCOUNT_ORGANIZATIONS_CHANGED"]);
+    expect(refused.body.error.organizations.map((org: { id: string }) => org.id)).toEqual([unnamed.id]);
+    expect(await isThere(leaver)).toBe(true);
+    expect((await ask(all)).status).toBe(200);
+  });
+
   test("only the person themselves, with the proof", async () => {
     const leaver = await person("proof");
     const org = await organization(leaver);
