@@ -6,6 +6,8 @@ import { HTTPException } from "hono/http-exception";
 import type { D1Like } from "@tangebricks/sdk";
 import { keepCallerApprovalSpent } from "./approval-gate.ts";
 import { recordStudioAuditLog } from "./auth.ts";
+import { RECORDED_STATE, SAME_ENVIRONMENT, recordedStateBinds, sameEnvironment } from "./deploy/deployed-state-writes.ts";
+import type { EnvironmentRead } from "./deploy/deployed-state-writes.ts";
 import { CLAIM_IS_OURS } from "./deploy/environment-claim.ts";
 import type { EnvironmentClaim } from "./deploy/environment-claim.ts";
 import type { StudioCaller } from "./auth.ts";
@@ -13,25 +15,9 @@ import { ENVIRONMENT_OF_PROJECT_ORG } from "./project-org.ts";
 import { recordedAfter } from "./recorded-after.ts";
 import type { ProjectEnvironmentTargetRecord } from "./security/token-vault.ts";
 
-/** The environment as it was read before the work began: its project, organization, name and account. */
-type EnvironmentRead = Pick<ProjectEnvironmentTargetRecord, "projectId" | "orgId" | "envName" | "target" | "accountName">;
-
-/** The row still is that environment: of the same organization, and still connected to the same account. */
-const SAME_ENVIRONMENT = "project_id = ? AND env_name = ? AND org_id = ? AND account_id = ?";
-const sameEnvironment = (e: EnvironmentRead): string[] => [e.projectId, e.envName, e.orgId, e.target.accountId];
-
-/** Saves only the deployed state. False when the environment was removed or connected to another account meanwhile. */
-export async function saveDeployedState(db: D1Like, environment: EnvironmentRead, state: object): Promise<boolean> {
-  const write = await db
-    .prepare(`UPDATE project_environments SET deployed_state_json = ?, updated_at = ? WHERE ${SAME_ENVIRONMENT}`)
-    .bind(JSON.stringify(state), new Date().toISOString(), ...sameEnvironment(environment))
-    .run();
-  return write.meta?.changes !== 0;
-}
-
-/** For a rollback review whose reading of the database could not be saved: it read another account's database. */
+/** For a plan or a rollback review whose reading could not be saved: the environment is not the one it read any more. */
 export function environmentChangedMeanwhile(envName: string) {
-  const message = `${envName} was removed or connected to another Cloudflare account while this ran. Nothing was deployed or rolled back; look at ${envName} again, then retry.`;
+  const message = `${envName} was deployed, rolled back, removed or connected to another Cloudflare account while this ran. Nothing was deployed or rolled back; look at ${envName} again, then retry.`;
   return { ok: false, error: { code: "ENVIRONMENT_CHANGED", message } } as const;
 }
 
@@ -65,7 +51,7 @@ function madeIn(environment: EnvironmentRead, made: MadeInCloudflare) {
  */
 export async function saveRevert(
   db: D1Like,
-  environment: EnvironmentRead,
+  environment: EnvironmentRead & Pick<ProjectEnvironmentTargetRecord, "deployedState">,
   state: object,
   made: MadeInCloudflare,
   claim: EnvironmentClaim,
@@ -73,8 +59,13 @@ export async function saveRevert(
   const saved = await db
     .batch([
       db
-        .prepare(`UPDATE project_environments SET deployed_state_json = ?, updated_at = ? WHERE ${SAME_ENVIRONMENT} AND ${CLAIM_IS_OURS}`)
-        .bind(JSON.stringify(state), new Date().toISOString(), ...sameEnvironment(environment), ...claim.ours()),
+        .prepare(`UPDATE project_environments SET deployed_state_json = ${RECORDED_STATE}, updated_at = ? WHERE ${SAME_ENVIRONMENT} AND ${CLAIM_IS_OURS}`)
+        .bind(
+          ...recordedStateBinds(JSON.stringify(state), environment.deployedState),
+          new Date().toISOString(),
+          ...sameEnvironment(environment),
+          ...claim.ours(),
+        ),
       claim.recorded(true),
     ])
     .then(
@@ -121,7 +112,7 @@ function dataSentence(data: DataRestoreDone | undefined): string {
 }
 
 interface Recorded {
-  environment: EnvironmentRead;
+  environment: EnvironmentRead & Pick<ProjectEnvironmentTargetRecord, "deployedState">;
   caller: StudioCaller;
   deployId: string;
   action: "environment.deploy" | "environment.promote" | "environment.rollback";
@@ -152,10 +143,10 @@ async function writeRecord(db: D1Like, p: Recorded): Promise<"recorded" | "chang
       db
         .prepare(
           `UPDATE project_environments
-           SET deployed_rev = ?, build_hash = ?, code_hash = ?, graph_hash = ?, deployed_state_json = ?, status = 'deployed', updated_at = ?
+           SET deployed_rev = ?, build_hash = ?, code_hash = ?, graph_hash = ?, deployed_state_json = ${RECORDED_STATE}, status = 'deployed', updated_at = ?
            WHERE ${SAME_ENVIRONMENT} AND ${CLAIM_IS_OURS}`,
         )
-        .bind(...hashes, state, record.at, ...same),
+        .bind(...hashes, ...recordedStateBinds(state, environment.deployedState), record.at, ...same),
       db
         .prepare(
           `INSERT INTO project_deployments (

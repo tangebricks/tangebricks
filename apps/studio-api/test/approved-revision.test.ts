@@ -312,7 +312,7 @@ describe("the migrations of a move to a Cloudflare account", () => {
   const planned =
     (previewPlan: ReturnType<typeof plan>, productionPlan = previewPlan) =>
     async (envName: string) =>
-      ({ ok: true, plan: envName === "preview" ? previewPlan : productionPlan }) as const;
+      ({ ok: true, deployedState: {}, plan: envName === "preview" ? previewPlan : productionPlan }) as const;
 
   it("asks nobody while a destructive one of either environment is not confirmed by name", async () => {
     const plans = planned(plan("SELECT 1;"), plan("DROP TABLE a;", true));
@@ -333,7 +333,7 @@ describe("the migrations of a move to a Cloudflare account", () => {
   });
 
   type Checked = Parameters<typeof refuseChangedMove>[3];
-  const on = (accountId: string, checked: Checked["plan"]) => ({ plan: checked, envRecord: { target: { accountId } } }) as Checked;
+  const on = (accountId: string, checked: Checked["plan"]) => ({ plan: checked, deployedState: {}, envRecord: { target: { accountId } } }) as Checked;
 
   it("are approved by their SQL: another SQL under the same name is another plan and a conflict", async () => {
     const approval = (await moveApprovalOf(agent, {}, planned(plan("UPDATE a SET b = 1;")))) as MoveApproval;

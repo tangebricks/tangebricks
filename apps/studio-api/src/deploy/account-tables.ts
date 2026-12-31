@@ -9,6 +9,8 @@ import type { PersistedDeployedState } from "./deployed-state.ts";
 import { entityMigrations } from "./entity-migrations.ts";
 import type { EntityMigrationInput } from "./entity-migrations.ts";
 import { StudioDeployRefusal } from "./refusal.ts";
+import { waitingDeletes } from "./waiting-deletes.ts";
+import type { WithWaiting } from "./waiting-deletes.ts";
 
 export interface PlannedOnRecord {
   envRecord: ProjectEnvironmentTargetRecord;
@@ -18,6 +20,7 @@ export interface PlannedOnRecord {
   entityChanges: readonly ProvisionerMigrationItem[];
   /** Everything the deploy would run, with the custom migrations. */
   allMigrations: readonly ProvisionerMigrationItem[];
+  plan: WithWaiting["plan"];
 }
 
 /** The record with what the database itself says about its migrations and tables. */
@@ -50,14 +53,14 @@ async function refuseUsedNames(db: D1Like, plan: PlannedOnRecord, live: Cloudfla
     return !others.has(m.name) && !onRecord.has(m.name) && hash !== undefined && hash !== m.sha256;
   });
   if (!used) return;
-  const waiting = (plan.deployedState.pendingCustomMigrations ?? []).filter((m) => m.name !== used.name);
   const { projectId, envName, orgId, target } = plan.envRecord;
   await db
     .prepare(
-      `UPDATE project_environments SET deployed_state_json = json_set(deployed_state_json, '$.pendingCustomMigrations', json(?))
+      `UPDATE project_environments SET deployed_state_json = json_set(deployed_state_json, '$.pendingCustomMigrations',
+         (SELECT json_group_array(json(value)) FROM json_each(deployed_state_json, '$.pendingCustomMigrations') WHERE json_extract(value, '$.name') <> ?))
        WHERE project_id = ? AND env_name = ? AND org_id = ? AND account_id = ?`,
     )
-    .bind(JSON.stringify(waiting), projectId, envName, orgId, target.accountId)
+    .bind(used.name, projectId, envName, orgId, target.accountId)
     .run();
   throw new StudioDeployRefusal(
     "CUSTOM_MIGRATION_NAME_USED",
@@ -72,18 +75,20 @@ export interface Confirmed {
 }
 
 /**
- * A move that would drop a field's or an entity's values is refused unless they were confirmed by name. The move window has
+ * A move that would drop a field's or an entity's values, or run a waiting migration that deletes data, is refused unless
+ * they were confirmed by name. The move window has
  * nothing to confirm with, so the answer names the page that has. Asked once the plan fits, so only about data that is there.
  */
 function refuseUnconfirmedDrops(move: Confirmed, plan: PlannedOnRecord, live: CloudflareD1DatabaseState | null): void {
   const ran = new AppliedMigrationSet(live?.appliedMigrations.map((m) => m.name) ?? []);
-  const drops = plan.entityChanges.map((m) => m.name).filter((name) => !ran.has(name) && /^\d+_drop_/.test(name));
+  const fields = plan.entityChanges.map((m) => m.name).filter((name) => /^\d+_drop_/.test(name));
+  const drops = [...fields, ...(live ? waitingDeletes(plan) : [])].filter((name) => !ran.has(name));
   const confirmed = new Set(move.confirmDestructive === true ? move.confirmedMigrationNames : []);
   if (drops.every((name) => confirmed.has(name))) return;
   const { envName } = plan.envRecord;
   throw new StudioDeployRefusal(
     "MOVE_DELETES_DATA",
-    `This would delete fields or tables, with their values, from the database of ${envName}. Nothing was deployed to ${envName}. Deploy from the Deploys page instead: it shows what is deleted and asks you to confirm.`,
+    `This would delete or overwrite data in the database of ${envName} (${drops.join(", ")}). Nothing was deployed to ${envName}. Deploy from the Deploys page instead: its plan shows each database change with its SQL.`,
     422,
     { requiredMigrationNames: drops },
   );

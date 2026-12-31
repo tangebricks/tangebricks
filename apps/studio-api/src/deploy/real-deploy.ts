@@ -73,7 +73,7 @@ async function smokeCheckRealWorker(
 
 /**
  * After the real upload: put the secrets whose value changed (or that the Worker lacks), delete the ones no longer bound,
- * give the result its real address, and smoke-check the Worker when its code or secrets changed.
+ * give the result its real address, and smoke-check the Worker when its code, secrets or tables changed.
  */
 /** The access key secret every Studio Worker gets; the smoke check answers with it (see completeRealDeploy). */
 const ACCESS_KEY_SECRET = "POC_ACCESS_KEY";
@@ -170,7 +170,9 @@ export async function completeRealDeploy(
     studioVersionIds = [...new Set([...made, ...studioVersionIds])].slice(0, 50);
   }
   let smoke: { status: number; attempts: number } | null = null;
-  if (applied.rebuiltWorker || secretsChanged) smoke = await smokeCheckRealWorker(url, upload.accessKey, !p.previous.workerUrl, deployContext);
+  // The code that runs may not work on the tables a migration just changed.
+  const migrated = applied.appliedActions.some((a) => a.kind === "d1_migration" && a.action !== "unchanged");
+  if (applied.rebuiltWorker || secretsChanged || migrated) smoke = await smokeCheckRealWorker(url, upload.accessKey, !p.previous.workerUrl, deployContext);
   // A rollback keeps the hashes of the secrets it did not touch (they are still bound to the Worker).
   const keptHashes = mode === "rollback" ? Object.fromEntries(Object.entries(previousHashes).filter(([name]) => !(name in upload.secrets))) : {};
   return {
