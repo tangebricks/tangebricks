@@ -10,7 +10,7 @@
     "toolCalls": 4,
     "conversationTokens": 3480,
     "modelVisibleTokens": 3072,
-    "firstPartySourceTokens": 83697,
+    "firstPartySourceTokens": 83752,
     "generatedFilesOnlyTokens": 22754,
     "ratioPercent": 4.2,
     "ratioAgainstGeneratedFilesOnlyPercent": 15.3,
@@ -81,7 +81,7 @@
       },
       {
         "path": "bricks/multi-workspace/src/routes.ts",
-        "tokens": 11144
+        "tokens": 11199
       },
       {
         "path": "bricks/multi-workspace/src/two-factor-rule.ts",
@@ -283,14 +283,14 @@
       "session": "the whole invoices project with filtered list_bricks ({ query: 'workspace' })",
       "toolCalls": 4,
       "conversationTokens": 3394,
-      "firstPartySourceTokens": 83697,
+      "firstPartySourceTokens": 83752,
       "ratioPercent": 4.1
     },
     "tenBricks": {
       "session": "ten bricks and the invoices table in four calls",
       "toolCalls": 4,
       "conversationTokens": 3812,
-      "firstPartySourceTokens": 188197,
+      "firstPartySourceTokens": 188252,
       "filesBuilt": 0,
       "ratioPercent": 2
     },
@@ -298,7 +298,7 @@
       "session": "workspaces and invoices without the wallet",
       "toolCalls": 4,
       "conversationTokens": 2962,
-      "firstPartySourceTokens": 42328,
+      "firstPartySourceTokens": 42383,
       "ratioPercent": 7
     },
     "eightTables": {
@@ -319,8 +319,8 @@
     }
   },
   "provenance": {
-    "generatedAt": "2026-12-31T06:34:46.455Z",
-    "gitSha": "59502d8cde52e328c39b837ed9c848c97859706d",
+    "generatedAt": "2026-12-31T07:42:39.806Z",
+    "gitSha": "a347038dd0029585197da46e9c5389de794b8248",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"
