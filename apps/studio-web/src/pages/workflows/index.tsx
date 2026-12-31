@@ -39,7 +39,14 @@ import { WorkflowTest } from "./test-run-popover.tsx";
 
 /** The page's h1 and its one line for a newcomer. */
 const header = <PageHeader title={WORKFLOW_PAGE_COPY.title} description={WORKFLOW_PAGE_COPY.description} />;
-const deployedHeader = <PageHeader title={WORKFLOW_PAGE_COPY.title} description={WORKFLOW_PAGE_COPY.descriptionDeployed} />;
+
+/** The same header over a workflow with steps: once the project is deployed, it says what a trigger does there. */
+function CanvasHeader() {
+  const projectId = useStudioStore((s) => s.activeProjectId);
+  const orgId = useStudioStore((s) => s.activeOrgId);
+  const deployed = useEnvironments(projectId, orgId).data?.environments.some((e) => typeof e.deployedRev === "number");
+  return deployed ? <PageHeader title={WORKFLOW_PAGE_COPY.title} description={WORKFLOW_PAGE_COPY.descriptionDeployed} /> : header;
+}
 
 /** The workflows the canvas can show: the project's, or while comparing, the compared state's plus the removed ones. */
 function canvasWorkflows(projectState: BlueprintState | null, diff: { fromState: BlueprintState; toState: BlueprintState } | null): WorkflowDefinition[] {
@@ -152,11 +159,6 @@ export function WorkflowsPage({ workflowId }: { workflowId: string | null }) {
   const edit = useCan("edit_blueprint");
   const runTests = useCan("run_tests");
   // Story 9.8 review: a replay is read-only from the moment the URL names it (loading, failed or shown).
-  const environments = useEnvironments(
-    useStudioStore((s) => s.activeProjectId),
-    useStudioStore((s) => s.activeOrgId),
-  );
-  const deployed = environments.data?.environments.some((e) => typeof e.deployedRev === "number") ?? false;
   const replaying = useStudioStore((s) => replayLocked(s));
   const runsOpen = useStudioStore((s) => s.runHistoryDrawerOpen && s.view.drawerTab === "runs");
   const replayShown = useStudioStore((s) => Boolean(s.activeReplayRun || s.replayLoading || s.replayProblem));
@@ -320,7 +322,7 @@ export function WorkflowsPage({ workflowId }: { workflowId: string | null }) {
       <InspectorLayout storageKey="workflows" className="h-full min-h-0" inspector={inspector}>
         <div data-testid="workflows-content" className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto pr-2">
           {/* A workflow without steps shows the trigger chooser, which says it already. */}
-          {deployed && (current?.nodes.length ?? 0) > 0 ? deployedHeader : header}
+          {(current?.nodes.length ?? 0) > 0 ? <CanvasHeader /> : header}
           <WorkflowCanvasView
             bar={
               current ? (
