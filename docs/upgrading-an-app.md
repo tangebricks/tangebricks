@@ -238,6 +238,7 @@ What your users may notice, and what to do. It applies to the bricks your app ha
 | An `owner` invite in the list has `token: null` for an admin (multi-workspace) | Leave out the link when there is no token |
 | The workflow steps Create Entity Record and Send In-App Notification now write (dynamic-entities, in-app-notifications). In a deployed app they failed until now | Look at the workflows that have them before you deploy: their runs start to store records and to notify members. If your app runs workflows itself, wire `createEntityRecordExecutor({ entities })` |
 | A schedule with an hour, day, month or weekday runs only then, in UTC (cron-alarms). Until now only the minute counted | Look at such schedules. One that was meant to run every hour needs `0 * * * *` |
+| An app that Studio deploys calls addresses on its own domain as a visitor does, through your firewall, Access and Worker routes | Look at it only if the app is on your own domain and calls another address there. In an app from `npm create`, `wrangler.jsonc` stays as it is: add `global_fetch_strictly_public` to `compatibility_flags` if a schedule or webhook has to call the app's own address |
 
 If you wrote your own sign-in page, it has to handle `TWO_FACTOR_REQUIRED` before your users turn on two-factor sign-in. If
 your app calls GitHub's or Google's API for its users, set `providerTokens`. Both are in core-auth's notes, which the

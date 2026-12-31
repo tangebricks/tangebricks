@@ -528,7 +528,8 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       "src/index.ts": "add17d3556bd456059dfac6e147af6570198e0a3e4a8c39b043823de6d70edd7",
       // Story 6.9: credit-wallet's credit_paid_marks table changes the privacy manifest and the entry's purge.
       "src/privacy.generated.ts": "18d304dd57753d2a3fa24252ca8236475821f67f69790fec285ad46c41b830f8",
-      "wrangler.jsonc": "51a896113879877ee510ccf716f7ae3f433798098a10c686b0c5b646ec250043",
+      // Story 14.15: wrangler.jsonc has the flag that lets the app call its own address.
+      "wrangler.jsonc": "5ba2cac76d57eaa42e03fdba4d948796c1e528c8e2959c5b5c907ed0dd59d004",
     });
 
     const invoiceFlowHashes = await hashFiles(files(INVOICE_FLOW_BLUEPRINT).files);
@@ -575,7 +576,8 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 14.15: /readyz reads the columns of the entities' tables, so the entry of an app with entities changed.
       "src/index.ts": "d0282eeb9cd08ac79beb0a7a5fcdaf76ef352dd110bc518cc78706c36f701773",
       "src/privacy.generated.ts": "a8e15d3528c73b11aa2ad3a721a1a5abe9a23b55c6d6cefcd56b639c4e7ebc7b",
-      "wrangler.jsonc": "dce4f2410380b3d6191f87b3800b03e590155dbb167d2bd9a8364dce47c410c3",
+      // Story 14.15: wrangler.jsonc has the flag that lets the app call its own address.
+      "wrangler.jsonc": "2c830dba7587738fb9cc45197b631345dea610d95d4f8ee93b67f8cf501e0df3",
     });
   });
 
@@ -618,7 +620,8 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
       "src/index.ts": "4dbbb3a4ad4bf96736ac491babbd901b1d640758f47ccf0b51e326c8a4d68e1d",
       "src/privacy.generated.ts": "d6a5c5ca60cf0d99689e9b432206ac2e776aaee32d2028593a515f151000a866",
-      "wrangler.jsonc": "edfde60865bf4b0ebeb37ec86f0139ab5a7387e404e68579d299348abf065fa5",
+      // Story 14.15: wrangler.jsonc has the flag that lets the app call its own address.
+      "wrangler.jsonc": "8c40156fd8f04d9820e64cd1cddf0a943ca1dbdc1a45424107a20daac047f98e",
     });
   });
 

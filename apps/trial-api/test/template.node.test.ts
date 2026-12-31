@@ -7,7 +7,7 @@ import { newKey, startBackend } from "./support/harness.ts";
 
 it("the deployed template serves its page and signs a person in with the code the trial shows", async () => {
   const template = await buildTemplate("reference-ai-saas");
-  expect(template).toMatchObject({ ai: true, compatibilityFlags: ["nodejs_compat"] });
+  expect(template).toMatchObject({ ai: true, compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"] });
   const b = await startBackend({}, { template });
   let app: Miniflare | undefined;
   try {

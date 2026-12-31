@@ -47,6 +47,8 @@ describe("UC9.4 — Observability preset: Workers Logs, Logpush and a Tail Worke
 
     const tailWrangler = JSON.parse(result.files["tail/wrangler.jsonc"]!.replace(/^\/\/.*\n/, ""));
     expect(tailWrangler.name).toBe("observed-app-tail");
+    // Story 14.15: its alerts may go to another Worker of the same account.
+    expect(tailWrangler.compatibility_flags).toEqual(["global_fetch_strictly_public"]);
     expect(tailWrangler.main).toBe("src/index.ts");
   });
 

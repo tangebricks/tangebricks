@@ -1,5 +1,5 @@
 import { transform } from "sucrase";
-import { IntegrationManifestSchema, PROJECT_INTEGRATIONS_FILE, formatIssues } from "@tangebricks/assembler";
+import { IntegrationManifestSchema, PROJECT_INTEGRATIONS_FILE, appCompatibilityFlags, formatIssues } from "@tangebricks/assembler";
 import { PROJECT_ENTITIES_FILE } from "../project-entities.ts";
 import { offersMcpOAuth, resolvePublicMode } from "../public-mode.ts";
 import { LexError, lexModule, rewriteSpecifiers } from "./lexer.ts";
@@ -82,7 +82,7 @@ export interface ComposeResult {
   mainModule: string;
   /** Sorted by name: the entry, the app's modules, then the kit's. */
   modules: ComposedModule[];
-  /** ["nodejs_compat"] when an uploaded module imports node:*; otherwise []. */
+  /** Those of every app, and "nodejs_compat" when an uploaded module imports node:*. */
   compatibilityFlags: string[];
   /** sha256 over the sorted (name, sha256) lines: the code alone. */
   codeSha: string;
@@ -344,7 +344,7 @@ export async function compose(input: ComposeInput): Promise<ComposeResult> {
   return {
     mainModule: MAIN_MODULE,
     modules,
-    compatibilityFlags: usesNode ? ["nodejs_compat"] : [],
+    compatibilityFlags: appCompatibilityFlags(usesNode),
     codeSha,
     bundleSha,
     kitHash: kit.kitHash,

@@ -16,6 +16,10 @@
 - A schedule that was paused and is switched on again waits for its next time. It used to run once at once for the time it was off.
 - `POST /schedules` refuses a date that never comes (`0 0 31 2 *`) with 400. A stored one is switched off when it is due.
 
+- The id of a Workflow instance that a schedule starts is `<schedule id>-<time without punctuation>`. It was `cron:<id>:<time>`, with
+  characters that Cloudflare does not allow in an id. The same slot still gives the same id. The `Idempotency-Key` of a call to a web address
+  stays as it was.
+
 ### Added
 
 - `POST /schedules` with a `timezone` other than UTC answers with a `notice`: the zone is stored and does not change when the schedule
