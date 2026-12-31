@@ -183,7 +183,7 @@ export function createSandboxRoutes({ dataSchemas }: SandboxRoutesOptions) {
     }
 
     const active = await db
-      .prepare("SELECT sandbox_id FROM studio_sandboxes WHERE project_id = ? AND status = 'active' ORDER BY created_at DESC LIMIT 1")
+      .prepare("SELECT sandbox_id FROM studio_sandboxes WHERE project_id = ? AND status = 'active' ORDER BY created_at DESC, expires_at DESC LIMIT 1")
       .bind(project)
       .first<{ sandbox_id: string }>();
     const sandboxPlatform = studioSandboxPlatformFor(c.env, project);

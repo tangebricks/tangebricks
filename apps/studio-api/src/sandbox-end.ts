@@ -67,3 +67,38 @@ export async function stillEndsAt(db: D1Like, sandbox: { sandbox_id: string; pro
     .first();
   return row !== null;
 }
+
+/**
+ * Story 14.56: runs `remove`, which deletes a sandbox whose build went to the person's own account, only while the sandbox is
+ * still the one that moved (its build and its end, which every deploy moves) and no deploy to the project's sandbox runs. False:
+ * it is not, and nothing ran. The check and the hold are one statement, and the hold is a running sandbox deploy, so until
+ * `remove` ends a new deploy is refused (sandbox-deploy-guard.ts). It is not one for the whole move: that would count as one of the day's
+ * deploys, and a claim lapses before a slow move ends.
+ */
+export async function withSandboxHeld(
+  db: D1Like,
+  moved: { sandboxId: string; project: string; buildHash: string; expiresAt: string },
+  remove: () => Promise<void>,
+): Promise<boolean> {
+  const holdId = `sbxdep_hold_${crypto.randomUUID()}`;
+  await db
+    .prepare(
+      `INSERT INTO sandbox_deploys (deploy_id, project_id, sandbox_id, env_name, status, started_at)
+       SELECT ?1, ?2, ?3, 'preview', 'running', ?4
+       WHERE EXISTS (SELECT 1 FROM studio_sandboxes WHERE sandbox_id = ?3 AND project_id = ?2 AND build_hash = ?5 AND expires_at = ?6)
+         AND NOT ${deployRuns("?2", "?7")}`,
+    )
+    .bind(holdId, moved.project, moved.sandboxId, new Date().toISOString(), moved.buildHash, moved.expiresAt, deployAliveSince())
+    .run();
+  if (!(await db.prepare("SELECT 1 AS hit FROM sandbox_deploys WHERE deploy_id = ?").bind(holdId).first())) return false;
+  try {
+    await remove();
+  } finally {
+    await db
+      .prepare("DELETE FROM sandbox_deploys WHERE deploy_id = ?")
+      .bind(holdId)
+      .run()
+      .catch((cause: unknown) => console.error("a moved sandbox's hold was not given back:", cause instanceof Error ? cause.message : cause));
+  }
+  return true;
+}

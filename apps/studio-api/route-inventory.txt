@@ -1311,7 +1311,7 @@ POST /api/projects/:project/sandbox/deploy
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
-    guard authorizeProjectAccess(db, resolved.caller, project, "mutate", bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "deploy") -> exits if !authz.ok with authz.status
+    guard authorizeProjectAccess(db, resolved.caller, project, "mutate", namedOrg ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "deploy") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     guard claimSandboxDeploy(c.env, c.req.raw, claimed) -> exits if !claim.ok with claim.status
     refuses claim.status if !claim.ok
@@ -1326,7 +1326,7 @@ POST /api/projects/:project/sandbox/promote-to-byoc
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
-    guard authorizeProjectAccess(db, resolved.caller, project, "mutate", bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "deploy") -> exits if !authz.ok with authz.status
+    guard authorizeProjectAccess(db, resolved.caller, project, "mutate", namedOrg ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "deploy") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     guard refuseUnseenMove(rawBody, promoted) -> exits if unseen with its own answer
     guard verifyDeployTokenForRoute(c.env, inlineToken, bodyData?.accountId, appOptions.deploy) -> exits if !inlineVerified.ok with its own answer [when inlineToken]
@@ -1707,7 +1707,7 @@ claimProject
     body db48dc72
     guard refuseProjectName(db, project, orgId) -> exits if refusal with its own answer
 claimSandboxDeploy
-    body badd8184
+    body 40d0a4c2
 closeConnections
     calls orgStoppedSql
 closeRemovedMemberSockets

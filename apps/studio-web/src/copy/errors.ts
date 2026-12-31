@@ -345,6 +345,10 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   // Sandbox
   SANDBOX_NOT_FOUND: { sentence: "The sandbox has ended.", fix: "Deploy again to start a new free sandbox." },
   SANDBOX_EXPIRED: { sentence: "The sandbox's 7 days are over.", fix: "Deploy again for a new sandbox, or move to your Cloudflare account." },
+  SANDBOX_ALREADY_MOVED: {
+    sentence: "This sandbox was already moved to your Cloudflare account.",
+    fix: "Deploy from the Deploys page, or start a new sandbox first.",
+  },
   SANDBOX_ID_IN_USE: { sentence: "That sandbox is already in use.", fix: "Try again; Studio picks a new one." },
   SANDBOX_ID_REQUIRED: BAD_REQUEST,
   SANDBOX_ID_RESERVED: { sentence: "That sandbox name is kept for the project's test data.", fix: "Leave the name empty and Studio picks one." },

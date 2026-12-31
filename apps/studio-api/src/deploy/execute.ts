@@ -466,24 +466,17 @@ async function deployHeldEnvironment(params: Execution, claim: EnvironmentClaim,
       }),
   );
 
-  const updatedEnvs = await listProjectDeployEnvironments(db, {
-    orgId,
-    projectId: project,
+  // Story 14.56: the deploy is done and recorded: a failure to read it back is not one of the deploy.
+  const readBack = async () => {
+    const updatedEnvs = await listProjectDeployEnvironments(db, { orgId, projectId: project });
+    const updatedEnvRecord = updatedEnvs.find((e) => e.envName === envName) ?? ctx.envRecord;
+    const hashes = { currentRev: ctx.headRevision, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash };
+    return enrichEnvironmentWithDriftAndHistory(db, project, updatedEnvRecord, hashes, env, deployContext);
+  };
+  const enrichedEnvRecord = await readBack().catch((cause: unknown) => {
+    console.error("a deploy was recorded but not read back:", deployId, cause instanceof Error ? cause.message : cause);
+    return null;
   });
-  const updatedEnvRecord = updatedEnvs.find((e) => e.envName === envName) ?? ctx.envRecord;
-  const enrichedEnvRecord = await enrichEnvironmentWithDriftAndHistory(
-    db,
-    project,
-    updatedEnvRecord,
-    {
-      currentRev: ctx.headRevision,
-      buildHash: ctx.buildHash,
-      codeHash: ctx.codeHash,
-      graphHash: ctx.graphHash,
-    },
-    env,
-    deployContext,
-  );
 
   return {
     ok: true as const,
@@ -515,6 +508,6 @@ async function deployHeldEnvironment(params: Execution, claim: EnvironmentClaim,
       assembleCount: ctx.assembleCount,
     },
     plan: ctx.plan,
-    environment: accountAsSeen(enrichedEnvRecord, params.privateDetails),
+    ...(enrichedEnvRecord ? { environment: accountAsSeen(enrichedEnvRecord, params.privateDetails) } : {}),
   };
 }

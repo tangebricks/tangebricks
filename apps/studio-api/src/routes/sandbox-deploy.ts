@@ -21,6 +21,8 @@ import { defaultSandboxIdFor } from "../project-purge.ts";
 import { moveSandboxEnd } from "../sandbox-end.ts";
 import { claimSandboxDeploy, guardSandboxUpload, sandboxDeployStarted } from "../sandbox-deploy-guard.ts";
 import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
+import { usableBuild } from "../deploy/outdated-build.ts";
+import { readDeployBody } from "../deploy/request-schemas.ts";
 import { secretServes } from "../secret-scope.ts";
 import { saveBuild } from "../studio-builds.ts";
 import { generateUuidV7, recordStudioOnboardingEvent } from "../security/token-vault.ts";
@@ -121,33 +123,13 @@ export function createSandboxDeployRoutes({ catalog, appOptions, dataSchemas }: 
     const db = c.env.STUDIO_DB;
     await ensureStudioD1Schema(db);
 
-    const rawBody = await c.req.json().catch(() => undefined);
-    const parsedBody = DeploySandboxBodySchema.safeParse(rawBody);
-    if (!parsedBody.success) {
-      return c.json(
-        {
-          error: {
-            code: "VALIDATION_FAILED",
-            message: parsedBody.error.issues.map((i) => i.message).join("; "),
-            issues: parsedBody.error.issues,
-          },
-        },
-        422,
-      );
-    }
-    const bodyData = parsedBody.data;
+    const { data: bodyData, orgId: namedOrg, refused } = await readDeployBody(c.req, DeploySandboxBodySchema);
 
-    const authz = await authorizeProjectAccess(
-      db,
-      resolved.caller,
-      project,
-      "mutate",
-      bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"),
-      "deploy",
-    );
+    const authz = await authorizeProjectAccess(db, resolved.caller, project, "mutate", namedOrg ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "deploy");
     if (!authz.ok) {
       return c.json({ error: authz.error }, authz.status);
     }
+    if (refused) return c.json(refused, 400);
 
     // Review 8.15 (finding 1): a caller's clock and expiry are test hooks, honoured only in test or development. Elsewhere
     // the sandbox's day and its 7-day expiry come from the real clock, so no caller can keep a sandbox alive for ever.
@@ -233,22 +215,25 @@ export function createSandboxDeployRoutes({ catalog, appOptions, dataSchemas }: 
     const buildStartedMs = clock();
     let buildOutcome: { action: "create" | "unchanged"; status: "succeeded" | "skipped"; summary: string };
     // Check content-addressed builds cache first
-    const cachedRow = await db
-      .prepare(
-        `SELECT build_hash, code_hash, graph_hash, bundle_code, files_json, assemble_count
-         FROM builds
-         WHERE project_id = ? AND revision = ? AND semantic_hash = ?
-         LIMIT 1`,
-      )
-      .bind(project, current.revision, current.semanticHash)
-      .first<{
-        build_hash: string;
-        code_hash: string;
-        graph_hash: string;
-        bundle_code: string;
-        files_json: string;
-        assemble_count: number;
-      }>();
+    const cachedRow = usableBuild(
+      await db
+        .prepare(
+          `SELECT build_hash, code_hash, graph_hash, bundle_code, files_json, assemble_count
+           FROM builds
+           WHERE project_id = ? AND revision = ? AND semantic_hash = ?
+           ORDER BY created_at DESC, rowid DESC
+           LIMIT 1`,
+        )
+        .bind(project, current.revision, current.semanticHash)
+        .first<{
+          build_hash: string;
+          code_hash: string;
+          graph_hash: string;
+          bundle_code: string;
+          files_json: string;
+          assemble_count: number;
+        }>(),
+    );
 
     let buildHash: string;
     let codeHash: string;
@@ -318,6 +303,20 @@ export function createSandboxDeployRoutes({ catalog, appOptions, dataSchemas }: 
           }
         }
       } else {
+        // A project with nothing to build yet still gets a sandbox, which only answers "ok". Story 14.56: it never takes the
+        // place of an app that runs. Only a real build has a row in `builds`.
+        const runningApp = await db
+          .prepare(
+            `SELECT 1 AS hit FROM studio_sandboxes s JOIN builds b ON b.build_hash = s.build_hash AND b.project_id = s.project_id
+             WHERE s.project_id = ? AND s.status = 'active' LIMIT 1`,
+          )
+          .bind(project)
+          .first();
+        if (runningApp) {
+          const message = `Revision ${current.revision} could not be built, so nothing was deployed and the sandbox still runs what it ran: ${assembled.errors.join("; ")}`;
+          const issues = assembled.errors.map((err) => ({ code: "ASSEMBLE_ERROR", path: "project", message: err }));
+          return c.json({ error: { code: "ASSEMBLE_FAILED", message, issues } }, 422);
+        }
         buildHash = current.semanticHash || `sha256_rev_${current.revision}`;
         codeHash = computeBlueprintCodeHash(current.state);
         graphHash = computeBlueprintGraphHash(current.state);
@@ -339,7 +338,7 @@ export function createSandboxDeployRoutes({ catalog, appOptions, dataSchemas }: 
         `SELECT sandbox_id, dispatch_namespace, created_at, expires_at
          FROM studio_sandboxes
          WHERE project_id = ? AND status = 'active'
-         ORDER BY created_at DESC
+         ORDER BY created_at DESC, expires_at DESC
          LIMIT 1`,
       )
       .bind(project)
@@ -366,9 +365,9 @@ export function createSandboxDeployRoutes({ catalog, appOptions, dataSchemas }: 
     }
     // Story 16: a sandbox id held by another project is never reused (or overwritten) for this one.
     const sandboxOwner = await db
-      .prepare("SELECT project_id FROM studio_sandboxes WHERE sandbox_id = ? LIMIT 1")
+      .prepare("SELECT project_id, status, created_at FROM studio_sandboxes WHERE sandbox_id = ? LIMIT 1")
       .bind(sandboxId)
-      .first<{ project_id: string }>();
+      .first<{ project_id: string; status: string; created_at: string }>();
     if (sandboxOwner && sandboxOwner.project_id !== project) {
       return c.json(
         {
@@ -381,7 +380,8 @@ export function createSandboxDeployRoutes({ catalog, appOptions, dataSchemas }: 
       );
     }
     const dispatchNamespace = claim.dispatchNamespace ?? bodyData?.dispatchNamespace ?? existingActiveSandbox?.dispatch_namespace ?? "px-sandboxes";
-    const createdAt = existingActiveSandbox?.created_at ?? nowIso;
+    // Story 14.56: this sandbox's own day, never another one's: the project's newest sandbox is the one it shows and deploys to.
+    const createdAt = sandboxOwner?.status === "active" ? sandboxOwner.created_at : nowIso;
     const expiresAt = callerExpiresAt ?? new Date(nowMs + SANDBOX_TTL_MS).toISOString();
 
     const workflows: Array<{ name: string; className: string }> = [];
@@ -513,7 +513,10 @@ export function createSandboxDeployRoutes({ catalog, appOptions, dataSchemas }: 
               { env: c.env, project, orgId: authz.orgId, userId: resolved.caller.userId, target: sandboxTarget, platform: sandboxPlatform },
               (step) => reporter.provisionerStepStarted(step),
             ),
-            onStep: (step) => reporter.provisionerStepFinished(step, clock()),
+            onStep: (step) => {
+              if (step.status === "succeeded") keepApprovalSpent(c.req.raw); // changed from here on, also when a later step fails
+              return reporter.provisionerStepFinished(step, clock());
+            },
           },
           sandboxTarget,
         );
@@ -573,6 +576,7 @@ export function createSandboxDeployRoutes({ catalog, appOptions, dataSchemas }: 
            deployed_rev = excluded.deployed_rev,
            preview_url = excluded.preview_url,
            status = 'active',
+           created_at = excluded.created_at,
            expires_at = excluded.expires_at,
            destroyed_at = NULL
          WHERE studio_sandboxes.project_id = excluded.project_id`,

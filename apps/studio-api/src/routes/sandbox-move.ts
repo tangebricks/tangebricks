@@ -11,11 +11,12 @@ import { loadProjectSandboxSummary } from "../sandbox-summary.ts";
 import { accountAsSeen, seesPrivateDetails, withoutAccountNames } from "../audit-details.ts";
 import { moveApprovalOf, moveDestination, refuseChangedMove, refuseMoverNow, stoppedAtProduction } from "../move-approval.ts";
 import { recordedAfter } from "../recorded-after.ts";
+import { withSandboxHeld } from "../sandbox-end.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import type { DeployContext } from "../deploy/context.ts";
-import { ConfirmTimedJobsSchema } from "../deploy/request-schemas.ts";
+import { ConfirmTimedJobsSchema, readDeployBody } from "../deploy/request-schemas.ts";
 import { executeEnvironmentDeployment } from "../deploy/execute.ts";
 import { planMove, readyForProduction, readyToMove } from "../deploy/move-secrets.ts";
 import { refuseUnseenMove } from "../deploy/shown-plan.ts";
@@ -71,33 +72,13 @@ export function createSandboxMoveRoutes(deployContext: DeployContext) {
     const db = c.env.STUDIO_DB;
     await ensureStudioD1Schema(db);
 
-    const rawBody = await c.req.json().catch(() => undefined);
-    const parsedBody = PromoteSandboxToByocBodySchema.safeParse(rawBody);
-    if (!parsedBody.success) {
-      return c.json(
-        {
-          error: {
-            code: "VALIDATION_FAILED",
-            message: parsedBody.error.issues.map((i) => i.message).join("; "),
-            issues: parsedBody.error.issues,
-          },
-        },
-        422,
-      );
-    }
-    const bodyData = parsedBody.data;
+    const { raw: rawBody, data: bodyData, orgId: namedOrg, refused } = await readDeployBody(c.req, PromoteSandboxToByocBodySchema);
 
-    const authz = await authorizeProjectAccess(
-      db,
-      resolved.caller,
-      project,
-      "mutate",
-      bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"),
-      "deploy",
-    );
+    const authz = await authorizeProjectAccess(db, resolved.caller, project, "mutate", namedOrg ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "deploy");
     if (!authz.ok) {
       return c.json({ error: authz.error }, authz.status);
     }
+    if (refused) return c.json(refused, 400);
 
     // Story 17: copying sample rows read unfiltered rows into STUDIO_DB; the option is gone, and asking for it fails
     // loudly rather than being silently ignored.
@@ -125,6 +106,18 @@ export function createSandboxMoveRoutes(deployContext: DeployContext) {
         },
         404,
       );
+    }
+
+    // Story 14.56: what it ran went to the account then, and the app there may be newer by now. One that ended can still move.
+    if (sandboxSummary.status === "promoted") {
+      const message = `The sandbox of "${project}" was already moved to your Cloudflare account. Nothing was deployed. Deploy from the Deploys page, or start a new sandbox first.`;
+      return c.json({ error: { code: "SANDBOX_ALREADY_MOVED", message } }, 409);
+    }
+    // Story 14.56: the one answer for a token that is not this organization's, whether or not there is one. Without this the
+    // move would go to the account already connected.
+    const namedToken = bodyData?.tokenRef ? await getDeployTokenMetadata(db, bodyData.tokenRef, authz.orgId) : null;
+    if (bodyData?.tokenRef && !namedToken) {
+      return c.json({ error: { code: "TOKEN_NOT_FOUND", message: "No Cloudflare token with that reference in this organization" } }, 404);
     }
 
     // Story 14.43: what moves is the sandbox's build, planned from the revision it was made from, not from the draft.
@@ -165,7 +158,7 @@ export function createSandboxMoveRoutes(deployContext: DeployContext) {
     }
     const connectRefusal = await refuseConnectingProject(db, authz.orgId, project);
     if (connectRefusal) return c.json({ error: connectRefusal.error }, connectRefusal.status);
-    const existingByocToken = !inlineToken && bodyData?.tokenRef ? await getDeployTokenMetadata(db, bodyData.tokenRef, authz.orgId) : null;
+    const existingByocToken = inlineToken ? null : namedToken;
     // Story 11.11: a stored token is used only when it is active and not pending (a pending token deploys nothing).
     if (existingByocToken && !isUsableDeployToken(existingByocToken)) {
       return c.json(
@@ -361,14 +354,21 @@ export function createSandboxMoveRoutes(deployContext: DeployContext) {
     });
     // The app runs in the account by now: a sandbox that cannot be removed stays until it expires, and the answer says so.
     let sandboxDestroyed = false;
-    const { sandboxId, dispatchNamespace, expiresAt } = sandboxSummary;
+    let sandboxKept: { sandboxKept?: "newer_deploy" } = {};
+    const { sandboxId, dispatchNamespace, expiresAt, buildHash } = sandboxSummary;
     const cleanedUp = await recordedAfter(async () => {
-      await sandboxDriver.destroy({ type: "platform-sandbox", sandboxId, dispatchNamespace, expiresAt });
-      sandboxDestroyed = true;
-      await db
-        .prepare("UPDATE studio_sandboxes SET status = 'promoted', destroyed_at = ? WHERE sandbox_id = ? AND project_id = ?")
-        .bind(nowIso, sandboxId, project)
-        .run();
+      const held = await withSandboxHeld(db, { sandboxId, project, buildHash, expiresAt }, async () => {
+        await sandboxDriver.destroy({ type: "platform-sandbox", sandboxId, dispatchNamespace, expiresAt });
+        sandboxDestroyed = true;
+        await db
+          .prepare(
+            `UPDATE studio_sandboxes SET status = 'promoted', destroyed_at = ?
+             WHERE sandbox_id = ? AND project_id = ? AND build_hash = ? AND expires_at = ?`,
+          )
+          .bind(nowIso, sandboxId, project, buildHash, expiresAt)
+          .run();
+      });
+      if (!held) sandboxKept = { sandboxKept: "newer_deploy" };
     });
 
     const moveRow = {
@@ -387,6 +387,7 @@ export function createSandboxMoveRoutes(deployContext: DeployContext) {
         reusedCachedBuild,
         assembleCalledDuringPromote,
         sandboxDestroyed,
+        ...sandboxKept,
       },
       request: c.req.raw,
     };
@@ -397,9 +398,10 @@ export function createSandboxMoveRoutes(deployContext: DeployContext) {
       ...(await recordedAfter(() => recordStudioAuditLog(db, moveRow))),
     };
 
-    const updatedEnvironments = await listProjectDeployEnvironments(db, {
-      orgId: authz.orgId,
-      projectId: project,
+    // The move is done and recorded: a failure to read it back is not one of the move.
+    const updatedEnvironments = await listProjectDeployEnvironments(db, { orgId: authz.orgId, projectId: project }).catch((cause: unknown) => {
+      console.error("a move was recorded but not read back:", byocPreviewResult.deployId, cause instanceof Error ? cause.message : cause);
+      return null;
     });
 
     return c.json(
@@ -419,12 +421,13 @@ export function createSandboxMoveRoutes(deployContext: DeployContext) {
         assembleCalledDuringPromote,
         sandboxDestroyed,
         oldSandboxDestroyed: sandboxDestroyed,
+        ...sandboxKept,
         byocDeployment: byocPreviewResult,
         byocDeploy: byocPreviewResult.deployment,
         ...(byocProductionResult ? { byocProductionDeployment: byocProductionResult } : {}),
         previewEnvironment: byocPreviewResult.environment,
         environment: byocPreviewResult.environment,
-        environments: updatedEnvironments.map((environment) => accountAsSeen(environment, privateDetails)),
+        ...(updatedEnvironments ? { environments: updatedEnvironments.map((environment) => accountAsSeen(environment, privateDetails)) } : {}),
       },
       200,
     );

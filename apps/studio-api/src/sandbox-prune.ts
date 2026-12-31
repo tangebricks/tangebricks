@@ -1,6 +1,7 @@
 // Issue #218: removing sandboxes that are past their end, moved from index.ts.
 import type { D1Like } from "@tangebricks/sdk";
 import { studioMemorySandboxPlatform } from "./studio-sandbox-platform.ts";
+import { recordedAfter } from "./recorded-after.ts";
 import { recordStudioAuditLog } from "./auth.ts";
 import { ensureStudioD1Schema } from "./blueprint-do.ts";
 import { stillEndsAt } from "./sandbox-end.ts";
@@ -8,11 +9,16 @@ import type { SandboxPlatform } from "../../../packages/deploy/src/sandbox-dispa
 import { HostedSandboxTarget } from "../../../packages/deploy/src/target.ts";
 
 export interface PruneExpiredSandboxesResult {
-  ok: true;
+  /** False when at least one sandbox could not be removed: it stays, and the next run tries it again. */
+  ok: boolean;
   evaluatedAt: string;
   prunedCount: number;
   prunedSandboxIds: string[];
   prunedProjects: string[];
+  failedCount: number;
+  failedSandboxIds: string[];
+  /** Some were removed without a line in the audit log. */
+  notRecorded?: true;
 }
 
 export async function pruneExpiredSandboxes(
@@ -32,7 +38,7 @@ export async function pruneExpiredSandboxes(
         : typeof options?.now === "string"
           ? Date.parse(options.now)
           : Date.now();
-  const effectiveNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const effectiveNowMs = Number.isFinite(new Date(nowMs).getTime()) ? nowMs : Date.now();
   const nowIso = new Date(effectiveNowMs).toISOString();
   const platformOption = options?.platform ?? studioMemorySandboxPlatform;
   const platformFor = (project: string): SandboxPlatform => (typeof platformOption === "function" ? platformOption(project) : platformOption);
@@ -56,45 +62,52 @@ export async function pruneExpiredSandboxes(
   const prunedSandboxIds: string[] = [];
   const prunedProjects: string[] = [];
   const seenSandboxIds = new Set<string>();
+  const failedSandboxIds: string[] = [];
+  let logged: { notRecorded?: true } = {};
+  /** Story 14.56: one sandbox that cannot be removed does not keep the others. */
+  const orFailed = async (sandboxId: string, remove: () => Promise<void>) => {
+    try {
+      await remove();
+    } catch (error) {
+      failedSandboxIds.push(sandboxId);
+      console.error("an expired sandbox could not be removed:", sandboxId, error instanceof Error ? error.message : error);
+    }
+  };
 
   for (const row of rowsRes.results ?? []) {
     const expMs = Date.parse(row.expires_at);
     if (Number.isFinite(expMs) && expMs <= effectiveNowMs) {
       seenSandboxIds.add(row.sandbox_id);
-      if (!(await stillEndsAt(db, row))) continue;
-      await driverFor(row.project_id).destroy({
-        type: "platform-sandbox",
-        sandboxId: row.sandbox_id,
-        dispatchNamespace: row.dispatch_namespace || "px-sandboxes",
-        expiresAt: row.expires_at,
-      });
-      await db
-        .prepare(
-          `UPDATE studio_sandboxes
-           SET status = 'expired', destroyed_at = ?
-           WHERE sandbox_id = ? AND expires_at = ?`,
-        )
-        .bind(nowIso, row.sandbox_id, row.expires_at)
-        .run();
-      await recordStudioAuditLog(db, {
-        orgId: row.org_id || "org_default",
-        projectId: row.project_id,
-        actorType: "agent",
-        actorId: "system:sandbox-reaper",
-        action: "sandbox.expire_reap",
-        status: "succeeded",
-        targetRef: row.sandbox_id,
-        details: {
+      await orFailed(row.sandbox_id, async () => {
+        if (!(await stillEndsAt(db, row))) return;
+        await driverFor(row.project_id).destroy({
+          type: "platform-sandbox",
           sandboxId: row.sandbox_id,
-          projectId: row.project_id,
+          dispatchNamespace: row.dispatch_namespace || "px-sandboxes",
           expiresAt: row.expires_at,
-          evaluatedAt: nowIso,
-        },
+        });
+        await db
+          .prepare(
+            `UPDATE studio_sandboxes
+             SET status = 'expired', destroyed_at = ?
+             WHERE sandbox_id = ? AND expires_at = ?`,
+          )
+          .bind(nowIso, row.sandbox_id, row.expires_at)
+          .run();
+        prunedSandboxIds.push(row.sandbox_id);
+        if (!prunedProjects.includes(row.project_id)) prunedProjects.push(row.project_id);
+        const reaped = {
+          orgId: row.org_id || "org_default",
+          projectId: row.project_id,
+          actorType: "agent" as const,
+          actorId: "system:sandbox-reaper",
+          action: "sandbox.expire_reap",
+          status: "succeeded",
+          targetRef: row.sandbox_id,
+          details: { sandboxId: row.sandbox_id, projectId: row.project_id, expiresAt: row.expires_at, evaluatedAt: nowIso },
+        };
+        logged = { ...logged, ...(await recordedAfter(() => recordStudioAuditLog(db, reaped))) };
       });
-      prunedSandboxIds.push(row.sandbox_id);
-      if (!prunedProjects.includes(row.project_id)) {
-        prunedProjects.push(row.project_id);
-      }
     }
   }
 
@@ -105,33 +118,38 @@ export async function pruneExpiredSandboxes(
     if (seenSandboxIds.has(worker.sandboxId)) continue;
     const expMs = Date.parse(worker.expiresAt);
     if (Number.isFinite(expMs) && expMs <= effectiveNowMs) {
-      await driverFor(worker.projectId).destroy({
-        type: "platform-sandbox",
-        sandboxId: worker.sandboxId,
-        dispatchNamespace: worker.dispatchNamespace || "px-sandboxes",
-        expiresAt: worker.expiresAt,
+      await orFailed(worker.sandboxId, async () => {
+        await driverFor(worker.projectId).destroy({
+          type: "platform-sandbox",
+          sandboxId: worker.sandboxId,
+          dispatchNamespace: worker.dispatchNamespace || "px-sandboxes",
+          expiresAt: worker.expiresAt,
+        });
+        await db
+          .prepare(
+            `UPDATE studio_sandboxes
+             SET status = 'expired', destroyed_at = ?
+             WHERE sandbox_id = ?`,
+          )
+          .bind(nowIso, worker.sandboxId)
+          .run()
+          .catch(() => {});
+        prunedSandboxIds.push(worker.sandboxId);
+        if (worker.projectId && !prunedProjects.includes(worker.projectId)) prunedProjects.push(worker.projectId);
       });
-      await db
-        .prepare(
-          `UPDATE studio_sandboxes
-           SET status = 'expired', destroyed_at = ?
-           WHERE sandbox_id = ?`,
-        )
-        .bind(nowIso, worker.sandboxId)
-        .run()
-        .catch(() => {});
-      prunedSandboxIds.push(worker.sandboxId);
-      if (worker.projectId && !prunedProjects.includes(worker.projectId)) {
-        prunedProjects.push(worker.projectId);
-      }
     }
   }
 
+  const failedCount = failedSandboxIds.length;
+  if (failedCount > 0) console.error(`${failedCount} expired sandbox(es) could not be removed; the next run tries again`);
   return {
-    ok: true,
+    ok: failedCount === 0,
     evaluatedAt: nowIso,
     prunedCount: prunedSandboxIds.length,
     prunedSandboxIds,
     prunedProjects,
+    failedCount,
+    failedSandboxIds,
+    ...logged,
   };
 }
