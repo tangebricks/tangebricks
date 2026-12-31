@@ -202,6 +202,7 @@ describe("story 15.8: the examples of the guide", () => {
     expect(await chargeRender(db, "j2")).toBe("no_credits");
     expect(await chargeRender(db, "unknown")).toBe("no_job");
     await expect(chargeRender(db, "j3")).rejects.toThrow("WALLET_NOT_FOUND");
+    await openWallet(db, "ws-a"); // a wallet that was used is not filled again
     expect(await balances()).toEqual([
       { workspace_id: "ws-a", balance_milli: 8500 },
       { workspace_id: "ws-b", balance_milli: 1000 },

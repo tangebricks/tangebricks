@@ -371,6 +371,8 @@ export function installPartsApp(folder: string, registry: LocalRegistry, package
 export function checkPartsApp(folder: string, published: readonly string[], work: string): void {
   fail(installProblems(folder, repoRoot, published, PARTS_PACKAGES), "the parts app's install");
   run("npx", ["--no-install", "tsc", "--noEmit", "-p", "tsconfig.json"], folder, work);
+  // The guide says node16 and nodenext find the sub-paths too.
+  run("npx", ["--no-install", "tsc", "--noEmit", "-p", "tsconfig.json", "--module", "nodenext", "--moduleResolution", "nodenext"], folder, work);
   const sizes = PARTS_BUILDS.map((part) => {
     const metafile = `${part.outdir}/meta.json`;
     run("npx", ["--no-install", "wrangler", "deploy", part.entry, "--dry-run", "--outdir", part.outdir, "--metafile", metafile], folder, work);

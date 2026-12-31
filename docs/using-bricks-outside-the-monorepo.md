@@ -187,7 +187,7 @@ Four bricks have a part you can import without the rest. The import is the packa
 
 | Import | What it exports | Without |
 |---|---|---|
-| `@tangebricks/credit-wallet/service` | `createWallet`, `walletCharger` and their types: the ledger | the routes, prices, balance import and workflow nodes |
+| `@tangebricks/credit-wallet/service` | `createWallet`, `walletCharger` and their types: the ledger | the routes, setting and listing prices, balance import and workflow nodes |
 | `@tangebricks/multi-workspace/middleware` | `workspaceMiddleware`, `requireNotSuspended`, `requireWorkspaceId`, `getRequestContext`, `isAdminOrOwner` and their types | the workspace, invite and member routes |
 | `@tangebricks/audit-trail/service` | `AuditTrailService` and its types: record, list and export events | the routes, the middleware and the recorder other bricks use |
 | `@tangebricks/edge-traffic-armor/middleware` | `trafficArmorMiddleware` and its types | the routes for IP rules and incidents |
@@ -261,8 +261,7 @@ export function createApp(identity: MiddlewareHandler<WorkspaceEnv>): Hono<Works
 ```
 
 You write the rows the check reads: `mw_workspaces` (`id`, `name`, `owner_id`, `suspended`) and `mw_members` (`workspace_id`, `user_id`,
-`role`: `owner`, `admin` or `member`). Whoever can write `mw_members` decides who gets in, so check the caller's role in the routes that
-do.
+`role`: `owner`, `admin` or `member`). Whoever can write `mw_members` decides who gets in: see "Members" below.
 
 ### What you now do yourself
 
@@ -272,13 +271,26 @@ The routes you leave out also hold checks. With a part, they are yours:
   behind `workspaceMiddleware`, or from a row of your own as above. Never take it from a query, a body or a queue message that a
   caller can write.
 - **Who may do it.** `createWallet`, `walletCharger` and `AuditTrailService` check no role and no suspension. By default the routes let
-  every member spend and read the audit log, and only owners and admins transfer credits or read the whole credit history.
-- **Retries by another person.** Pass `onlyOwnRetry: true` to `deduct` and `transfer` when the idempotency key comes from the caller, as
-  the routes do.
-- **Orders.** `getOrder` and `confirmOrder` find an order by its id alone, whatever its workspace. Compare the order's `userId` or
-  `workspaceId` with your verified caller before you answer, and answer 404 when it differs.
-- **Audit actions.** Choose the `action` in your code. The route refuses the reserved names (`platform.*`, `audit.*`, `mcp.*`); the
-  service does not.
+  every member spend and read the audit log, and only owners and admins transfer credits or read the whole credit history. For your
+  own routes, `requirePermission` from `@tangebricks/sdk` also counts custom roles; `isAdminOrOwner` looks at the workspace role only.
+- **API keys.** `workspaceMiddleware` lets an API key in with the key's role. The routes refuse every key for transfers and for
+  managing workspaces, members and invites. Do the same with `refuseApiKeyCaller(c)` from `@tangebricks/sdk`.
+- **Idempotency keys.** Do not pass a key from a caller to the ledger as it is. Put a prefix of your own in front, as `render:` above.
+  Keys that start with `order:` or `plan-credits:` belong to payments: the routes refuse them, the ledger does not. A caller who takes
+  one can stop a paid order from being credited, or make a workspace count as one that has paid.
+- **Retries by another person.** A key answers whoever sends it again with the same amount: they get `ok` with `duplicate: true`, and
+  nothing is taken. When the key comes from a caller, use `deduct` or `transfer` of `createWallet` with `onlyOwnRetry: true`, as the routes
+  do. `walletCharger` has no such option: give it only keys your app makes, or put the verified user's id in the key.
+- **Prices.** `walletCharger.chargeAction` needs a price: pass `defaultCosts`, or set prices with `setActionCost` from the main import.
+- **Orders.** `getOrder` and `confirmOrder` find an order by its id alone, whatever its workspace. Call `getOrder` first, compare its
+  `userId` with your verified caller, and answer 404 when it differs. Only then call `confirmOrder`.
+- **Audit events.** `record` stores what you give it. Take `workspaceId`, `actorId`, `actorType` and `actorEmail` from the verified caller
+  and never spread a request body into it, or a member can write events in another person's name. Choose the `action` in your code:
+  the route refuses the reserved names (`platform.*`, `audit.*`, `mcp.*`), the service does not.
+- **Members.** If you write routes that change members, the caller's role alone is not enough. Keep the brick's rules: an
+  invite is for the caller's own role or a lower one, a caller changes or removes only people below their own role and gives them only
+  roles below it, and the last owner stays. They are under
+  [Routes](../bricks/multi-workspace/README.md#routes) in the brick's README. Or mount `createWorkspaceRoutes` from the main import.
 - **IP rules.** `trafficArmorMiddleware` reads the rules of the `workspace` variable, so mount it after `workspaceMiddleware`.
   Before it, or without it, only the rate limit works.
 
