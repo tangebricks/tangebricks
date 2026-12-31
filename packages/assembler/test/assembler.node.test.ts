@@ -514,11 +514,12 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 14.1: hono 4.13.26 changes package.json, and the bricks' patch bumps change these two again.
       // Story 14.7: multi-workspace 2.1.0 (a version bump) changes these two again.
       // Story 14.8: multi-workspace 2.2.0 (its migration 0003, which moves the later ones up by one) changes this and the entry.
-      "project.json": "9f43cebc509c7d96ca45085a6ba11c19e7d4ca754cca97fa354f713e0bc2f01b",
+      // Story 14.46: multi-workspace 3.0.0 (a version bump only, no migration) changes both again.
+      "project.json": "322e0e4960012dbe2936b7db9853e525a202284c4032b5baad70481956323ac3",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 1.10: only the entry changed (the workspace-data purge, the suspension check and its app.use lines).
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "090a6ff30af39dbe45f13f8bf08751bc7ddc7624a090de91c64559e542499b20",
+      "src/index.ts": "1c155db07e891038bb21d9ec567bad45b051144da133eb1a738de79a578d35e2",
       // Story 6.9: credit-wallet's credit_paid_marks table changes the privacy manifest and the entry's purge.
       "src/privacy.generated.ts": "62f7cf77ff5b7798a527f539b8a5225d0284a8853ce1fa93d77e3b80e76d4127",
       "wrangler.jsonc": "51a896113879877ee510ccf716f7ae3f433798098a10c686b0c5b646ec250043",
@@ -553,13 +554,14 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // v0.6.0: its bricks' patch bumps (NOTICE names the current copyright holders) change them again.
       // Story 4.29: credit-wallet 2.1.2 and audit-trail 1.3.2 (D1 read retries) change them again, as above.
       // Story 14.8: multi-workspace 2.2.0 (its migration 0003, which moves the later ones up by one) changes this and the entry.
-      "project.json": "bcf2e79dca61a2967bf3d7039566fe917d369ebdead611ab6510bc0e98d50977",
+      // Story 14.46: multi-workspace 3.0.0 (a version bump only, no migration) changes both again.
+      "project.json": "e15ac40d6588de09522322d47a7bf862b63b497749a85955e4c983655d0af59d",
       "src/entities.json": "5b153446783e693c0ada62b9c2626071e38f3e3e9bb047dd5a3a39c24179ba0a",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 1.10: only the entry changed (purge, including the declared entity's table, and the suspension check).
       // Story 4.17: the entity guards are mounted per entity of entities.json at start (a loop, not one line each).
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "7c6b809273eda817d54d1b25ba9c4f3d6b07ef83539c4072e876e80acadf22cd",
+      "src/index.ts": "0d67dbb81c0def9168898df575ab67fd06ead857fa231005824c5ecea4ad5d48",
       "src/privacy.generated.ts": "8e0b1029afe105f25b50c94533b7fcf13d0a522dc07616a7f03cb3485cacc11c",
       "wrangler.jsonc": "dce4f2410380b3d6191f87b3800b03e590155dbb167d2bd9a8364dce47c410c3",
     });
@@ -595,11 +597,12 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // v0.6.0: its bricks' patch bumps (NOTICE names the current copyright holders) change the same two again.
       // Story 4.29: audit-trail 1.3.2 (D1 read retries, a version bump) changes the same two again.
       // Story 14.8: multi-workspace 2.2.0 (its migration 0003, which moves the later ones up by one) changes this and the entry.
-      "project.json": "b6223bdd594d1945d4747ea7163f1607bb44abf917f57ae0321d5395e4f7cfb2",
+      // Story 14.46: multi-workspace 3.0.0 (a version bump only, no migration) changes both again.
+      "project.json": "0a6f48684d9d484afd2a0e8889c0eb4c6b239d1169f9ea9d890de045b78d60fe",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 6.5: the scheduled handler's env types DB as D1Like (it was unknown), with its type-only import.
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "df53482fe39069809e271e97b3a5e1719986c8b5cf0bb4a7c7419f6f8bfda231",
+      "src/index.ts": "cb5398879257639d74e3030f6feef377dfea9b7f0cec5ba97b2e54fd231ae070",
       "src/privacy.generated.ts": "80c5360cbd6da7af4831935dae4f8b03b26b0a8c5484101ef437428a5ebb21cf",
       "wrangler.jsonc": "edfde60865bf4b0ebeb37ec86f0139ab5a7387e404e68579d299348abf065fa5",
     });

@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- **checkout-gateway 2.0.0: who can read invoices is now a permission.** Owners and admins have it; members no longer read the
+  workspace's invoices, or payment sessions that somebody else started. A person still reads the sessions they started, and
+  every member can still start a payment.
+  - **To keep it for members**, give their custom role in rbac-policy the permission `checkout-gateway/invoices.read` (and
+    `checkout-gateway/sessions.read`). An API key follows its own role: a `member` key no longer reads invoices.
+  - The answers no longer hold `metadata_json`, `billing_details_json` and an invoice's `line_items_json`; use `metadata`,
+    `billing_details` and `line_items`, which were always there.
+- **multi-workspace 3.0.0: an invite's token is for people at or above its role.** In `GET /workspaces/:id/invites` an admin
+  still sees that an `owner` invite is open, now with `token: null`. Each invite has an `id`, and
+  `DELETE /workspaces/:id/invites/<id>` revokes it; revoking by token works as before. If your app shows an invite link from
+  this list, leave it out when `token` is `null`. An `owner` invite that is open when you upgrade stays valid; an owner can
+  revoke it and make a new one.
+
 - **A workflow step that names a connection uses that one or fails.** Until now a step whose `connectionRef` (or
   `connection`) named a connection that did not exist was sent through another account of the same app. It now fails with
   `INTEGRATION_CONNECTION_MISSING`, which names the step and the connection, before anything is sent. This holds for Test
