@@ -147,6 +147,8 @@ describe("merging the generated wiring", () => {
 
 const LIMIT = { method: "GET", path: "/flags", bucket: "flags-fixture", limit: 5, windowSeconds: 60, key: "workspace" };
 
+const PRIVACY = "src/privacy.generated.ts";
+
 describe("what the wiring needs besides its lines", () => {
   const ids = ["multi-workspace", "feature-flags"];
   const installed = Object.fromEntries(ids.map((id) => [id, catalog.bricks[id]!]));
@@ -193,6 +195,25 @@ describe("what the wiring needs besides its lines", () => {
     };
     expect(planWiring({ ...input, files: small.files })).toMatchObject({ ok: true });
     expect(planWiring({ ...input, files: rest })).toMatchObject({ ok: false, problems: [expect.stringContaining("src/privacy.generated.ts is missing")] });
+  });
+
+  test("an app that moves to multi-workspace 3.0.0 gets the privacy export without the invites' token (story 14.47)", () => {
+    const now = installed["multi-workspace"]!;
+    const older = { ...now, manifest: { ...now.manifest, version: "2.2.0" } };
+    const before = assemble({ project: "small", identity: "stub", bricks: ids }, { ...catalog, bricks: { ...catalog.bricks, "multi-workspace": older } });
+    if (!before.ok) throw new Error(before.errors.join("\n"));
+    expect(before.files[PRIVACY]).not.toContain("PRIVACY_EXPORT_OMITTED");
+    const result = planWiring({
+      lock: JSON.parse(before.files["project.json"]!) as ProjectLock,
+      entities: undefined,
+      files: before.files,
+      migrations: new Set<string>(),
+      installed: { ...installed, "multi-workspace": older },
+      moving: { "multi-workspace": now },
+    });
+    if (!result.ok) throw new Error(result.problems.join("\n"));
+    expect(result.files[PRIVACY]).toBe(small.files[PRIVACY]);
+    expect(result.files[PRIVACY]).toContain("PRIVACY_EXPORT_OMITTED");
   });
 });
 
