@@ -293,6 +293,40 @@ service.
 7. It tears down and writes `evidence/deployed/studio-integration-import-result.json` and
    `studio-integration-import-calls.json`, redacted like every other run.
 
+### The safe deploys drill (`--blueprint safe-deploys`)
+
+```
+node --env-file=<path-outside-repo>/.env scripts/live-studio-deploy.ts --state-dir <path-outside-repo>/studio-state --blueprint safe-deploys
+```
+
+It changes an app that has rows, breaks a deploy, goes back, and replaces Studio's keys, and after each step it reads the
+rows with a `SELECT` on the real database. It makes six resources (two Workers, two databases, two Workflows), calls no
+model, takes no payment and sends no email: the sign-in codes are read from the app's own outbox. It takes no other check.
+
+1. **A sandbox moves to the account**, preview and production in one go. The same build must arrive. The sandbox's test rows
+   stay behind, which is by design. A second deploy of each environment must then write nothing to Cloudflare.
+2. **Fields change while preview has rows.** A text, a date, a long text and a relation are added, and the rows keep their
+   values. A rename in one step deletes the old column, so it must be refused until it is confirmed. The way that keeps the
+   values is a new field, a migration that copies, and then the old field's removal, which must ask too.
+3. **A deploy that only runs a migration** must check that the app answers.
+4. **A deploy fails after its migrations ran.** The drill makes it fail by answering 500 to Studio's check of `/healthz`; the
+   migrations and the upload are real. The code goes back alone, with no restore, and the older app must save a row. Another
+   deploy then ends, and a deploy with the plan from before it must be refused with `PLAN_OUTDATED`.
+5. **The data goes back.** A field is removed and a row is written. Going back with the code alone must be refused; the restore
+   must ask first. After it the field's values are there again and the later row is gone.
+6. **Studio's keys are replaced** as [running-a-studio.md](running-a-studio.md) says. The saved secret and the Cloudflare token
+   must open, the next deploy of both environments must work, and a session from before must still open the app.
+7. **A move stops** with `MOVE_DELETES_DATA` when a migration that deletes rows is waiting, and nothing is written.
+8. It tears down and writes `evidence/deployed/studio-safe-deploys-result.json` and `studio-safe-deploys-calls.json`.
+
+The run's write guard allows one kind of restore: of the preview database this run made, in step 5.
+
+With one account it can't show an environment that is connected to another account; the evidence says so. Workers Free is
+enough for every step. It gives a request 10 ms of CPU time, and if Cloudflare stops the app for that (error 1102), the drill
+says that it is the plan's limit and lists the requests under `overCpuLimit`.
+
+`scripts/test/live-safe-deploys.node.test.ts` rehearses all of it offline with the real app on the fake Cloudflare.
+
 ### Another run's resources on the same account (`--foreign-ledger`)
 
 The run refuses to start when the account holds a `px-tangebricks-test-*` resource its own ledger does not list. When a
@@ -375,7 +409,8 @@ The run is safe in these ways:
 
 ## Teardown
 
-The run tears down at the end, and also when it fails. If it was interrupted, run:
+The run tears down at the end, and also when it fails. On Ctrl+C it stops sending, waits for what was on its way, and tears
+down before it ends. If the process was killed, run:
 
 ```
 node --env-file=<path-outside-repo>/.env scripts/live-studio-deploy.ts --state-dir <path-outside-repo>/studio-state --teardown

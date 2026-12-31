@@ -11,6 +11,7 @@
 //   node --env-file=<env> scripts/live-studio-deploy.ts --state-dir <folder> --blueprint reference-ai-saas --plan-check     story 3.7: plus one paid plan upgrade
 //   node --env-file=<env> scripts/live-studio-deploy.ts --state-dir <folder> --blueprint reference-ai-saas --upgrade-check  story 6.1: the upgrade drill (below)
 //   node --env-file=<env> scripts/live-studio-deploy.ts --state-dir <folder> --blueprint reference-ai-saas --rollback-check  story 6.4: the rollback drill (below)
+//   node --env-file=<env> scripts/live-studio-deploy.ts --state-dir <folder> --blueprint safe-deploys                         deploys, moves, rollbacks and keys with rows (lib/safe-deploys)
 //   node --env-file=<env> scripts/live-studio-deploy.ts --state-dir <folder> --blueprint reference-ai-saas --eject-check     story 6.6: the eject drill (below)
 //   node --env-file=<env> scripts/live-studio-deploy.ts --state-dir <folder> --blueprint reference-ai-saas --auth-profile-check  story 6.17 (below)
 //   (SIGINT or SIGTERM during any run tears down what the ledger lists before the process exits.)
@@ -170,6 +171,9 @@ import { recordLiveIntegrity } from "./lib/live-evidence.ts";
 import { redactWorkersDevSubdomains } from "./lib/redact-subdomain.ts";
 import { secondAgentViaMcp } from "./lib/mcp-second-agent.ts";
 import { createCookieClient } from "./lib/cookie-client.ts";
+import { interruptibleRun } from "./lib/interruptible-run.ts";
+import { createAppFetch } from "./lib/safe-deploys/app-fetch.ts";
+import { SAFE_DEPLOYS_CALLS_FILE, SAFE_DEPLOYS_RESULT_FILE, runSafeDeploys } from "./lib/safe-deploys/run.ts";
 import { auditCliCheck } from "./lib/app-audit-check.ts";
 import { prepareUpgradeReleases, releaseBundleSources, releaseBundler, rollbackDrillMigration } from "./lib/upgrade-drill.ts";
 import type { UpgradeReleases } from "./lib/upgrade-drill.ts";
@@ -424,7 +428,7 @@ export function changeLiveAppOps(planCredits: string): Array<Record<string, unkn
   ];
 }
 
-export type LiveBlueprint = "invoice-flow" | "core-auth" | "reference-ai-saas";
+export type LiveBlueprint = "invoice-flow" | "core-auth" | "reference-ai-saas" | "safe-deploys";
 export const GRAPH_ID = "wf-debit";
 export const DEBIT_AMOUNT = 5;
 export const FUNDED_MILLI = 100_000;
@@ -701,10 +705,11 @@ export async function runLiveStudioDeploy(deps: LiveStudioDeployDeps): Promise<L
 
   let phase = "preflight";
   const calls: CallLine[] = [];
+  const safeDeploys = deps.blueprint === "safe-deploys" ? createAppFetch(deps.workerFetch) : null;
   const guarded = openGuardedStudio({
     credentials: deps.credentials,
     cloudflareFetch: deps.cloudflareFetch,
-    workerFetch: deps.workerFetch,
+    workerFetch: safeDeploys?.fetch ?? deps.workerFetch,
     bundle: deps.bundle,
     ...(deps.bundleSources ? { bundleSources: deps.bundleSources } : {}),
     ...(deps.kits ? { kits: deps.kits } : {}),
@@ -716,12 +721,20 @@ export async function runLiveStudioDeploy(deps: LiveStudioDeployDeps): Promise<L
     sleep,
     ...(deps.budget ? { budget: deps.budget } : {}),
     alsoHide: Object.values(secrets),
-    // Story 6.4: only the rollback drill may restore D1 to a bookmark: in its data-restore phase, its production database
-    ...(deps.rollbackCheck
+    // Story 6.4: only a drill that restores D1 may do it: in its data-restore phase, the one database it restores
+    ...(deps.rollbackCheck || safeDeploys
       ? {
           allowD1Restore: (databaseId: string) =>
             phase === "data-restore" &&
-            ledger.entries().some((e) => e.kind === "d1_database" && e.status !== "removed" && e.name === `${ownPrefix}production-db` && e.id === databaseId),
+            ledger
+              .entries()
+              .some(
+                (e) =>
+                  e.kind === "d1_database" &&
+                  e.status !== "removed" &&
+                  e.name === `${ownPrefix}${safeDeploys ? "preview" : "production"}-db` &&
+                  e.id === databaseId,
+              ),
         }
       : {}),
   });
@@ -784,7 +797,9 @@ export async function runLiveStudioDeploy(deps: LiveStudioDeployDeps): Promise<L
             ? CORE_AUTH_RESULT_FILE
             : variant === "reference-ai-saas"
               ? REFERENCE_APP_RESULT_FILE
-              : RESULT_FILE;
+              : safeDeploys
+                ? SAFE_DEPLOYS_RESULT_FILE
+                : RESULT_FILE;
   const callsFile = importDrill
     ? INTEGRATION_IMPORT_CALLS_FILE
     : upgradeDrill
@@ -797,7 +812,9 @@ export async function runLiveStudioDeploy(deps: LiveStudioDeployDeps): Promise<L
             ? CORE_AUTH_CALLS_FILE
             : variant === "reference-ai-saas"
               ? REFERENCE_APP_CALLS_FILE
-              : CALLS_FILE;
+              : safeDeploys
+                ? SAFE_DEPLOYS_CALLS_FILE
+                : CALLS_FILE;
   const must = (what: string, ok: boolean, detail: unknown) => {
     if (!ok) throw new LiveProofRefusal(`${what} failed: ${hide(JSON.stringify(detail)).slice(0, 1200)}`);
   };
@@ -840,6 +857,37 @@ export async function runLiveStudioDeploy(deps: LiveStudioDeployDeps): Promise<L
       controlPlaneSecret = secrets.controlPlaneSecret = signing.controlPlane;
       secrets.webhookSecret = signing.webhook;
       say(`1. token verified by Cloudflare through Studio: ${owner.connect.status}, ${(owner.connect.permissions ?? []).length} permissions granted`);
+
+      if (safeDeploys) {
+        await runSafeDeploys({
+          call,
+          studioEnv: studio.env,
+          session,
+          orgId,
+          project,
+          steps,
+          secrets,
+          say,
+          must,
+          setPhase: (p) => (phase = p),
+          calls,
+          app: safeDeploys,
+          randomHex: deps.randomHex,
+          sleep,
+          pollTimeoutMs,
+          pollIntervalMs,
+          select: async (envName, sql) => {
+            if (!/^\s*select\b/i.test(sql)) throw new LiveProofRefusal("the drill reads the databases with SELECTs only");
+            const name = `${ownPrefix}${envName}-db`;
+            const found = (await rest.listDatabases(name)).find((d) => d.name === name);
+            if (!found) throw new LiveProofRefusal(`the database ${name} was not found`);
+            return (await rest.queryDatabase(found.uuid, [{ sql }]))[0]?.results ?? [];
+          },
+          readGeneratedSecret: () => (deps.readGeneratedSecret ?? readGeneratedSecretFromVault)(studio, project, "BETTER_AUTH_SECRET"),
+        });
+        result.completed = true;
+        break proof;
+      }
 
       if (variant === "core-auth") {
         await runCoreAuthPreviewProof({
@@ -3281,8 +3329,8 @@ async function main(argv: string[]): Promise<number> {
   }
   const rootSecret = process.env.PX_TELEMETRY_SECRET?.trim() ?? "";
   const blueprintArg = arg("--blueprint") ?? "invoice-flow";
-  if (blueprintArg !== "invoice-flow" && blueprintArg !== "core-auth" && blueprintArg !== "reference-ai-saas") {
-    console.error(`--blueprint ${blueprintArg}: must be invoice-flow, core-auth or reference-ai-saas`);
+  if (blueprintArg !== "invoice-flow" && blueprintArg !== "core-auth" && blueprintArg !== "reference-ai-saas" && blueprintArg !== "safe-deploys") {
+    console.error(`--blueprint ${blueprintArg}: must be invoice-flow, core-auth, reference-ai-saas or safe-deploys`);
     return 2;
   }
   // Story 3.5: the charged Workers AI step is opt-in, and only for the reference app.
@@ -3410,10 +3458,11 @@ async function main(argv: string[]): Promise<number> {
     if (ejectWorkDir) rmSync(ejectWorkDir, { recursive: true, force: true });
   };
   // Story 3.5: a run stopped by hand (Ctrl+C, a kill) still tears down what its ledger lists.
+  const run = interruptibleRun({ credentials, cloudflareFetch: realFetch, ledgerStore });
   const removeSignalTeardown = installSignalTeardown(
     process,
     () =>
-      runTeardownOnly({ credentials, cloudflareFetch: realFetch, ledgerStore }).finally(() => {
+      run.interrupt().finally(() => {
         try {
           releases?.cleanup();
           removeEjectWorkDir();
@@ -3439,7 +3488,7 @@ async function main(argv: string[]): Promise<number> {
       credentials,
       rootSecret,
       ...(revokedToken ? { revokedToken } : {}),
-      cloudflareFetch: realFetch,
+      cloudflareFetch: run.cloudflareFetch,
       workerFetch: appFetch,
       // Story 6.1: each build bundled with the brick sources of the release its lock names.
       bundle: releases
@@ -3455,11 +3504,12 @@ async function main(argv: string[]): Promise<number> {
       ...(process.env.PX_DEPLOY_BUILDER?.trim().toLowerCase() === "esbuild"
         ? {}
         : { kits: await nodeKits(releases ? [releases.a, releases.b].map((r) => ({ tag: r.tag, root: r.root })) : []) }),
-      ledgerStore,
+      ledgerStore: run.ledgerStore,
       randomHex: (n) => randomBytes(n).toString("hex"),
       root: repoRoot,
     });
   } finally {
+    await run.teardownDone();
     try {
       releases?.cleanup();
       removeEjectWorkDir();

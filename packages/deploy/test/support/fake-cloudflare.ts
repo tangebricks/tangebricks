@@ -386,6 +386,12 @@ export function createFakeCloudflare(options: FakeOptions) {
           const params = (s.params ?? []) as SQLInputValue[];
           if (/^\s*(select|pragma|with)\b/i.test(s.sql))
             return { results: stmt.all(...params).map((r) => ({ ...r })), success: true, meta: { changes: 0, changed_db: false } };
+          // A write that gives rows back (the apps' request counters do).
+          if (/\breturning\b/i.test(s.sql)) {
+            const results = stmt.all(...params).map((r) => ({ ...r }));
+            const { n } = db.sqlite.prepare("SELECT changes() AS n").get() as { n: number };
+            return { results, success: true, meta: { changes: Number(n), changed_db: Number(n) > 0 } };
+          }
           const r = stmt.run(...params);
           return { results: [], success: true, meta: { changes: Number(r.changes), changed_db: Number(r.changes) > 0 } };
         });
