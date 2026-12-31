@@ -237,6 +237,9 @@ export const PLAN_SHEET_COPY = {
   mayRunReason: "Another deploy or rollback may be running",
   notPassed: (env: string) => `The last deploy to ${env} didn't finish`,
   notPassedBody: "The app may run only part of it. Deploy again: Studio sends everything once more and checks that the app answers.",
+  accountChanged: (env: string) => `${env} is connected to another Cloudflare account now`,
+  accountChangedBody:
+    "What it runs was deployed to the account before. Deploy to put the app and its database in this account. The data in the other account is not copied.",
   previewFirstReason: "Nothing is on Preview yet. Deploy Preview first, then promote it",
   blockedReason: "Fix the checks marked Blocked or Missing to deploy",
   loadingReason: "The plan is still loading",

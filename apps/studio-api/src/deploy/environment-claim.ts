@@ -277,12 +277,17 @@ async function asPlanned(db: D1Like, environment: Environment): Promise<boolean>
 
 /**
  * For the plan's answer. `deployRunning`: a deploy or rollback runs, or was cut off less than five minutes ago. Otherwise
- * `lastDeployDidNotPass`: the last one changed the app and was not recorded, so deploying again has something to do.
+ * `lastDeployDidNotPass`: the last one changed the app and was not recorded, so deploying again has something to do. Or
+ * `accountChanged`: what is recorded was deployed to the account the environment was connected to before.
  */
-export async function lastDeployOf(db: D1Like, environment: Environment): Promise<{ deployRunning?: true; lastDeployDidNotPass?: { since: string } }> {
+export async function lastDeployOf(
+  db: D1Like,
+  environment: Environment,
+): Promise<{ deployRunning?: true; lastDeployDidNotPass?: { since: string }; accountChanged?: true }> {
   const row = await readMark(db, environment);
   if (row?.lease_until && row.lease_until >= isoIn(0)) return { deployRunning: true };
-  return row?.changed_since ? { lastDeployDidNotPass: { since: row.changed_since } } : {};
+  if (row?.changed_since) return { lastDeployDidNotPass: { since: row.changed_since } };
+  return isOfAnother((environment.deployedState ?? {}) as PersistedDeployedState, environment.target.accountId) ? { accountChanged: true } : {};
 }
 
 const readMark = (db: D1Like, environment: Environment) =>
@@ -305,10 +310,15 @@ export async function withLiveMigrations(
   if (!isOfAnother(state, environment.target.accountId) && !(await readMark(db, environment))?.changed_since) return state;
   const live = await read();
   if (!live) return null;
-  // That deploy recorded nothing, but the build it shipped has the text of its bricks' migrations.
+  // That deploy recorded nothing, but it noted its field changes, and the build it shipped has the text of its bricks' migrations.
   const ofBuilds: Record<string, string> = {};
   for (const { name, sha256 } of live) {
     if (sql?.[name] !== undefined || state.appliedMigrationSql?.[name] !== undefined || name.includes('"')) continue;
+    const tried = state.fieldChangesTried?.[name];
+    if (tried !== undefined && (await sha256Hex(tried)) === sha256) {
+      ofBuilds[name] = tried;
+      continue;
+    }
     const at = `$."migrations/${name}"`;
     const row = await db
       .prepare(

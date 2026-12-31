@@ -5,8 +5,9 @@ import type { D1Like } from "@tangebricks/sdk";
 import { keepApprovalSpent } from "./approval-gate.ts";
 import { summarizePlanMigrations } from "./approvals.ts";
 import type { ApprovalMigrationSummary } from "./approvals.ts";
-import { recordStudioAuditLog } from "./auth.ts";
+import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "./auth.ts";
 import type { StudioCaller } from "./auth.ts";
+import type { StudioApiEnv } from "./blueprint-do.ts";
 import { recordedAfter } from "./recorded-after.ts";
 import type { DeployTokenMetadata, ProjectEnvironmentTargetRecord } from "./security/token-vault.ts";
 
@@ -137,6 +138,18 @@ export async function refuseChangedMove(
     },
     { status: 409 },
   );
+}
+
+/**
+ * Right before Production: deploying the preview takes a while. Why whoever moves the sandbox may not go on, asked again: they or
+ * the organization were suspended, they were signed out, or they lost the role. Null when they may.
+ */
+export async function refuseMoverNow(env: StudioApiEnv, request: Request, project: string, orgId: string): Promise<{ code: string; message: string } | null> {
+  const resolved = await resolveStudioCaller(env, request);
+  if (!resolved.ok) return resolved.error;
+  const access = await authorizeProjectAccess(env.STUDIO_DB, resolved.caller, project, "mutate", undefined, "deploy");
+  if (!access.ok) return access.error;
+  return access.orgId === orgId ? null : { code: "FORBIDDEN_ORG", message: "The project belongs to another organization now." };
 }
 
 /** What an error, or an answer that is one, says: its code, message and details. Anything unexpected is only logged. */

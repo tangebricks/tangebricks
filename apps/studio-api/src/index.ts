@@ -45,14 +45,7 @@ import { authorizeOrgTokenCustody } from "./org-token-custody.ts";
 import { DEPLOYMENT_OF_PROJECT_ORG, refuseConnectingProject } from "./project-org.ts";
 import { findRestorePoint } from "./restore-points.ts";
 import { openVaultValue } from "./root-keys.ts";
-import {
-  environmentChangedMeanwhile,
-  recordDeploymentStep,
-  recordOnEnvironment,
-  sandboxNotSaved,
-  saveDeployedState,
-  saveRevert,
-} from "./unrecorded-deployment.ts";
+import { environmentChangedMeanwhile, recordDeploymentStep, recordOnEnvironment, sandboxNotSaved, saveRevert } from "./unrecorded-deployment.ts";
 import { createEnvironmentRepairRoutes, readEnvironmentsAndRepair } from "./routes/environment-repair.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
@@ -96,7 +89,7 @@ import { createProjectRoutes } from "./routes/projects.ts";
 import { waitForWholeBody } from "./whole-body.ts";
 import { createSignUpRoutes } from "./routes/sign-up.ts";
 import { createProjectListRoutes } from "./routes/project-list.ts";
-import { moveApprovalOf, moveDestination, refuseChangedMove, stoppedAtProduction } from "./move-approval.ts";
+import { moveApprovalOf, moveDestination, refuseChangedMove, refuseMoverNow, stoppedAtProduction } from "./move-approval.ts";
 import { recordedAfter } from "./recorded-after.ts";
 import { createProjectHistoryRoutes } from "./routes/project-history.ts";
 import { createProjectSettingsRoutes } from "./routes/project-settings.ts";
@@ -170,6 +163,7 @@ import { deployedLockHistory, deployedLockOf, deployedLockUnreadable } from "./d
 import { generateApprovedDeploySecrets } from "./deploy/approved-secrets.ts";
 import { executeEnvironmentDeployment } from "./deploy/execute.ts";
 import type { PersistedDeployedState } from "./deploy/deployed-state.ts";
+import { saveReconciled } from "./deploy/deployed-state-writes.ts";
 import { computeCurrentBlueprintArtifactHashes, enrichEnvironmentWithDriftAndHistory, loadEnvironmentDeploymentHistory } from "./deploy/environment-status.ts";
 import { isDeployFallbackToken } from "./deploy/fallback-token.ts";
 import { planBlocked } from "./deploy/plan-blocked.ts";
@@ -3489,6 +3483,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         if (!prodCtx.ok) return await stopped(prodCtx.error);
         const changedProduction = await refuseChangedMove(c.req.raw, move, "production", prodCtx);
         if (changedProduction) return await stopped(changedProduction);
+        const refused = await refuseMoverNow(c.env, c.req.raw, project, authz.orgId);
+        if (refused) return await stopped(refused);
         byocProductionResult = await executeEnvironmentDeployment(
           {
             env: c.env,
@@ -4057,9 +4053,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           },
           409,
         );
-      const { dataStateUnknown: _unknown, ...known } = currentDeployedState;
+      const { dataStateUnknown: unknown, ...known } = currentDeployedState;
       currentDeployedState = withMigrations(known, onDatabase, targetState.appliedMigrationSql);
-      if (!(await saveDeployedState(db, envRecord, currentDeployedState))) return c.json(environmentChangedMeanwhile(envName), 409);
+      if (!(await saveReconciled(db, envRecord, unknown.since, currentDeployedState))) return c.json(environmentChangedMeanwhile(envName), 409);
       await recordStudioAuditLog(db, {
         orgId: authz.orgId,
         projectId: project,

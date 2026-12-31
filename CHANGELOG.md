@@ -75,6 +75,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: a deploy, move or rollback does not delete data or replace a newer deploy unseen.**
+  - Moving a sandbox to your Cloudflare account stops when a custom migration that deletes data still waits from an earlier plan,
+    as it already did for fields and tables that would be deleted. Deploy from the Deploys page, where the plan shows its SQL.
+  - Planning custom migrations and reviewing a rollback save only what they are about, so a deploy that ends meanwhile keeps its
+    record. A migration that is planned while a deploy runs waits for the next one.
+  - A move that includes Production checks once more, after Preview, that the person may still deploy and is not suspended.
+  - After a failed deploy that added a field, a rollback of the code alone works again: the older code runs with the new column.
+  - An environment that was connected to another account can be deployed there without a new change, and its plan says why.
+  - A deploy that only runs migrations also checks that the app answers.
 - **A saved key belongs to one step of one workflow.** When another workflow gets a step with the same id, the first step keeps
   its key and the new one asks for its own; until now neither used it. Keys that are bound today go on working as they are.
   `bind_secret_ref` and `unbind_secret_ref` take an optional `workflowId`, which says whose key is meant when two workflows have

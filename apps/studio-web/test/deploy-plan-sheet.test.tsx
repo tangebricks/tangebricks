@@ -195,6 +195,13 @@ describe("Deploy plan sheet (story 11.3)", () => {
     await waitFor(() => expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(false));
     cleanup();
 
+    route("POST", "/api/projects/acme/environments/preview/plan", planBody({ ...same, accountChanged: true }));
+    renderSheet();
+    expect((await screen.findByTestId("deploy-plan-account-changed")).textContent).toContain("Preview is connected to another Cloudflare account now");
+    expect(screen.queryByTestId("deploy-plan-noop")).toBeNull();
+    await waitFor(() => expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(false));
+    cleanup();
+
     route("POST", "/api/projects/acme/environments/preview/plan", planBody({ ...same, deployRunning: true }));
     renderSheet();
     await screen.findByTestId("deploy-plan-may-run");
