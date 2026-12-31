@@ -4,16 +4,15 @@ import { z } from "zod";
 import type { D1Like, RequestContext, StructuredLogger } from "@tangebricks/sdk";
 import {
   NotConfiguredError,
-  WORKSPACE_ADMIN_ROLES,
   fromMilli,
   isPaymentCurrency,
   parseMilli,
   paymentNotifyUrl,
   readBoundedText,
   refuseApiKeyCaller,
+  requirePermission,
   scoped,
   toMilli,
-  workspaceRoleRefusal,
 } from "@tangebricks/sdk";
 import type { WebhookVerification } from "@tangebricks/sdk";
 import {
@@ -27,6 +26,7 @@ import {
   setActionCost,
 } from "./costs.ts";
 import type { PaymentGateway } from "./gateway.ts";
+import { WALLET_PERMISSIONS } from "./permissions.ts";
 import { createWallet } from "./wallet.ts";
 import type { ConfirmResult } from "./wallet.ts";
 
@@ -161,6 +161,9 @@ const TransferSchema = z.object({
 
 type Ctx = Context<WalletEnv>;
 
+/** The user id on entries that no person made (the charger's default). */
+const SYSTEM_USER = "system";
+
 /**
  * Story 3.6: ledger keys the wallet writes itself (`order:<id>`, an order's top-up). A client's idempotency key may never
  * take one, or it could hold an order's key before the order is paid and keep the payment from being credited. Story
@@ -240,7 +243,14 @@ export function createWalletRoutes(options: WalletRoutesOptions): Hono<WalletEnv
     return { user, workspace } as const;
   };
 
-  // The caller's balance. The wallet row is created on first use, for a workspace the caller was already resolved into.
+  // Story 14.47: the caller for a permission check. A host that sets `workspace` and no `ctx` has named the role there.
+  const callerOf = (c: Ctx): RequestContext | undefined => {
+    const user = c.get("user");
+    const workspace = c.get("workspace");
+    return c.get("ctx") ?? (user && workspace ? { userId: user.uid, workspaceId: workspace.id, role: workspace.role } : undefined);
+  };
+
+  // The caller's balance, for every member. The wallet row is created on first use, for a workspace the caller was already resolved into.
   router.get("/wallet", async (c) => {
     const ctx = needWorkspace(c);
     if ("failure" in ctx) return ctx.failure;
@@ -261,10 +271,17 @@ export function createWalletRoutes(options: WalletRoutesOptions): Hono<WalletEnv
   });
 
   // The caller's workspace ledger, newest first. Filters by the resolved workspace only. A transfer's row carries its
-  // transfer code; the destination's row says nothing else about the source.
+  // transfer code; the destination's row says nothing else about the source. Story 14.47: the whole ledger needs
+  // `ledger.read`, owner or admin by default. Without it the caller gets the entries that name them (`scope` says which);
+  // "system" entries are the bricks' own and name nobody.
   router.get("/wallet/history", async (c) => {
     const ctx = needWorkspace(c);
     if ("failure" in ctx) return ctx.failure;
+    const denied = await requirePermission(c, WALLET_PERMISSIONS, "ledger.read", { ctx: callerOf(c) });
+    // Only a plain "no" narrows the answer: a check that failed is that failure.
+    if (denied && denied.status !== 403) return denied;
+    const uid = ctx.user.uid;
+    if (denied && (!uid || uid === SYSTEM_USER)) return denied;
     try {
       const results = await scoped(c.env.DB, ctx.workspace.id).select<{
         id: string;
@@ -276,8 +293,9 @@ export function createWalletRoutes(options: WalletRoutesOptions): Hono<WalletEnv
         user_id: string;
         transfer_code: string | null;
         created_at: string;
-      }>("credit_ledger", undefined, [], { orderBy: "rowid DESC", limit: 50 });
+      }>("credit_ledger", denied ? "user_id = ?" : undefined, denied ? [uid] : [], { orderBy: "rowid DESC", limit: 50 });
       return c.json({
+        scope: denied ? "own" : "workspace",
         ledgers: results.map((row) => ({
           id: row.id,
           type: row.type,
@@ -300,11 +318,13 @@ export function createWalletRoutes(options: WalletRoutesOptions): Hono<WalletEnv
 
   // Spend credits from the caller's workspace. The amount is taken in one atomic batch; an amount the wallet cannot
   // cover is refused with nothing changed. The workspace is the one the guard resolved and nothing in the body can
-  // change that: any workspaceId or user in the body is ignored. Any member of the workspace may spend; restricting
-  // that to some roles is the host's decision. Story 2.5: the amount may have up to three decimals.
+  // change that: any workspaceId or user in the body is ignored. Story 14.47: `credits.spend`,
+  // every member by default. Story 2.5: the amount may have up to three decimals.
   router.post("/wallet/deduct", async (c) => {
     const ctx = needWorkspace(c);
     if ("failure" in ctx) return ctx.failure;
+    const denied = await requirePermission(c, WALLET_PERMISSIONS, "credits.spend", { ctx: callerOf(c) });
+    if (denied) return denied;
     const rawJson = await c.req.json().catch(() => ({}));
     const body = DeductSchema.safeParse(rawJson);
     if (!body.success) return c.json({ error: "Invalid amount (above zero, at most three decimals)" }, 400);
@@ -385,12 +405,12 @@ export function createWalletRoutes(options: WalletRoutesOptions): Hono<WalletEnv
     }
   });
 
-  // Owner/admin only: set the workspace's cost for one action, in credits with up to three decimals (0 is free).
+  // `costs.manage`, owner or admin by default: set the workspace's cost for one action, in credits with up to three decimals (0 is free).
   router.put("/wallet/costs/:action", async (c) => {
-    const denied = workspaceRoleRefusal(c.get("user"), c.get("ctx"), WORKSPACE_ADMIN_ROLES);
-    if (denied) return c.json(denied.body, denied.status);
     const ctx = needWorkspace(c);
     if ("failure" in ctx) return ctx.failure;
+    const denied = await requirePermission(c, WALLET_PERMISSIONS, "costs.manage");
+    if (denied) return denied;
     const action = c.req.param("action");
     if (!isActionName(action)) return c.json({ error: "Invalid action name", code: "INVALID_ACTION" }, 400);
     const body = CostSchema.safeParse(await c.req.json().catch(() => ({})));
@@ -404,12 +424,12 @@ export function createWalletRoutes(options: WalletRoutesOptions): Hono<WalletEnv
     }
   });
 
-  // Owner/admin only: remove the workspace's own cost for an action (a default for it, if any, applies again).
+  // `costs.manage`: remove the workspace's own cost for an action (a default for it, if any, applies again).
   router.delete("/wallet/costs/:action", async (c) => {
-    const denied = workspaceRoleRefusal(c.get("user"), c.get("ctx"), WORKSPACE_ADMIN_ROLES);
-    if (denied) return c.json(denied.body, denied.status);
     const ctx = needWorkspace(c);
     if ("failure" in ctx) return ctx.failure;
+    const denied = await requirePermission(c, WALLET_PERMISSIONS, "costs.manage");
+    if (denied) return denied;
     const action = c.req.param("action");
     if (!isActionName(action)) return c.json({ error: "Invalid action name", code: "INVALID_ACTION" }, 400);
     try {
@@ -422,11 +442,13 @@ export function createWalletRoutes(options: WalletRoutesOptions): Hono<WalletEnv
     }
   });
 
-  // Story 2.5: charge the caller's workspace for `quantity` of an action at its cost, once per idempotency key. Any
-  // member may charge, as with /wallet/deduct; the price is the workspace's (or the default), never the caller's.
+  // Story 2.5: charge the caller's workspace for `quantity` of an action at its cost, once per idempotency key.
+  // `credits.spend`, as with /wallet/deduct; the price is the workspace's (or the default), never the caller's.
   router.post("/wallet/charge", async (c) => {
     const ctx = needWorkspace(c);
     if ("failure" in ctx) return ctx.failure;
+    const denied = await requirePermission(c, WALLET_PERMISSIONS, "credits.spend", { ctx: callerOf(c) });
+    if (denied) return denied;
     const body = ChargeSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!body.success) {
       return c.json({ error: `Invalid charge: an action name, a quantity from 1 to ${MAX_CHARGE_QUANTITY}, and an idempotencyKey` }, 400);
@@ -475,17 +497,17 @@ export function createWalletRoutes(options: WalletRoutesOptions): Hono<WalletEnv
     }
   });
 
-  // Story 2.5: move credits from the caller's workspace to another workspace's existing wallet. Owner/admin of the
-  // source only, and never an API key. One D1 batch moves the credits and writes both ledger rows (sharing a transfer
+  // Story 2.5: move credits from the caller's workspace to another workspace's existing wallet. `credits.transfer`
+  // in the source, owner or admin by default, and never an API key. One D1 batch moves the credits and writes both ledger rows (sharing a transfer
   // code), or nothing at all. The destination is named in the body, but only its wallet's existence is checked and
   // nothing of it is returned: a workspace that does not exist and one without a wallet get the same 404.
   router.post("/wallet/transfer", async (c) => {
     const keyRefused = refuseApiKeyCaller(c);
     if (keyRefused) return keyRefused;
-    const denied = workspaceRoleRefusal(c.get("user"), c.get("ctx"), WORKSPACE_ADMIN_ROLES);
-    if (denied) return c.json(denied.body, denied.status);
     const ctx = needWorkspace(c);
     if ("failure" in ctx) return ctx.failure;
+    const denied = await requirePermission(c, WALLET_PERMISSIONS, "credits.transfer");
+    if (denied) return denied;
     const body = TransferSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!body.success) {
       return c.json({ error: "Invalid transfer: a toWorkspaceId, an amount above zero with at most three decimals, and an idempotencyKey" }, 400);
@@ -542,10 +564,12 @@ export function createWalletRoutes(options: WalletRoutesOptions): Hono<WalletEnv
     }
   });
 
-  // Start a payment: ask the gateway for an order and remember which workspace and user it is for.
+  // Start a payment (`topups.create`, every member by default): ask the gateway for an order and remember which workspace and user it is for.
   router.post("/payments/create-order", async (c) => {
     const ctx = needWorkspace(c);
     if ("failure" in ctx) return ctx.failure;
+    const denied = await requirePermission(c, WALLET_PERMISSIONS, "topups.create", { ctx: callerOf(c) });
+    if (denied) return denied;
     if (!paymentsConfigured) return gatewayNotConfigured(c);
     const rawJson = await c.req.json().catch(() => ({}));
     const body = CreateOrderSchema.safeParse(rawJson);

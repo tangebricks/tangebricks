@@ -2,7 +2,7 @@
 
 # Ledger & Credit Wallet
 
-`@tangebricks/credit-wallet` · version 2.1.2 · beta tier · billing
+`@tangebricks/credit-wallet` · version 3.0.0 · beta tier · billing
 
 > Atomic double-entry credit ledger, balance invariant engine, and idempotency keys.
 
@@ -48,6 +48,7 @@ The manifest declares no routes one by one; the brick serves everything under `/
 - `0003_order_currency.sql`
 - `0004_milli_credits.sql`
 - `0005_paid_credits.sql`
+- `0006_ledger_by_user.sql`
 
 ## Conformance
 

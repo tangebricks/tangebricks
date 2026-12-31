@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.0.0 — who can read vendors' numbers is a permission (story 14.47)
+
+### Breaking
+
+- Who can read vendors' terms, balances and payouts is now a permission: `marketplace-splits/contracts.read`,
+  `balances.read` and `payouts.read`. Owners and admins have them, and members no longer read them by default. They get 403
+  `FORBIDDEN_PERMISSION` from `GET /marketplace/contracts/:vendorId`, `/marketplace/balances/:vendorId` and
+  `/marketplace/payouts`, the same for a vendor that exists and one that does not.
+  - To keep it for members: with rbac-policy, give their custom role the resource `marketplace-splits/balances` with the
+    action `read` (and `contracts` and `payouts` in the same way). Without rbac-policy, make the people who need it admins.
+  - For a seller who should see their own numbers, add a route to your app: a vendor id is a text your app chooses, so only
+    your app knows which person it is. The README shows how.
+  - An API key follows its own role: a `member` key no longer reads them, an `admin` key does. A custom role does not count
+    for a key.
+
+### Not changed
+
+- Setting terms, recording a split and paying out. No migration.
+
 ## 2.0.0 — atomic payouts, permissions and 404s (issue #154)
 
 ### Breaking

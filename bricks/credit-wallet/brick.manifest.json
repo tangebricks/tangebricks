@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "credit-wallet",
-  "version": "2.1.2",
+  "version": "3.0.0",
   "trust": "first-party",
   "provides": [
     "credit-wallet"
@@ -15,7 +15,8 @@
     "migrations/0002_workspace_scoped_idempotency.sql",
     "migrations/0003_order_currency.sql",
     "migrations/0004_milli_credits.sql",
-    "migrations/0005_paid_credits.sql"
+    "migrations/0005_paid_credits.sql",
+    "migrations/0006_ledger_by_user.sql"
   ],
   "routePrefixes": [
     "wallet",
@@ -257,6 +258,66 @@
       }
     ]
   },
+  "permissions": [
+    {
+      "id": "ledger.read",
+      "description": "Read the workspace's whole credit history",
+      "defaultRoles": [
+        "owner",
+        "admin"
+      ]
+    },
+    {
+      "id": "credits.spend",
+      "description": "Spend the workspace's credits",
+      "defaultRoles": [
+        "owner",
+        "admin",
+        "member"
+      ]
+    },
+    {
+      "id": "credits.transfer",
+      "description": "Move credits to another workspace",
+      "defaultRoles": [
+        "owner",
+        "admin"
+      ]
+    },
+    {
+      "id": "costs.manage",
+      "description": "Set what an action costs",
+      "defaultRoles": [
+        "owner",
+        "admin"
+      ]
+    },
+    {
+      "id": "topups.create",
+      "description": "Start a payment that adds credits",
+      "defaultRoles": [
+        "owner",
+        "admin",
+        "member"
+      ]
+    }
+  ],
+  "permissionExempt": [
+    {
+      "method": "POST",
+      "path": "/payments/verify",
+      "reason": "acts only on an order the caller started, also while the workspace is suspended; any other order id answers 404",
+      "guard": "getOrder",
+      "kind": "self"
+    },
+    {
+      "method": "POST",
+      "path": "/payments/webhook",
+      "reason": "payment provider webhook: no caller and no workspace; authenticated by the provider's signature over the raw body (verifyWebhook)",
+      "guard": "verifyWebhook",
+      "kind": "webhook"
+    }
+  ],
   "worker": {
     "package": "@tangebricks/credit-wallet",
     "capabilityExports": {

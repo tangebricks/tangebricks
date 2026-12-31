@@ -2,6 +2,7 @@ export type { D1Like, D1Result, D1Statement } from "./d1.ts";
 export { applyMigration, splitStatements } from "./migrate.ts";
 export { FAKE_WEBHOOK_SIGNATURE_HEADER, createFakeGateway } from "./gateway.ts";
 export type { FakeGateway, GatewayOrder, PaymentGateway, WebhookVerification } from "./gateway.ts";
+export { WALLET_PERMISSIONS } from "./permissions.ts";
 export { createWalletRoutes } from "./routes.ts";
 export type { WalletEnv, WalletRoutesOptions } from "./routes.ts";
 export { createWallet } from "./wallet.ts";

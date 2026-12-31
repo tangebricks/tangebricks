@@ -1956,6 +1956,14 @@ function extractCreatedTables(sqlContent: string): CreatedTableInfo[] {
   return results;
 }
 
+/**
+ * Story 14.47: columns no export holds, whatever version of the brick is in the app: the token of an open invite is a way
+ * into the workspace for the person it was sent to.
+ */
+const NEVER_EXPORTED: Readonly<Record<string, ReadonlyArray<{ column: string; reason: string }>>> = {
+  mw_invites: [{ column: "token", reason: "The invite itself, only for the person it was sent to" }],
+};
+
 function renderPrivacyGenerated(ordered: Chosen[], entities: Entity[]): string {
   const tables: Array<{
     table: string;
@@ -1988,7 +1996,9 @@ function renderPrivacyGenerated(ordered: Chosen[], entities: Entity[]): string {
     if (p?.tables) {
       const entries = Object.entries(p.tables).reverse();
       for (const [table, rule] of entries) {
-        for (const { column, reason } of rule.exportOmit ?? []) omitted.push({ table, column, reason });
+        for (const { column, reason } of [...(rule.exportOmit ?? []), ...(rule.export ? (NEVER_EXPORTED[table] ?? []) : [])]) {
+          if (!omitted.some((o) => o.table === table && o.column === column)) omitted.push({ table, column, reason });
+        }
         if (rule.platformWide) {
           // Story 2.6: no workspace_id, so it is read by user only and never erased (retained, with its reason).
           platformTables.push({ table, userColumn: rule.userColumn!, retainReason: rule.retainReason, export: rule.export });
