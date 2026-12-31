@@ -25,6 +25,8 @@ export function ForgotPassword({ methods, address, onDone }: { methods: SignInMe
   const [botToken, setBotToken] = useState<string | null>(null);
   const [botTry, setBotTry] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  /** Studio did not answer, so the password may be changed or not. */
+  const [unclear, setUnclear] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => headingRef.current?.focus(), [sentTo]);
@@ -34,11 +36,13 @@ export function ForgotPassword({ methods, address, onDone }: { methods: SignInMe
     if (submitting) return;
     if (!sentTo && methods.botCheck && !botToken) return setError(SIGN_UP_COPY.botWait);
     setError(null);
+    setUnclear(false);
     setSubmitting(true);
     try {
       if (sentTo) {
-        await setNewPassword({ email: sentTo, request, code, newPassword: password });
-        onDone(sentTo, true);
+        const set = await setNewPassword({ email: sentTo, request, code, newPassword: password });
+        if (set) onDone(sentTo, true);
+        else setUnclear(true);
         return;
       }
       setRequest(await askForNewPassword(email, botToken));
@@ -57,6 +61,7 @@ export function ForgotPassword({ methods, address, onDone }: { methods: SignInMe
     setCode("");
     setPassword("");
     setError(null);
+    setUnclear(false);
   };
   const back = (
     <Button type="button" variant="secondary" onClick={() => onDone(sentTo ?? email, false)} data-testid="forgot-back" className="w-full">
@@ -66,7 +71,7 @@ export function ForgotPassword({ methods, address, onDone }: { methods: SignInMe
 
   if (!methods.passwordReset)
     return (
-      <AuthFrame heading={COPY.heading} headingRef={headingRef} lead={COPY.ask(methods.contact ?? null)} announce={false}>
+      <AuthFrame heading={COPY.heading} headingRef={headingRef} lead={methods.unknown ? COPY.loading : COPY.ask(methods.contact ?? null)} announce={false}>
         {back}
       </AuthFrame>
     );
@@ -77,6 +82,13 @@ export function ForgotPassword({ methods, address, onDone }: { methods: SignInMe
       lead={sentTo ? COPY.sent(sentTo) : COPY.lead}
       announce={sentTo !== null}
     >
+      {unclear ? (
+        <div role="alert" data-testid="forgot-unclear">
+          <Callout variant="danger" title={PASSWORD_COPY.change.unknownTitle}>
+            {COPY.unknown}
+          </Callout>
+        </div>
+      ) : null}
       {error ? (
         <div role="alert" data-testid="auth-error">
           <Callout variant="danger" title={sentTo ? COPY.notChanged : COPY.notSent}>

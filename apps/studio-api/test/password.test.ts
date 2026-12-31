@@ -440,17 +440,23 @@ describe("a request that began before the new password", () => {
     const made = await account({ confirm: false });
     const { org } = await withToken(made);
     const project = (await db.prepare("SELECT project_id AS p FROM projects WHERE org_id = ?").bind(org).first<{ p: string }>())!.p;
-    const late: Array<[string, unknown]> = [
+    const { browser: accomplice, id: accompliceId } = await account();
+    await db.prepare("INSERT INTO studio_org_members (org_id, user_id, role, created_at) VALUES (?, ?, 'viewer', '2026-01-01')").bind(org, accompliceId).run();
+    expect((await accomplice.send("GET", `/api/orgs/${org}`)).status).toBe(200);
+    const late: Array<[string, unknown, string?]> = [
+      [`members/${accompliceId}`, { role: "owner" }, "PATCH"],
+      ["push/subscriptions", {}],
+      ["oauth-clients/google", { clientId: "x", clientSecret: "y" }, "PUT"],
       ["mcp-tokens", { clientName: "Late", projectId: project, scopes: ["read"] }],
       ["members", { email: fresh("late"), role: "admin" }],
     ];
     const cookie = [...made.browser.jar].map(([k, v]) => `${k}=${v}`).join("; ");
-    const open = late.map(([path, body]) => {
+    const open = late.map(([path, body, method = "POST"]) => {
       const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
       const answer = Promise.resolve(
         studioApp.fetch(
           new Request(`${ORIGIN}/api/orgs/${org}/${path}`, {
-            method: "POST",
+            method,
             headers: { origin: ORIGIN, cookie, "content-type": "application/json", "cf-connecting-ip": "198.51.100.250" },
             body: readable,
             duplex: "half",
@@ -472,12 +478,11 @@ describe("a request that began before the new password", () => {
     await new Browser().forgot(made.email);
     expect((await new Browser().reset(made.email, codeFor(made.email))).status).toBe(200);
     const statuses = [];
-    for (const { answer, finish } of open) {
-      const [res] = await Promise.all([answer, finish()]);
-      statuses.push(`${res.status} ${((await res.json()) as { error: { message: string } }).error.message}`);
-    }
-    // The words of the check at the end, so both had got past the one at the beginning.
-    expect(statuses).toEqual(["403 Caller is not a member of this organization", "401 Your sign-in has ended. Sign in again."]);
+    for (const { answer, finish } of open) statuses.push((await Promise.all([answer, finish()]))[0].status);
+    expect(statuses).toEqual([401, 401, 401, 401, 401]);
+    expect(await db.prepare("SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ?").bind(org, accompliceId).first()).toEqual({
+      role: "viewer",
+    });
     const left = await db
       .prepare(
         `SELECT (SELECT count(*) FROM studio_mcp_tokens WHERE org_id = ?1 AND revoked_at IS NULL) AS tokens,
@@ -489,7 +494,55 @@ describe("a request that began before the new password", () => {
   });
 });
 
+describe("a request that is being written while the new password comes", () => {
+  it("gives no token, no invitation and no role", async () => {
+    const late = async (what: RegExp, send: (browser: Browser, org: string, project: string, other: string) => Promise<{ status: number }>) => {
+      const made = await account({ confirm: false });
+      const { org } = await withToken(made);
+      const other = await account();
+      await db.prepare("INSERT INTO studio_org_members (org_id, user_id, role, created_at) VALUES (?, ?, 'viewer', '2026-01-01')").bind(org, other.id).run();
+      const project = (await db.prepare("SELECT project_id AS p FROM projects WHERE org_id = ?").bind(org).first<{ p: string }>())!.p;
+      await new Browser().forgot(made.email);
+      const { settings, happened } = before(what, async () => expect((await new Browser().reset(made.email, codeFor(made.email))).status).toBe(200));
+      made.browser.settings = settings;
+      const { status } = await send(made.browser, org, project, other.id);
+      expect(happened(), String(what)).toBe(true);
+      const left = await db
+        .prepare(
+          `SELECT (SELECT count(*) FROM studio_mcp_tokens WHERE org_id = ?1 AND revoked_at IS NULL) AS tokens,
+             (SELECT count(*) FROM studio_org_invites WHERE org_id = ?1 AND status = 'pending') AS invites,
+             (SELECT role FROM studio_org_members WHERE org_id = ?1 AND user_id = ?2) AS role`,
+        )
+        .bind(org, other.id)
+        .first();
+      expect(left).toEqual({ tokens: 0, invites: 0, role: "viewer" });
+      return status;
+    };
+    const token = await late(/select org_id from projects where project_id/i, (browser, org, projectId) =>
+      browser.send("POST", `/api/orgs/${org}/mcp-tokens`, { clientName: "Late", projectId, scopes: ["read"] }),
+    );
+    const invite = await late(/update studio_org_invites set role/i, (browser, org) =>
+      browser.send("POST", `/api/orgs/${org}/members`, { email: fresh("late"), role: "admin" }),
+    );
+    const role = await late(/update studio_org_members set role/i, (browser, org, _, other) =>
+      browser.send("PATCH", `/api/orgs/${org}/members/${other}`, { role: "owner" }),
+    );
+    expect([token, invite].every((status) => status === 403)).toBe(true);
+    expect(role).toBeGreaterThanOrEqual(400);
+  });
+});
+
 describe("changing the password", () => {
+  it("tells the person also when the clean-up after it fails", async () => {
+    const { browser, email } = await account();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    browser.settings = before(/^delete from studio_push_sends/i, () => Promise.reject(new Error("no answer"))).settings;
+    expect((await browser.change(OLD)).status).toBe(200);
+    vi.restoreAllMocks();
+    expect(mails(email)).toHaveLength(1);
+    expect(await new Browser().signIn(email, NEW)).toBe(200);
+  });
+
   it("needs the present one, ends the other sessions whatever the page sends, and tells the person", async () => {
     const { browser, email, id } = await account();
     const other = new Browser();

@@ -261,13 +261,16 @@ export function passwordRules(env: StudioApiEnv) {
           handler: createAuthMiddleware(async (ctx) => {
             const made = ctx.context.newSession;
             if (ctx.context.returned instanceof APIError || !made) return;
-            // Better Auth ends the sessions before it writes the password: one that was made in between goes here.
-            const [others] = await db.batch([
-              db.prepare(`DELETE FROM "session" WHERE "userId" = ?1 AND "id" <> ?2 RETURNING "id"`).bind(made.user.id, made.session.id),
-              ...endedWithPassword.map((sql) => db.prepare(sql).bind(made.user.id)),
-            ]);
-            await closeSockets(env, made.user.id, { sessionIds: idsOf(others) });
             await tellChanged(env, made.user.email, false);
+            // Better Auth ends the sessions before it writes the password: one that was made in between goes here. The password is
+            // changed already, so a failure is no answer to the person.
+            await (async () => {
+              const [others] = await db.batch([
+                db.prepare(`DELETE FROM "session" WHERE "userId" = ?1 AND "id" <> ?2 RETURNING "id"`).bind(made.user.id, made.session.id),
+                ...endedWithPassword.map((sql) => db.prepare(sql).bind(made.user.id)),
+              ]);
+              await closeSockets(env, made.user.id, { sessionIds: idsOf(others) });
+            })().catch((error: unknown) => console.error("after a changed password:", error instanceof Error ? error.name : "unknown error"));
           }),
         },
       ],

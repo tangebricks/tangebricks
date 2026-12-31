@@ -59,7 +59,7 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
   const [githubError, setGithubError] = useState<string | null>(
     providerError ? (CANCELLED.includes(providerError) ? AUTH_COPY.githubCancelled : (GITHUB_NOTES[providerError] ?? AUTH_COPY.githubRefused)) : null,
   );
-  const [methods, setMethods] = useState<SignInMethods>({ github: false });
+  const [methods, setMethods] = useState<SignInMethods>({ github: false, unknown: true });
   const [botToken, setBotToken] = useState<string | null>(null);
   const [botTry, setBotTry] = useState(0);
   const [code, setCode] = useState("");

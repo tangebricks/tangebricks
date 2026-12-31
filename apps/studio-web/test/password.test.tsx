@@ -64,3 +64,19 @@ it("says whom to ask where this Studio can't send email", async () => {
   click("forgot-back");
   expect(screen.getByTestId("auth-password-input")).toBeTruthy();
 });
+
+it("does not say that nothing changed when the answer got lost, nor that there is no email before it knows", async () => {
+  serve({ passwordReset: true }, { "/password/forgot": () => json({ ok: true, request: "r1" }, 202), "/password/reset": () => json({}, 502) });
+  render(<AuthScreen />);
+  click("auth-forgot");
+  expect(lead()).toBe(PASSWORD_COPY.forgot.loading);
+  await waitFor(() => expect(lead()).toBe(PASSWORD_COPY.forgot.lead));
+  type("forgot-email", "asha@example.com");
+  click("forgot-submit");
+  await waitFor(() => expect(screen.getByTestId("forgot-code")).toBeTruthy());
+  type("forgot-code", "12345678");
+  type("forgot-password", "a-new-password");
+  click("forgot-submit");
+  await waitFor(() => expect(screen.getByTestId("forgot-unclear").textContent).toContain(PASSWORD_COPY.forgot.unknown));
+  expect(screen.queryByTestId("auth-error")).toBeNull();
+});
