@@ -74,7 +74,7 @@
           "data": {
             "connectionRef": "sec_discord_bot",
             "channelId": "1234567890",
-            "content": "Payment succeeded: {{steps.n_stripe_webhook.output.id}}"
+            "content": "Payment succeeded: {{steps.n_stripe_webhook.output.event.id}}"
           },
           "position": { "x": 460, "y": 160 }
         }

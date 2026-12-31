@@ -794,7 +794,7 @@
     {
       "id": "webhook_event",
       "label": "GitHub Webhook Event",
-      "summary": "Fires when a signed GitHub repository or organization webhook arrives.",
+      "summary": "The first step of a workflow for a signed GitHub repository or organization webhook.",
       "verifier": "github-hmac-sha256",
       "signatureHeader": "X-Hub-Signature-256",
       "eventIdPath": "delivery_id",

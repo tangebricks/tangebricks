@@ -65,7 +65,7 @@
     {
       "type": "webhook-gateway.inbound_webhook",
       "label": "Inbound Webhook Trigger",
-      "summary": "Triggers when a verified HMAC webhook arrives at the gateway.",
+      "summary": "The first step of a workflow for a verified webhook; outputs its event.",
       "role": "trigger",
       "inputs": [],
       "outputs": [

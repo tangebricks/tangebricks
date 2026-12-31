@@ -43,7 +43,7 @@ const STARTER_TEMPLATE_SUMMARIES: Record<StarterTemplateId, string> = {
   "ai-credits-saas": "Sign-in, workspaces, credits, plans and usage metering",
   "b2b-workspace-app": "Sign-in, team workspaces with roles, an audit trail and webhooks",
   marketplace: "Sign-in, listings, seller payouts, file uploads, search and discussions",
-  "stripe-discord-ops": "Stripe payment alerts in Discord, and Google Calendar sync",
+  "stripe-discord-ops": "Workflows for Stripe payment alerts in Discord and for Google Calendar",
   "reference-ai-saas": "Email sign-in, credits, plans, AI generation and a landing page",
 };
 

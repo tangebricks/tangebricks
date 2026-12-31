@@ -175,6 +175,11 @@ describe("Story 10.5 — Outbound OpenAPI 3.1.0 spec generation and /openapi.jso
     expect(postOp.parameters.some((p) => p.name === "subscriptionId" && p.in === "path")).toBe(true);
     expect(postOp.parameters.some((p) => p.name === "X-Hub-Signature-256" && p.in === "header")).toBe(true);
     expect(postOp.parameters.some((p) => p.name === "Stripe-Signature" && p.in === "header")).toBe(true);
+
+    // Without the brick that serves it there is no such route, whatever a workflow's trigger says.
+    const withoutGateway = assemble({ ...customBlueprint, bricks: ["multi-workspace", "dynamic-entities"] }, catalog);
+    if (!withoutGateway.ok) throw new Error(withoutGateway.errors.join("; "));
+    expect(Object.keys((JSON.parse(withoutGateway.files["openapi.json"]!) as { paths: object }).paths).filter((p) => p.includes("webhook"))).toEqual([]);
   });
 
   test("AC 1 & 4: assembling twice produces byte-identical openapi.json and identical buildHash", async () => {

@@ -36,7 +36,7 @@
     {
       "type": "dynamic-entities.record_created",
       "label": "Entity Record Created",
-      "summary": "Triggers when a new tenant entity record is created.",
+      "summary": "The first step of a workflow for a new entity record; outputs the record.",
       "role": "trigger",
       "inputs": [],
       "outputs": [

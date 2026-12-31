@@ -80,7 +80,8 @@ export async function executeIfNode(ctx: ExecutionContext): Promise<Record<strin
       matched = Number(left) < Number(right);
       break;
     case "exists":
-      matched = left !== undefined && left !== null;
+      // A field that is not there does not exist; its name, the fallback of the comparisons, says nothing about it.
+      matched = (field && ctx.data.left === undefined ? lookedUp : left) != null;
       break;
     default:
       matched = Boolean(left);

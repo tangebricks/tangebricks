@@ -1,6 +1,7 @@
 // Story 9.1 (AD-10; EXPERIENCE.md Voice and Tone, Workflows): the plain words of the Workflows page. "Step", not
 // "node"; sentence case; every empty or missing state says what to do next.
 
+import { TRIGGERS_WHEN_DEPLOYED } from "@tangebricks/blueprint";
 import { countOf } from "./count.ts";
 
 /** The kind line on a step card: the step picker's groups (the epic's 2026-12-07 decision). */
@@ -50,8 +51,8 @@ export const WORKFLOWS_COPY = {
   /** Story 12.10: the page's code is loaded on first use; this shows when that load fails. */
   chunkFailed: "The Workflows page didn't load. Studio may have been updated since this tab opened, or the connection dropped. Reload to get it.",
   chunkReload: "Reload",
-  emptyTitle: "Workflows run your app's steps when something happens.",
-  emptyBody: "A workflow starts from a trigger, such as a webhook or a schedule, and runs its steps in order. Start one and add its trigger.",
+  emptyTitle: "A workflow runs your app's steps in order.",
+  emptyBody: `It begins with a trigger, such as a webhook or a schedule. Create one and choose its trigger. ${TRIGGERS_WHEN_DEPLOYED}`,
   emptyAction: "New workflow",
   missingTitle: "This workflow doesn't exist.",
   missingBody: (name: string) => `It may have been deleted or renamed. ${name} is the project's first workflow.`,
@@ -79,18 +80,18 @@ export type TriggerKind = (typeof TRIGGER_KINDS)[number];
 // the card teaches what a step is and that later steps use the data the trigger brings).
 export const TRIGGER_CHOOSER_COPY = {
   title: "Choose a trigger",
-  body: "A workflow starts with a trigger step. The steps after it can use the data the trigger brings.",
+  body: `A workflow begins with a trigger step. The steps after it can use the data the trigger brings. ${TRIGGERS_WHEN_DEPLOYED}`,
   label: "Trigger kinds",
   changeTitle: "Change the trigger",
-  changeBody: "The trigger step is replaced; the steps after it stay connected.",
+  changeBody: `The trigger step is replaced; the steps after it stay connected. ${TRIGGERS_WHEN_DEPLOYED}`,
   changeLabel: (tag: string) => `${tag}. Change the trigger`,
   current: "Current",
   kinds: {
-    manual: { name: "Manual", line: "Starts when you press Test, or when your app calls it." },
-    webhook: { name: "Webhook", line: "Starts when another service sends a request to its URL." },
-    schedule: { name: "Schedule", line: "Starts on a timer, such as every hour." },
-    queue: { name: "Queue", line: "Starts once for each message on its queue. Nothing sends queue messages to a workflow yet." },
-    event: { name: "Event", line: "Starts when one of your bricks reports something, such as a new record." },
+    manual: { name: "Manual", line: "You start it yourself, with Test." },
+    webhook: { name: "Webhook", line: "For a request that another service sends." },
+    schedule: { name: "Schedule", line: "For a set time, such as every hour." },
+    queue: { name: "Queue", line: "For each message on a queue." },
+    event: { name: "Event", line: "For something one of your bricks reports, such as a new record." },
   } satisfies Record<TriggerKind, { name: string; line: string }>,
   stepLabel: {
     manual: "Manual trigger",

@@ -419,7 +419,13 @@ describe("edge cases found in review", () => {
     expect(free).not.toContain("held back");
     expect(free).toContain("follow-up: it changes how its workflow steps run");
 
+    // Story 14.52: a step's summary is words for a person; alone it changes nothing, and it hides no other change.
+    const words = of((step) => void (step.summary = "Says it another way."));
+    expect(words).not.toContain("held back");
+    expect(words).not.toContain("how its workflow steps run");
+
     const held = "held back: its manifest changes nodes";
+    expect(of((step) => Object.assign(step, { summary: "Says it another way.", executor: "anotherExport" }))).toContain(held);
     expect(of((step) => void (step.bindings = ["DB", "FIXTURE_KV"]))).toContain(held); // a binding the app was never asked for
     expect(of((step) => void (step.executor = "anotherExport"))).toContain(held);
     expect(of((step) => void (step.sideEffects = "none"))).toContain(held);

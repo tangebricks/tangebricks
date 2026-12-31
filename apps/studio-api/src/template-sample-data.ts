@@ -68,6 +68,11 @@ export const STARTER_TEMPLATE_SAMPLE_DATA: Record<StarterTemplateId, TemplateSam
         { title: "Hand-drawn city map print", price_cents: 3200 },
         { title: "Wool knit scarf", price_cents: 4500 },
       ],
+      seller_payouts: [
+        { title: "Handmade ceramic mug", amount_cents: 2400, status: "due" },
+        { title: "Vintage film camera", amount_cents: 18500, status: "paid" },
+        { title: "Wool knit scarf", amount_cents: 4500, status: "due" },
+      ],
     },
   },
   "stripe-discord-ops": {

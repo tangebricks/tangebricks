@@ -1991,6 +1991,8 @@ export interface DeployPlanPayload {
   codeHash?: string;
   graphHash?: string;
   reusedCachedBuild?: boolean;
+  /** Story 14.52: how many workflows the revision that ships has. */
+  workflowCount?: number;
   /** Story 11.4: a Production plan of Preview's deployed build (what promoting ships). */
   promotedFromEnv?: "preview";
   /** Story 14.15: what this plan shows (build, revision, account, migrations); the deploy sends it back as it came. */

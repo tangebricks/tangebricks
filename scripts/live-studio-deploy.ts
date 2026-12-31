@@ -1958,7 +1958,7 @@ async function runReferenceAppProof(p: {
   const created = await browser.request("POST", "/api/workspaces", { name: workspaceName });
   const listed = await browser.request("GET", "/api/workspaces");
   const listedNames = ((listed.json.workspaces as Array<{ name?: string }> | undefined) ?? []).map((w) => w.name);
-  const trigger = await browser.request("POST", WORKFLOW_RUNS_PATH, { requestId: randomUUID(), graphId: "credit_grant_flow", workspaceId: "ws_any" });
+  const trigger = await browser.request("POST", WORKFLOW_RUNS_PATH, { requestId: randomUUID(), graphId: "usage_entry_flow", workspaceId: "ws_any" });
   const readyz = await browser.request("GET", "/readyz");
   steps.publicClient = {
     accessKeySent: false,

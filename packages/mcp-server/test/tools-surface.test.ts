@@ -1,3 +1,4 @@
+import { TRIGGERS_WHEN_DEPLOYED } from "@tangebricks/blueprint";
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { applyMigration } from "@tangebricks/sdk";
@@ -129,6 +130,9 @@ describe("Story 7.1 — Evolved MCP Tool Surface & Dual-Surface Contract (AC 1, 
     }>();
     expect(nodeDetail.type).toBe(firstNodeType);
     expect(Array.isArray(nodeDetail.inputs)).toBe(true);
+    // Story 14.52: a trigger step says what it does in a deployed app; another step has no such note.
+    expect((await callStudioMcp("get_node", { type: "core.webhook" })).json<{ note?: string }>().note).toBe(TRIGGERS_WHEN_DEPLOYED);
+    expect((await callStudioMcp("get_node", { type: "core.noop" })).json<{ note?: string }>().note).toBeUndefined();
 
     // 3. Blueprint mutate: apply_ops with safety annotations & metadata
     const project = "cp7-surface-p1";

@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "6a3770cc279b2f35fb9e31c731450f2eec946c337b53a3c6d8cba212b681ef62",
+  "catalogVersion": "8a6ef2bc4535aa75fcd04836df948ec06c03ab680b095751c12663a821ae77db",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -3685,7 +3685,7 @@ export const catalog: Catalog = {
           {
             "type": "dynamic-entities.record_created",
             "label": "Entity Record Created",
-            "summary": "Triggers when a new tenant entity record is created.",
+            "summary": "The first step of a workflow for a new entity record; outputs the record.",
             "role": "trigger",
             "inputs": [],
             "outputs": [
@@ -11204,7 +11204,7 @@ export const catalog: Catalog = {
           {
             "type": "webhook-gateway.inbound_webhook",
             "label": "Inbound Webhook Trigger",
-            "summary": "Triggers when a verified HMAC webhook arrives at the gateway.",
+            "summary": "The first step of a workflow for a verified webhook; outputs its event.",
             "role": "trigger",
             "inputs": [],
             "outputs": [
@@ -11469,7 +11469,7 @@ export const catalog: Catalog = {
           {
             "type": "core.webhook",
             "label": "Webhook Trigger",
-            "summary": "Starts a workflow from a verified inbound HTTP webhook payload.",
+            "summary": "The first step of a workflow for an inbound HTTP webhook; outputs its payload.",
             "role": "trigger",
             "inputs": [],
             "outputs": [
@@ -11498,7 +11498,7 @@ export const catalog: Catalog = {
           {
             "type": "core.schedule",
             "label": "Schedule Trigger",
-            "summary": "Starts a workflow on a recurring cron schedule.",
+            "summary": "The first step of a workflow for a recurring schedule; outputs the scheduled time.",
             "role": "trigger",
             "inputs": [],
             "outputs": [
@@ -11523,7 +11523,7 @@ export const catalog: Catalog = {
           {
             "type": "core.brick_event",
             "label": "Brick Event Trigger",
-            "summary": "Starts a workflow when an enabled brick emits a domain event.",
+            "summary": "The first step of a workflow for an event of an enabled brick; outputs the event.",
             "role": "trigger",
             "inputs": [],
             "outputs": [
@@ -12717,7 +12717,7 @@ export const catalog: Catalog = {
           {
             "id": "interaction_created",
             "label": "Discord Interaction / Webhook",
-            "summary": "Fires when a signed Discord interaction or webhook event is received.",
+            "summary": "The first step of a workflow for a signed Discord interaction or webhook event.",
             "verifier": "discord-ed25519",
             "signatureHeader": "X-Signature-Ed25519",
             "eventIdPath": "id",
@@ -14245,7 +14245,7 @@ export const catalog: Catalog = {
           {
             "id": "webhook_event",
             "label": "GitHub Webhook Event",
-            "summary": "Fires when a signed GitHub repository or organization webhook arrives.",
+            "summary": "The first step of a workflow for a signed GitHub repository or organization webhook.",
             "verifier": "github-hmac-sha256",
             "signatureHeader": "X-Hub-Signature-256",
             "eventIdPath": "delivery_id",
@@ -15881,7 +15881,7 @@ export const catalog: Catalog = {
           {
             "id": "push_notification",
             "label": "Google Push Notification",
-            "summary": "Fires when a Google Calendar, Drive, or Gmail push notification arrives.",
+            "summary": "The first step of a workflow for a Google Calendar, Drive, or Gmail push notification.",
             "verifier": "shared-secret",
             "signatureHeader": "X-Goog-Channel-Token",
             "eventIdPath": "message.messageId",
@@ -17380,7 +17380,7 @@ export const catalog: Catalog = {
           {
             "id": "event_callback",
             "label": "Slack Event Callback",
-            "summary": "Fires when a signed Slack Events API payload arrives.",
+            "summary": "The first step of a workflow for a signed Slack Events API payload.",
             "verifier": "slack-v0",
             "signatureHeader": "X-Slack-Signature",
             "eventIdPath": "event_id",

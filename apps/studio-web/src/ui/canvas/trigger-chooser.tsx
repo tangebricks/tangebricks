@@ -4,7 +4,7 @@ import { useState } from "react";
 import { FOCUS_RING, HOVER_MOTION, cn } from "../lib/utils.ts";
 
 // Trigger chooser (EXPERIENCE.md Workflows: an empty workflow shows 'Choose a trigger', with the 5 trigger kinds
-// explained; story 9.5). A list of kinds, each an icon, a name and one line on when it starts the workflow. A kind with
+// explained; story 9.5). A list of kinds, each an icon, a name and one line on what it is for. A kind with
 // choices (an event, from the events the project's bricks declare) opens its list in place, with a way back. Used as
 // the card on an empty canvas and inside the header's 'Change the trigger' popover. Props only: the page passes the
 // kinds, the choices and what picking does.
@@ -12,7 +12,7 @@ import { FOCUS_RING, HOVER_MOTION, cn } from "../lib/utils.ts";
 interface TriggerChooserKind {
   id: string;
   name: string;
-  /** One line: when this kind starts the workflow. */
+  /** One line: what this kind is for. */
   line: string;
   icon: Icon;
   /** Picking this kind first lists these choices (an event's declared events); without it, picking is immediate. */

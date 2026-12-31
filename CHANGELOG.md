@@ -78,6 +78,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio, the MCP tools and the docs say what a trigger does in a deployed app.** They said that a webhook, a schedule or a
+  new record starts a workflow. In a deployed app it doesn't yet; you can test the workflow in Studio. The trigger picker,
+  the Workflows page of a deployed project, the deploy plan and the MCP tools now say so; so do the docs.
+- **An app's `openapi.json` lists the inbound webhook route only when the webhook-gateway brick is on.** A workflow with a
+  webhook trigger listed it too, although the app had no such route.
+- **`upgrade` no longer holds a brick back because the summary of one of its workflow steps changed.** Every other change of a
+  step is treated as before.
+- **The workflows of the templates work.** Those of `ai-credits-saas`, `reference-ai-saas`, `b2b-workspace-app`, `marketplace`
+  and the payment alert of `stripe-discord-ops` could not succeed. Existing projects are not changed; a new one gets:
+  - `usage_entry_flow` in the two AI templates (it was `credit_grant_flow`): it writes a webhook's title and status as a usage entry.
+    No workflow of a template grants credits.
+  - in `b2b-workspace-app`, the workflow notifies the lead of a new project, when it has one. `projects` has a new optional field
+    for that, `lead_user_id`.
+- **An If step with `exists` answers no for a field that is not there.** It answered yes, because it looked at the field's name.
+  - in `marketplace`, the workflow writes a payout record for a new listing to the new table `seller_payouts`. No credits move.
 - **A wider rule of a field reaches a table that is already deployed.** A new enum value or currency, a longer text, wider bounds
   and a field that is not required any more used to stop at the app: the deploy succeeded and the database refused the row. The
   deploy now copies the column's values into one with the wider rule; the plan shows it, and nothing is deleted. A stricter rule
