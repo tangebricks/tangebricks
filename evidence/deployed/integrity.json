@@ -229,6 +229,11 @@
       "runTimestamp": "2026-12-11T05:34:00.171Z",
       "status": "recorded"
     },
+    "evidence/deployed/attempts/2026-12-31T12-32-27-347Z-studio-rollback-drill-result.json": {
+      "sha256": "a3c15ed05e210b13c57f6bfde237ff33b52d711ef5c5b031950697459ffc06cf",
+      "runTimestamp": "2026-12-31T12:32:27.347Z",
+      "status": "recorded"
+    },
     "evidence/deployed/create-live-npm-result.json": {
       "sha256": "382913fc2cca418d347d20eceedeb14342a886827dc0918312ffa59604ab4878",
       "runTimestamp": "2026-12-10T06:38:00.172Z",
@@ -357,6 +362,11 @@
     "evidence/deployed/studio-rollback-drill-result.json": {
       "sha256": "900b45b4bf62bb5729d29d97e81ec1a0aeb3d3e1e7ec1638c19b7e401cb878bc",
       "runTimestamp": "2026-11-30T15:56:48.279Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-safe-deploys-result.json": {
+      "sha256": "df3ad1745af39666bd3e32c58510004b42cd9df5a1c1a5775d0aa4b920c097fc",
+      "runTimestamp": "2026-12-31T12:24:48.730Z",
       "status": "recorded"
     },
     "evidence/deployed/studio-sample-data-result.json": {

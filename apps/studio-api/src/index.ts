@@ -4342,14 +4342,16 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const redact = createRedactor([c.env.PX_TELEMETRY_SECRET ?? ""].filter((v) => v.length > 0));
 
     // Story 6.4 review: before any code changes, Cloudflare must confirm the restore point is still within Time Travel's
-    // retention (the bookmark for its time). A point it no longer has changes nothing.
+    // retention (the bookmark for its time). A point it no longer has changes nothing. A point of the last day is within it on
+    // every plan, and Cloudflare refuses the time when the database had just been made: then its history only has to answer.
     if (restorePoint) {
+      const recent = dataRestore.available && dataRestore.minutesAgo < 24 * 60;
       try {
         await controlPlane.getD1Bookmark(
           envRecord.target.accountId,
           await rollbackToken("verify_restore_point"),
           restorePoint.databaseId,
-          restorePoint.createdAt.replace(/\.\d+Z$/, "Z"),
+          recent ? undefined : restorePoint.createdAt.replace(/\.\d+Z$/, "Z"),
         );
       } catch (error) {
         if (error instanceof CloudflareSignInError) return refuseRollback(403, error.code, error.message);
@@ -4357,7 +4359,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         return refuseRollback(
           409,
           "RESTORE_POINT_UNVERIFIED",
-          `Cloudflare did not confirm the D1 restore point taken at ${restorePoint.createdAt} (${why}); it may be past D1 Time Travel's retention. Nothing was changed${schema.codeOnlyAllowed ? "; roll back without restoreData to revert the code only (the data is kept)." : ", and the code-only rollback is refused as well; deploy a fix forward instead."}`,
+          `Cloudflare did not confirm the D1 restore point taken at ${restorePoint.createdAt} (${why})${recent ? "" : "; it may be past D1 Time Travel's retention"}. Nothing was changed${schema.codeOnlyAllowed ? "; roll back without restoreData to revert the code only (the data is kept)." : ", and the code-only rollback is refused as well; deploy a fix forward instead."}`,
         );
       }
     }

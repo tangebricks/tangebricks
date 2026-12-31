@@ -530,7 +530,8 @@ run it, and so may an MCP token with any scope, including `read`.
 
     The code-only rollback is offered only when it is allowed.
   - Studio does not know the account's plan. Before changing any code it asks Cloudflare for the bookmark at the restore
-    point's time. If Cloudflare refuses, the answer is 409 `RESTORE_POINT_UNVERIFIED` and nothing is changed. Past 7
+    point's time. A point of the last day is within every plan's retention, so there Studio only asks whether the database's
+    history answers: Cloudflare refuses a time in the first moments of a database. If Cloudflare refuses, the answer is 409 `RESTORE_POINT_UNVERIFIED` and nothing is changed. Past 7
     days the plan also carries a warning.
   - The code goes back first, then the data. The answer carries `previous_bookmark`, which undoes the restore.
   - If the restore call fails, Studio reads the database's own migrations back before recording anything:

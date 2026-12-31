@@ -1,0 +1,234 @@
+{
+  "commandStartedAt": "2026-12-31T12:24:48.730Z",
+  "finishedAt": "2026-12-31T12:31:53.487Z",
+  "completed": true,
+  "stoppedBecause": null,
+  "project": "tangebricks-test-3144cea1",
+  "prefix": "px-tangebricks-test-3144cea1-",
+  "steps": {
+    "foreignResourcesLeftAlone": 2,
+    "connect": {
+      "httpStatus": 201,
+      "status": "active",
+      "permissions": [
+        {
+          "label": "Account Settings: Read",
+          "granted": true
+        },
+        {
+          "label": "Workers Scripts: Edit",
+          "granted": true
+        },
+        {
+          "label": "D1: Edit",
+          "granted": true
+        },
+        {
+          "label": "Queues: Edit",
+          "granted": true
+        }
+      ]
+    },
+    "notProven": [
+      "connecting an environment to another account: that needs a second account",
+      "a deploy that fails because the app is really broken: the drill answers for the app at Studio's check",
+      "a hosted Studio: this one runs on the machine of whoever runs the drill, with its sandbox"
+    ],
+    "move": {
+      "sandboxRows": 2,
+      "sameBuild": true,
+      "sandboxRemoved": true,
+      "sandboxRowsCopied": 0,
+      "signedInAfterMove": {
+        "preview": true,
+        "production": true
+      }
+    },
+    "unchanged": {
+      "preview": "noop",
+      "production": "noop",
+      "writes": 0
+    },
+    "fields": {
+      "added": {
+        "columns": [
+          "id",
+          "workspace_id",
+          "title",
+          "amount",
+          "created_at",
+          "updated_at",
+          "body",
+          "due",
+          "story",
+          "client"
+        ],
+        "rowsKept": 2
+      },
+      "renameAsks": {
+        "status": 422,
+        "code": "DESTRUCTIVE_MIGRATION_CONFIRMATION_REQUIRED",
+        "names": [
+          "9002_drop_column__notes_amount.sql"
+        ],
+        "writes": 0
+      },
+      "renamed": {
+        "copied": 4
+      },
+      "removed": {
+        "asked": {
+          "status": 422,
+          "code": "DESTRUCTIVE_MIGRATION_CONFIRMATION_REQUIRED",
+          "names": [
+            "9002_drop_column__notes_amount.sql"
+          ],
+          "writes": 0
+        },
+        "rowsKept": 3
+      }
+    },
+    "migrationOnly": {
+      "checks": 1,
+      "uploads": 0,
+      "ran": true
+    },
+    "rules": {
+      "planned": [
+        "9003_widen_column__orders_ref.sql",
+        "9003_widen_column__orders_state.sql",
+        "9003_widen_column__orders_code.sql",
+        "9003_widen_column__orders_fee.sql"
+      ],
+      "rowsKept": 2,
+      "newValuesSaved": true,
+      "rollback": {
+        "kind": "code",
+        "dataKept": true,
+        "olderAppWrites": true
+      },
+      "stricter": {
+        "said": true,
+        "refusedByTheApp": true
+      }
+    },
+    "manyRows": {
+      "rows": 8000,
+      "deployMs": 19031,
+      "databaseMs": 20.008799999999965,
+      "rowsWritten": 16164
+    },
+    "failedDeploy": {
+      "how": "the drill answered 500 for Studio's check; the migrations and the upload were real",
+      "code": "SMOKE_CHECK_FAILED",
+      "rollback": {
+        "kind": "code",
+        "dataKept": true,
+        "restores": 0
+      },
+      "olderAppWrites": true,
+      "rowsKept": 3,
+      "stalePlan": {
+        "status": 409,
+        "code": "PLAN_OUTDATED",
+        "names": [],
+        "writes": 0
+      }
+    },
+    "dataRestore": {
+      "codeOnly": {
+        "status": 422,
+        "code": "ROLLBACK_NEEDS_DATA_RESTORE",
+        "names": [],
+        "writes": 0
+      },
+      "unconfirmed": {
+        "status": 422,
+        "code": "DATA_RESTORE_CONFIRMATION_REQUIRED",
+        "names": [],
+        "writes": 0
+      },
+      "lossWindow": "Restoring data loses every write made since 12:30 UTC on 2026-12-31 (less than a minute ago).",
+      "restores": 1,
+      "rowsKept": 4,
+      "laterRowGone": true,
+      "appWorks": true
+    },
+    "keys": {
+      "sealed": {
+        "PX_VAULT_KEY": {
+          "left": 1,
+          "unreadable": 0
+        },
+        "PX_CONN_KEY": {
+          "left": 0,
+          "unreadable": 0
+        },
+        "PX_TOKEN_KEK": {
+          "left": 1,
+          "unreadable": 0
+        }
+      },
+      "waiting": 2,
+      "newKeyOpens": true,
+      "oldKeyRefused": true,
+      "sessionStillOpens": true,
+      "productionRow": 3,
+      "after": {
+        "preview": "noop",
+        "production": "noop",
+        "writes": 0
+      },
+      "skipped": "the hour and the day of waiting in the docs: nothing else worked on this Studio"
+    },
+    "moveThatDeletes": {
+      "status": 422,
+      "code": "MOVE_DELETES_DATA",
+      "names": [
+        "9930_clear.sql"
+      ],
+      "writes": 0,
+      "rowsKept": 4
+    },
+    "readyChecks": 19,
+    "d1": {
+      "rowsRead": 69954,
+      "rowsWritten": 42659
+    },
+    "overCpuLimit": []
+  },
+  "teardown": {
+    "removed": [
+      {
+        "kind": "workflow",
+        "name": "px-tangebricks-test-3144cea1-preview-graphs"
+      },
+      {
+        "kind": "workflow",
+        "name": "px-tangebricks-test-3144cea1-production-graphs"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-3144cea1-preview"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-3144cea1-production"
+      },
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-3144cea1-preview-db"
+      },
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-3144cea1-production-db"
+      }
+    ],
+    "alreadyGone": [],
+    "leftBehind": []
+  },
+  "writesDuringRedeploy": -1,
+  "blueprint": "safe-deploys",
+  "callsFile": "studio-safe-deploys-calls.json",
+  "callsSha256": "7859324c3d832310b732f1614490936f67c995ecd714103318fba5a32c7076c9"
+}

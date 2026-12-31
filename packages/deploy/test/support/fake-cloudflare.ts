@@ -409,6 +409,9 @@ export function createFakeCloudflare(options: FakeOptions) {
     if ((m = path.match(/^\/d1\/database\/([^/]+)\/time_travel\/bookmark$/)) && method === "GET") {
       const db = databases.get(m[1]!);
       if (!db) return failure(404, 7404, "database not found");
+      // As D1 answered in a live run for a time in the database's first half minute.
+      const asked = url.searchParams.get("timestamp");
+      if (asked && Date.parse(asked) < Date.parse(db.created) + 60_000) return failure(400, 7400, "Requested time is before this database existed.");
       const bookmark = `bm_${Date.now()}_${randomUUID().slice(0, 8)}`;
       const snapPath = join(tmpDir, `${m[1]}-${bookmark}.sqlite`);
       db.sqlite.exec(`VACUUM INTO '${snapPath.replace(/\\/g, "/")}'`);
