@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { acceptTerms } from "../api.ts";
 import { AUTH_COPY } from "../copy/auth.ts";
 import { TERMS_COPY } from "../copy/terms.ts";
+import { OpenAccount } from "./open-account.tsx";
 import { useSignOut } from "../pages/_shared/use-sign-out.ts";
 import { useStudioStore } from "../store.ts";
 import type { StudioTerms } from "../types.ts";
@@ -99,6 +100,7 @@ export function AcceptTerms() {
         <Button type="button" variant="secondary" onClick={signOut}>
           {TERMS_COPY.signOut}
         </Button>
+        <OpenAccount />
       </form>
       <Toaster />
     </main>

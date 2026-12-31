@@ -48,6 +48,11 @@ for (const [label, viewport] of [
     const ask = page.getByTestId("accept-terms");
     await expect(ask).toBeVisible({ timeout: 15_000 });
     await clean("accept");
+    // Their data and the way out are there without accepting.
+    await ask.getByTestId("open-account").click();
+    await expect(page.getByTestId("account-page")).toBeVisible();
+    await page.goto("/");
+    await expect(ask).toBeVisible({ timeout: 15_000 });
     await page.getByRole("button", { name: "Look around without accepting" }).click();
     await expect(ask).toHaveCount(0);
     await expect(page.getByText("You haven't accepted the terms")).toBeVisible();

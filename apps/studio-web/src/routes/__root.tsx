@@ -41,7 +41,7 @@ function StudioRoot() {
       [router],
     ),
   );
-  // Their own account is open to them with an unconfirmed address and a suspended organization too.
+  // Their own account is open to them with an unconfirmed address, a suspended organization and terms not accepted too.
   const ownAccount = useLocation({ select: (l) => l.pathname === "/account" });
   const leaving = useLeaving((s) => s.leaving !== null);
   const always = ownAccount || leaving;
@@ -56,7 +56,7 @@ function StudioRoot() {
         <ConfirmEmail />
       ) : suspended && (suspendedPerson || !always) ? (
         <Suspended />
-      ) : acceptFirst ? (
+      ) : acceptFirst && !always ? (
         <AcceptTerms />
       ) : (
         <>
