@@ -33,11 +33,11 @@ export interface RunCutoffs {
 }
 
 /** For the database and the DO: a run (alias `r`) that is over by its environment's setting. Binds: cutoffs in the order of cutoffBinds. */
-export const oldRunSql = (steps: string) => `CASE WHEN r.status IN ('succeeded', 'failed')
+const oldRunSql = (steps: string) => `CASE WHEN r.status IN ('succeeded', 'failed')
   THEN COALESCE(r.ended_at, r.started_at) < CASE COALESCE(r.env_name, CASE WHEN r.trigger_type = 'rehearsal' THEN 'preview' END)
     WHEN 'preview' THEN ? WHEN 'production' THEN ? ELSE ? END
   ELSE r.started_at < ? AND NOT EXISTS (SELECT 1 FROM ${steps} s WHERE s.run_id = r.run_id AND s.created_at >= ?) END`;
-export const cutoffBinds = (cut: RunCutoffs) => [cut.preview, cut.production, cut.other, cut.unfinished, cut.unfinished];
+const cutoffBinds = (cut: RunCutoffs) => [cut.preview, cut.production, cut.other, cut.unfinished, cut.unfinished];
 
 /** When the clean-up last deleted everything of `project` that was old, or null. */
 export async function lastDataSweep(db: D1Like, project: string): Promise<string | null> {
