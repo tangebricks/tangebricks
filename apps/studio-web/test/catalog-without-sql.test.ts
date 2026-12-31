@@ -7,7 +7,10 @@ describe("a brick that leaves a column out of its privacy export", () => {
     const needed = ["core-auth", "multi-workspace", "public-api-keys", "audit-trail"];
     const state = {
       ...createEmptyBlueprintState("no-sql"),
-      bricks: [...new Set([...needed, id])].map((brick) => ({ id: brick, config: brick === "core-auth" ? { authProfile: "paid" } : {} })),
+      bricks: [...new Set([...needed, id])].map((brick) => ({
+        id: brick,
+        config: (brick === "core-auth" ? { authProfile: "paid" } : {}) as Record<string, string>,
+      })),
     };
     const messages = computeStudioValidationIssues(state, DEFAULT_CATALOG, []).map((issue) => issue.message);
     expect(messages.filter((message) => message.includes("out of the export") && message.startsWith(id))).toEqual([]);
