@@ -131,6 +131,7 @@ describe("planning the hand-over", () => {
       already: [],
       pending: ["0003_c.sql"],
       strays: [],
+      leftTables: [],
     });
   });
 

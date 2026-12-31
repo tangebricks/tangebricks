@@ -372,6 +372,39 @@ test.describe("Story 8.3 — WCAG 2.1 AA Accessibility Audit (axe-core) & Live R
     await assertZeroCriticalOrSeriousAxeViolations(page, "Rollback: major upgrade acknowledgement");
   });
 
+  // Story 14.15: when the button that has the focus goes, the sheet takes the focus itself, and once more in the next frame.
+  // On a busy computer the answer is there before that frame, so the frames wait here until the answer is shown.
+  test("Story 6.2 upgrade acknowledgement: focus ends on the acknowledged line also when the answer comes before the next frame", async ({ page }) => {
+    await page.addInitScript(() => {
+      const held: FrameRequestCallback[] = [];
+      const next = window.requestAnimationFrame.bind(window);
+      const frames = { hold: false, held, release: () => ((frames.hold = false), held.splice(0).forEach((callback) => next(callback))) };
+      Object.assign(window, { __frames: frames });
+      window.requestAnimationFrame = (callback) => next((at) => (frames.hold ? void held.push(callback) : callback(at)));
+    });
+    type Frames = { __frames: { hold: boolean; held: unknown[]; release: () => void } };
+    await stubMajorUpgradeStudio(page);
+    await signInAsAlice(page);
+    for (const [opener, id] of [
+      ["deploy-button", "deploy-plan"],
+      ["deploys-env-rollback-preview", "rollback"],
+    ] as const) {
+      await page.goto("/p/acme-saas/deploys?env=preview");
+      await page.getByTestId(opener).click();
+      for (const m of MAJORS) await page.getByTestId(`${id}-upgrade-ack-checkbox-${m.brick}`).click();
+      await page.getByTestId(`${id}-upgrade-ack-confirm`).focus();
+      await page.evaluate(() => ((window as unknown as Frames).__frames.hold = true));
+      await page.keyboard.press("Enter");
+      const line = page.getByTestId(`${id}-acknowledged-upgrades`);
+      await expect(line).toBeVisible();
+      await expect.poll(() => page.evaluate(() => (window as unknown as Frames).__frames.held.length)).toBeGreaterThan(0);
+      await page.evaluate(() => (window as unknown as Frames).__frames.release());
+      // Past the frames that waited and the ones they ask for.
+      await page.evaluate(() => new Promise((done) => setTimeout(done, 500)));
+      await expect(line, id).toBeFocused();
+    }
+  });
+
   // Story 6.4: the rollback sheet (story 11.5; code only by default, the opt-in data restore with its loss window and typed
   // confirmation) and an agent's data restore approval pass the audit; the restore is opted into from the keyboard alone.
   test("Story 6.4 rollback: the data restore panel and its approval pass the axe-core audit and work from the keyboard", async ({ page }) => {
