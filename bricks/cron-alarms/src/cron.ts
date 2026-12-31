@@ -382,13 +382,16 @@ export class CronService {
    */
   async toggleSchedule(workspaceId: string, scheduleId: string, active: boolean): Promise<boolean> {
     const s = scoped(this.db, workspaceId);
-    const res = await s.update("cron_schedules", { active: active ? 1 : 0 }, "id = ?", [scheduleId]);
+    // Switched on again it waits for its next time: what came while it was off is not run.
+    const paused = active ? await s.first<{ cron_expression: string }>("cron_schedules", "id = ? AND active = 0", [scheduleId]) : null;
+    const next = paused ? nextRunOrNull(paused.cron_expression, new Date())?.toISOString() : undefined;
+    const res = await s.update("cron_schedules", { active: active ? 1 : 0, ...(next ? { next_run_at: next } : {}) }, "id = ?", [scheduleId]);
     const changed = (res.meta?.changes ?? 0) > 0;
     if (changed) {
       try {
         await this.db
-          .prepare("UPDATE px_schedules SET active = ? WHERE id = ? AND workspace_id = ?")
-          .bind(active ? 1 : 0, scheduleId, workspaceId)
+          .prepare("UPDATE px_schedules SET active = ?, next_run_at = COALESCE(?, next_run_at) WHERE id = ? AND workspace_id = ?")
+          .bind(active ? 1 : 0, next ?? null, scheduleId, workspaceId)
           .run();
       } catch {
         // Standalone unit tests may run without px_schedules.

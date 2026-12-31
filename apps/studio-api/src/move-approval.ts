@@ -10,7 +10,7 @@ import type { StudioCaller } from "./auth.ts";
 import type { StudioApiEnv } from "./blueprint-do.ts";
 import { waitingDeletes } from "./deploy/waiting-deletes.ts";
 import type { WithWaiting } from "./deploy/waiting-deletes.ts";
-import { approvedTimedJobs, timedJobsRefusal } from "./deploy/timed-jobs.ts";
+import { approvedTimedJobs, timedJobsOfAll, timedJobsRefusal } from "./deploy/timed-jobs.ts";
 import type { TimedJob, TimedJobsPlan } from "./deploy/timed-jobs.ts";
 import { recordedAfter } from "./recorded-after.ts";
 import type { DeployTokenMetadata, ProjectEnvironmentTargetRecord } from "./security/token-vault.ts";
@@ -91,15 +91,17 @@ export async function moveApprovalOf(
   planFor: (envName: MoveEnv) => Promise<BuiltPlan>,
 ): Promise<MoveApproval | Response> {
   const environments = body?.deployProduction ? (["preview", "production"] as const) : (["preview"] as const);
-  let jobs: { timedJobs?: TimedJob[] } = {};
+  const plans: MovePlan[] = [];
   for (const envName of environments) {
     const built = await planFor(envName);
     if (!built.ok) return Response.json({ error: built.error }, { status: built.status });
-    // Story 14.54: a person is asked too. Both environments get the same build, so the same jobs.
-    const refused = timedJobsRefusal(built.plan, body?.confirmTimedJobs);
-    if (refused) return refused;
-    jobs = { ...jobs, ...approvedTimedJobs(built.plan, body?.confirmTimedJobs) };
+    plans.push(built.plan);
   }
+  // Story 14.54: a person is asked too, once for both environments.
+  const asked = timedJobsOfAll(plans);
+  const refused = timedJobsRefusal({ ...plans[0], ...asked }, body?.confirmTimedJobs);
+  if (refused) return refused;
+  const jobs = approvedTimedJobs(asked, body?.confirmTimedJobs);
   if (caller.kind !== "mcp_token") return { digests: {}, summary: {} };
   const digests: MoveApproval["digests"] = {};
   const migrations = new Map<string, ApprovalMigrationSummary>();

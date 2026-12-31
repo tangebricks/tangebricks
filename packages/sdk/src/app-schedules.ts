@@ -75,7 +75,11 @@ export async function runAppSchedules(input: {
   const controller = input.controller ?? {};
   const db = env.DB;
   const nowMs = controller.scheduledTime ?? Date.now();
-  const { firesFrom, hourly } = await readClock(db, nowMs);
+  const { firesFrom, hourly } = await readClock(
+    db,
+    nowMs,
+    input.jobs.map((job) => `${job.brickId}/${job.id}`),
+  );
   const due = await claimDue(db, new Date(nowMs).toISOString());
 
   // One failing job does not stop the others, but the run counts as failed: Cloudflare shows it in the cron's history.
@@ -90,31 +94,36 @@ export async function runAppSchedules(input: {
   };
   for (const job of input.jobs) {
     const dueRows = due.filter((row) => row.brick_id === job.brickId);
-    await attempt(`${job.brickId}/${job.id}`, () => job.run({ controller, env, ctx, dueRows, firesFrom }));
+    await attempt(`${job.brickId}/${job.id}`, () => job.run({ controller, env, ctx, dueRows, firesFrom: firesFrom[`${job.brickId}/${job.id}`]! }));
   }
   if (hourly) await attempt("run-retention", () => deleteOldRuns(db, env, nowMs));
   if (errors.length === 1) throw errors[0];
   if (errors.length > 1) throw new AggregateError(errors, `${errors.length} timed jobs failed: ${errors.map(text).join("; ")}`);
 }
 
-/** Reads the clock and, about once an hour, marks it. */
-async function readClock(db: D1Like, nowMs: number): Promise<{ firesFrom: string; hourly: boolean }> {
+/**
+ * Reads the clock and marks it, about once an hour and when the app's jobs change. It keeps a time for each job: one that was
+ * taken out of the app and comes back slept too, while the others kept the clock going.
+ */
+async function readClock(db: D1Like, nowMs: number, jobs: readonly string[]): Promise<{ firesFrom: Record<string, string>; hourly: boolean }> {
   const row = await db
     .prepare("SELECT last_run_at, payload_json FROM px_schedules WHERE id = ?")
     .bind(SCHEDULE_CLOCK_ID)
     .first<{ last_run_at: string | null; payload_json: string }>();
   const last = row?.last_run_at ? Date.parse(row.last_run_at) : Number.NaN;
   const awake = nowMs - last <= SCHEDULE_SLEEP_MS;
-  let firesFrom: string | undefined;
+  let before: Record<string, string> = {};
   if (awake) {
     try {
-      firesFrom = (JSON.parse(row!.payload_json) as { firesFrom?: string }).firesFrom;
+      before = (JSON.parse(row!.payload_json) as { firesFrom?: Record<string, string> }).firesFrom ?? {};
     } catch {
       // An unreadable mark counts as none.
     }
   }
-  if (firesFrom !== undefined && nowMs - last < CLOCK_EVERY_MS) return { firesFrom, hourly: false };
-  firesFrom ??= new Date(nowMs - DUE_NOW_MS).toISOString();
+  const wokeAt = new Date(nowMs - DUE_NOW_MS).toISOString();
+  const firesFrom = Object.fromEntries(jobs.map((job) => [job, before[job] ?? wokeAt]));
+  const same = jobs.every((job) => before[job] !== undefined) && Object.keys(before).length === Object.keys(firesFrom).length;
+  if (same && nowMs - last < CLOCK_EVERY_MS) return { firesFrom, hourly: false };
   const nowIso = new Date(nowMs).toISOString();
   await db
     .prepare(

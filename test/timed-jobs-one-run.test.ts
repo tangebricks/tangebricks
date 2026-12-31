@@ -73,10 +73,10 @@ const jobs: AppScheduleJob[] = [
   { brickId: "cron-alarms", id: "due-schedules", run: (input) => runScheduledCronAlarms(input as never) },
 ];
 /** One firing: how many statements it ran, and whether a job failed. */
-async function fire(minute: number, max?: number): Promise<{ ran: number; failed: boolean }> {
+async function fire(minute: number, max?: number, run = jobs): Promise<{ ran: number; failed: boolean }> {
   const one = limited(max);
   const controller = { scheduledTime: NOW + minute * MINUTE, cron: "* * * * *" };
-  const failed = await runAppSchedules({ controller, env: { DB: one.db }, jobs }).then(
+  const failed = await runAppSchedules({ controller, env: { DB: one.db }, jobs: run }).then(
     () => false,
     (error: unknown) => (seen.add(String(error)), true),
   );
@@ -157,6 +157,30 @@ describe("all jobs in one run", () => {
     expect(box.map((mail) => mail.to).sort()).toEqual([0, 1, 2, 3].map((i) => `unpaid_${i}@example.test`));
     for (const table of ["px_schedules", "cron_schedules"])
       expect(await count(table, `active = 1 AND datetime(next_run_at) <= datetime('${new Date(NOW + 40 * MINUTE).toISOString()}')`)).toBe(0);
+  });
+
+  it("a workspace whose members alone need more queries than Free allows does not hold up the others", async () => {
+    await used(1, 3, 0);
+    for (let i = 0; i < 60; i += 1) {
+      await db
+        .prepare('INSERT INTO "user" (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?1, ?1, ?1, 1, ?2, ?2)')
+        .bind(`m_${String(i)}`, at(0))
+        .run();
+      await db
+        .prepare("INSERT INTO mw_members (workspace_id, user_id, role) VALUES ('unpaid_0', ?, 'member')")
+        .bind(`m_${String(i)}`)
+        .run();
+    }
+    await db.prepare("UPDATE sub_provider_links SET dunning_next_at = ? WHERE workspace_id = 'unpaid_0'").bind(at(100)).run(); // the first in line
+    // As rbac-policy does: one query for each member.
+    const permissions = (on: D1Like) => async (query: { ctx: { role: string } }) => {
+      await on.prepare("SELECT 1 AS n").first();
+      return query.ctx.role === "owner";
+    };
+    const options = { dunningEmails: true, defaultTier: "free", mailer, permissions: permissions as never };
+    const only: AppScheduleJob[] = [{ brickId: "subscription-plans", id: "dunning-emails", run: (input) => runDunningSweep({ ...input, options }) }];
+    for (let minute = 0; minute < 5; minute += 1) await fire(minute, FREE_QUERIES, only);
+    expect(box.map((mail) => mail.to).sort()).toEqual(["unpaid_1@example.test", "unpaid_2@example.test"]);
   });
 
   it("a larger app's first run stays far below the Paid plan's queries", async () => {

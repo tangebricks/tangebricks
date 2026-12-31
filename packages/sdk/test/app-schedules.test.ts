@@ -61,6 +61,24 @@ describe("runAppSchedules", () => {
     expect((await tick(NOW + 20 * HOUR + 2 * DAY)).firesFrom).toBe(iso(NOW + 20 * HOUR + 2 * DAY - 120_000));
   });
 
+  test("a job that was taken out for months and comes back runs nothing from that time, though the others kept running", async () => {
+    const seen: Record<string, string> = {};
+    const fire = (at: number, bricks: string[]) =>
+      runAppSchedules({
+        controller: { scheduledTime: at },
+        env: { DB: db },
+        jobs: bricks.map((brickId) => ({ brickId, id: "j", run: async (input: AppScheduleInput) => void (seen[brickId] = input.firesFrom) })),
+      });
+    await fire(NOW, ["a", "b"]);
+    const first = seen.a;
+    for (let hour = 1; hour <= 60; hour += 1) await fire(NOW + hour * 3_600_000, ["a"]);
+    const back = NOW + 60 * 3_600_000 + 60_000;
+    await fire(back, ["a", "b"]);
+    expect(seen).toEqual({ a: first, b: iso(back - 120_000) });
+    await fire(back + 60_000, ["a", "b"]);
+    expect(seen.b).toBe(iso(back - 120_000));
+  });
+
   test("a due row goes to one of two overlapping runs, and only to its own brick", async () => {
     await schedule("mine", NOW - 1000);
     await schedule("other", NOW - 1000, "c");

@@ -254,7 +254,7 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   },
   DESTRUCTIVE_MIGRATION_CONFIRMATION_REQUIRED: { sentence: "This deploy deletes data.", fix: "Read what will be lost and confirm it in the deploy plan." },
   TIMED_JOBS_CONFIRMATION_REQUIRED: {
-    sentence: "This would start the app's timed jobs, which have not run in this environment so far.",
+    sentence: "This would start timed jobs of the app that have not run in this environment so far.",
     fix: "Read what each one does and confirm the list, then deploy again.",
   },
   MIGRATION_DESTRUCTIVE_BLOCKED: {

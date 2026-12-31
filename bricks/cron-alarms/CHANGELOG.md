@@ -13,6 +13,7 @@
 - **After a sleep nothing old is run.** When the app did not run its jobs for more than a day, a schedule that is overdue moves to its
   next slot, whatever its catch-up policy. A shorter gap follows the policy as before. The assembled app of this release tells
   the brick; code that calls `CronService` itself can pass `firesFrom`.
+- A schedule that was paused and is switched on again waits for its next time. It used to run once at once for the time it was off.
 - `POST /schedules` refuses a date that never comes (`0 0 31 2 *`) with 400. A stored one is switched off when it is due.
 
 ### Added

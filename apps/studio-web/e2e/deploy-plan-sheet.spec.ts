@@ -256,7 +256,7 @@ test.describe("Deploy plan sheet (story 11.3)", () => {
     await expect(page.getByTestId("timed-jobs-confirm")).toHaveCount(0);
     await page.getByTestId("deploy-plan-deploy").click();
 
-    const jobs = page.getByRole("group", { name: "This deploy starts the app's timed jobs" });
+    const jobs = page.getByRole("group", { name: "This deploy starts timed jobs of the app" });
     await expect(jobs).toBeFocused({ timeout: 15_000 });
     await expect(jobs).toBeInViewport();
     for (const job of timedJobs.jobs) await expect(jobs).toContainText(job.does);

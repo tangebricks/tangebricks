@@ -68,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   made with `npm create`, and ejected apps, were not affected.
   - **They start only when a person says yes.** The first deploy, promotion, rollback or move that would start them in an app that is
     live already lists each job with what it does, and waits for the confirmation. An app that is not deployed again stays as it is.
+    A timed job that a brick or setting brings later is asked about too.
     An agent sees the same list and passes `confirmTimedJobs`; its deploy needs a person's approval as before, and the approval shows the list.
     Through the API the answer is 422 `TIMED_JOBS_CONFIRMATION_REQUIRED`.
   - **Nothing is made up for.** Times that were missed are not run, and credits come for the current period only. Paid orders that

@@ -2022,7 +2022,7 @@ missingFields
     calls entityMigrations
 moveApprovalOf
     refuses { status: built.status } if !built.ok
-    guard timedJobsRefusal(built.plan, body?.confirmTimedJobs) -> exits if refused with its own answer
+    guard timedJobsRefusal({ ...plans[0], ...asked }, body?.confirmTimedJobs) -> exits if refused with its own answer
     test caller.kind !== "mcp_token" -> exits if caller.kind !== "mcp_token" with its own answer
     refuses { status: built.status } if !built.ok
 normalizeOrgRole
@@ -2202,7 +2202,7 @@ requireApproval
 requireStudioSecret
     body c2bfd803
 requireTimedJobsConfirmed
-    body 3c1421e2
+    body a179ae23
 reservedNameRefusal
     body 6c29f87e
 resolveRunDataDb

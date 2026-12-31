@@ -12,8 +12,10 @@ export interface TimedJob {
 }
 export interface TimedJobsPlan {
   jobs: TimedJob[];
-  /** They have not run in this environment before: the request must name them all in `confirmTimedJobs`. */
+  /** `jobs` have not run in this environment before: the request must name them all in `confirmTimedJobs`. */
   confirm: boolean;
+  /** Every job of the build, when only some of them are new here. */
+  inBuild?: string[];
 }
 
 const DOES: Record<string, string> = {
@@ -23,7 +25,8 @@ const DOES: Record<string, string> = {
     "Emails the people who manage billing in a workspace whose renewal payment failed, and ends those plans once their extra days are over. Deletes payment notices older than 7 days that belong to no known subscription and no open checkout.",
   "subscription-plans/subscription-starts":
     "Asks your payment provider about subscription checkouts whose result never arrived. Links the completed ones, which can turn on the plan and add its credits, and closes the others. It charges nobody.",
-  "cron-alarms/due-schedules": "Calls the web addresses of the schedules saved in the app, each at its next time. Times that were missed are not made up for.",
+  "cron-alarms/due-schedules":
+    "Calls the web address or starts the workflow of each schedule saved in the app, at its next time. Times that were missed before now are not made up for.",
 };
 const CLEAN_UP: TimedJob = {
   id: "app/run-retention",
@@ -58,13 +61,29 @@ function isNew({ state, deployedRev, databaseExists, databaseNotRead }: Known): 
 export function timedJobsPlan(files: Record<string, string> | null | undefined, known: Known): { timedJobs?: TimedJobsPlan } {
   const jobs = timedJobsOf(files);
   if (jobs.length === 0) return {};
-  return { timedJobs: { jobs, confirm: known.state.timedJobs === undefined && !isNew(known) } };
+  return { timedJobs: isNew(known) ? { jobs, confirm: false } : asking(jobs, known.state.timedJobs) };
 }
 
-/** The same for a rollback: asked whenever the version that is live does not run jobs, also one that a person left without any. */
+/** Asks about the jobs that do not run here yet: a brick or a setting can bring more long after the first yes. */
+function asking(jobs: TimedJob[], running: readonly string[] | undefined): TimedJobsPlan {
+  const fresh = jobs.filter((j) => !running?.includes(j.id));
+  if (fresh.length === 0) return { jobs, confirm: false };
+  return { jobs: fresh, confirm: true, ...(fresh.length < jobs.length ? { inBuild: jobs.map((j) => j.id) } : {}) };
+}
+
+/** What a move to several environments asks, once: the jobs that are new in any of them. */
+export function timedJobsOfAll(plans: ReadonlyArray<{ timedJobs?: TimedJobsPlan }>): { timedJobs?: TimedJobsPlan } {
+  const asked = plans.flatMap((p) => (p.timedJobs?.confirm ? [p.timedJobs] : []));
+  const first = asked[0] ?? plans.find((p) => p.timedJobs)?.timedJobs;
+  if (!first || asked.length === 0) return first ? { timedJobs: first } : {};
+  const jobs = [...new Map(asked.flatMap((p) => p.jobs).map((j) => [j.id, j])).values()];
+  return { timedJobs: { jobs, confirm: true, inBuild: [...new Set(asked.flatMap((p) => p.inBuild ?? p.jobs.map((j) => j.id)))] } };
+}
+
+/** The same for a rollback: asked about each job that the version that is live does not run. */
 export function rollbackTimedJobs(files: Record<string, string>, live: PersistedDeployedState, sameAccount: boolean): { timedJobs?: TimedJobsPlan } {
   const jobs = timedJobsOf(files);
-  return jobs.length === 0 ? {} : { timedJobs: { jobs, confirm: !sameAccount || !live.timedJobs?.length } };
+  return jobs.length === 0 ? {} : { timedJobs: asking(jobs, sameAccount ? live.timedJobs : undefined) };
 }
 
 /**
@@ -78,15 +97,16 @@ export function recordedTimedJobs(files: Record<string, string> | null | undefin
   return known.state.timedJobs !== undefined || isNew(known) ? { timedJobs: [] } : {};
 }
 
-const isConfirmed = (jobs: readonly TimedJob[], confirmed: readonly string[] | undefined) => {
+const isConfirmed = ({ jobs, inBuild }: TimedJobsPlan, confirmed: readonly string[] | undefined) => {
   const said = new Set(confirmed);
-  return said.size === jobs.length && jobs.every((j) => said.has(j.id));
+  const known = new Set(inBuild ?? jobs.map((j) => j.id));
+  return jobs.every((j) => said.has(j.id)) && [...said].every((id) => known.has(id));
 };
 
 function needsYes(jobs: readonly TimedJob[], confirmed: readonly string[] | undefined): StudioDeployRefusal {
   const first = confirmed?.length
     ? "The timed jobs this would start are not the ones that were confirmed."
-    : "This starts the app's timed jobs, which have not run in this environment so far.";
+    : "This starts timed jobs of the app that, as far as Studio knows, have not run in this environment so far.";
   return new StudioDeployRefusal(
     "TIMED_JOBS_CONFIRMATION_REQUIRED",
     `${first} Nothing was deployed. Read what each one does, then confirm all of them by id in confirmTimedJobs: ${jobs.map((j) => `${j.id}: ${j.does}`).join(" ")}`,
@@ -95,9 +115,9 @@ function needsYes(jobs: readonly TimedJob[], confirmed: readonly string[] | unde
   );
 }
 
-/** Throws unless every job that would start was confirmed, and nothing else was. */
+/** Throws unless every job that would start was confirmed, and nothing that the build does not have. */
 export function requireTimedJobsConfirmed(plan: { timedJobs?: TimedJobsPlan }, confirmed: readonly string[] | undefined): void {
-  if (plan.timedJobs?.confirm && !isConfirmed(plan.timedJobs.jobs, confirmed)) throw needsYes(plan.timedJobs.jobs, confirmed);
+  if (plan.timedJobs?.confirm && !isConfirmed(plan.timedJobs, confirmed)) throw needsYes(plan.timedJobs.jobs, confirmed);
 }
 
 /** The answer to a request that lacks the yes, before anybody is asked for an approval; null when it may go on. */

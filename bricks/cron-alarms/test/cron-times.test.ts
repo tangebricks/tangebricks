@@ -119,6 +119,22 @@ describe("what a run does with old slots", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  test("a schedule that is switched on again waits for its next time; one that is on already keeps its own", async () => {
+    const service = new CronService(db);
+    const made = await service.createSchedule(WS, "0 9 * * *", { targetUrl: "https://hook.example" });
+    if (!made.ok) throw new Error("not created");
+    const id = made.schedule.id;
+    const due = (at: string) => db.prepare("UPDATE cron_schedules SET next_run_at = ? WHERE id = ?").bind(at, id).run();
+    const nextRun = async () => (await db.prepare("SELECT next_run_at AS at FROM cron_schedules WHERE id = ?").bind(id).first<{ at: string }>())!.at;
+    await due("2026-01-05T09:00:00.000Z");
+    await service.toggleSchedule(WS, id, true);
+    expect(await nextRun()).toBe("2026-01-05T09:00:00.000Z");
+    await service.toggleSchedule(WS, id, false);
+    await service.toggleSchedule(WS, id, true);
+    expect(Date.parse(await nextRun())).toBeGreaterThan(Date.now());
+    expect(await service.triggerDueSchedules(new Date())).toEqual([]);
+  });
+
   test("the app's handler passes firesFrom on", async () => {
     const id = await schedule("0 9 * * *", "2026-02-01T09:00:00.000Z");
     const row = { id, workspace_id: WS, brick_id: "cron-alarms", schedule_id: id, cron_expression: "0 9 * * *", payload_json: "{}", next_run_at: "x" };

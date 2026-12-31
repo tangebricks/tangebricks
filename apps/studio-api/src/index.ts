@@ -4743,7 +4743,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       ...(migrationsOnRecord.tablesRead ? { tablesRead: migrationsOnRecord.tablesRead } : {}),
       queues: targetState.queues ?? [],
       cronTriggers: targetState.cronTriggers ?? [],
-      ...(jobs.timedJobs ? { timedJobs: jobs.timedJobs.jobs.map((j) => j.id) } : {}),
+      ...(jobs.timedJobs ? { timedJobs: jobs.timedJobs.inBuild ?? jobs.timedJobs.jobs.map((j) => j.id) } : {}),
       workflows: targetState.workflows ?? [],
       graphs: targetState.graphs ?? {},
       entities: targetState.entities ?? [],

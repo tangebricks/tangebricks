@@ -5,7 +5,7 @@ import type { D1Like, SubscriptionEvent } from "@tangebricks/sdk";
  * Story 14.11 (beta): signed subscription events that name a subscription no workspace is linked to. One may have arrived
  * just before the link was made, so it is kept and applied then. Another product on the same provider account may send
  * them for good, so they are dropped after PENDING_EVENT_DAYS, unless the customer has a checkout here whose result is not
- * known yet (story 14.54) or the subscription was linked meanwhile: a payment waits for that, however long. They never fill
+ * known (story 14.54: open, or closed without an answer until the app's owner settles it) or the subscription was linked meanwhile: a payment waits for that, however long. They never fill
  * more than MAX_PENDING_EVENTS rows; past that the provider is asked to send the event again. Nothing about a plan is read
  * from here.
  */
@@ -33,7 +33,7 @@ export async function dropExpiredPendingEvents(db: D1Like, nowMs: number): Promi
     .raw(
       // tenant-lint: allow events that no workspace is linked to are cleared, unless a checkout or a link of any workspace still waits for them
       "DELETE FROM sub_pending_provider_events WHERE received_at < ? " +
-        "AND COALESCE(json_extract(event_json, '$.customerId'), '') NOT IN (SELECT customer_id FROM sub_subscription_starts WHERE status = 'open') " +
+        "AND COALESCE(json_extract(event_json, '$.customerId'), '') NOT IN (SELECT customer_id FROM sub_subscription_starts WHERE status = 'open' OR closed_reason IN ('not_known', 'not_asked')) " +
         "AND provider_subscription_id NOT IN (SELECT provider_subscription_id FROM sub_provider_links)",
       [new Date(nowMs - PENDING_EVENT_DAYS * 86_400_000).toISOString()],
     )
