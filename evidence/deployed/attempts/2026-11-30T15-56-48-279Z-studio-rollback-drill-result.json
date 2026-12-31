@@ -1,0 +1,221 @@
+{
+  "commandStartedAt": "2026-11-30T15:56:48.279Z",
+  "finishedAt": "2026-11-30T16:03:36.944Z",
+  "completed": true,
+  "stoppedBecause": null,
+  "project": "tangebricks-test-000bb4ac",
+  "prefix": "px-tangebricks-test-000bb4ac-",
+  "steps": {
+    "foreignResourcesLeftAlone": 2,
+    "connect": {
+      "httpStatus": 201,
+      "status": "active",
+      "permissions": [
+        {
+          "label": "Account Settings: Read",
+          "granted": true
+        },
+        {
+          "label": "Workers Scripts: Edit",
+          "granted": true
+        },
+        {
+          "label": "D1: Edit",
+          "granted": true
+        },
+        {
+          "label": "Queues: Edit",
+          "granted": true
+        }
+      ]
+    },
+    "rollback": {
+      "ran": true,
+      "brick": "audit-trail",
+      "mechanism": "Two real releases cut by pnpm release's own code in a temporary clone of the committed HEAD (local tags only, removed after): A = HEAD, B = A plus a minor release of one reference-app brick that adds one additive migration (a nullable column; a test-only fixture patch cut in the clone, never released). Studio runs on A's catalog, then on B's, over the same Studio state; every build is bundled with the brick sources of the release its lock names. Production's promotion of B takes the D1 Time Travel bookmark before B's migration runs.",
+      "releases": {
+        "a": {
+          "tag": "v0.4.0",
+          "catalogVersion": "7b71217254caea61448e4ac4d85adbafc99a6b3ecafdd5a8bac504b743fd7fe0",
+          "brickVersion": "1.3.0"
+        },
+        "b": {
+          "tag": "v0.4.1",
+          "catalogVersion": "679fa6e729983b69ded1bd38238a566c43d3a81ca7558b4a511dbf4ab06f771b",
+          "brickVersion": "1.4.0"
+        },
+        "migration": {
+          "file": "migrations/0003_rollback_drill.sql",
+          "table": "audit_events",
+          "column": "rollback_drill_note"
+        },
+        "snapshotDiff": [
+          {
+            "id": "audit-trail",
+            "from": "1.3.0",
+            "to": "1.4.0",
+            "sourceChanged": true
+          }
+        ]
+      },
+      "atA": {
+        "tag": "v0.4.0",
+        "lockVersion": "1.3.0",
+        "signUp": 200,
+        "rowBefore": 201,
+        "columnPresent": false
+      },
+      "atB": {
+        "tag": "v0.4.1",
+        "lockVersion": "1.4.0",
+        "columnPresent": true,
+        "rowAfter": 201,
+        "checks": {
+          "healthz": 200,
+          "landing": 200,
+          "signIn": 200,
+          "workspaces": 200,
+          "present": {
+            "before": true,
+            "after": true
+          },
+          "absent": {}
+        }
+      },
+      "codeRollback": {
+        "plan": {
+          "kind": "code",
+          "dataKept": true,
+          "summary": "Code only: the data is kept. The data is kept. The older code runs on the current schema, which has 1 newer migration(s) (0006_audit-trail__0003_rollback_drill.sql); they only add, so the older code still works on it.",
+          "note": "The data is kept. The older code runs on the current schema, which has 1 newer migration(s) (0006_audit-trail__0003_rollback_drill.sql); they only add, so the older code still works on it."
+        },
+        "lockVersion": "1.3.0",
+        "sameBuildAsA": true,
+        "sameCodeAsA": true,
+        "restoreCalls": 0,
+        "columnStillPresent": true,
+        "checks": {
+          "healthz": 200,
+          "landing": 200,
+          "signIn": 200,
+          "workspaces": 200,
+          "present": {
+            "before": true,
+            "after": true
+          },
+          "absent": {}
+        }
+      },
+      "forwardAfterCodeRollback": {
+        "status": 200,
+        "error": null,
+        "lockVersion": "1.4.0",
+        "columnPresent": true,
+        "checks": {
+          "healthz": 200,
+          "landing": 200,
+          "signIn": 200,
+          "workspaces": 200,
+          "present": {
+            "before": true,
+            "after": true
+          },
+          "absent": {}
+        }
+      },
+      "agentRestore": {
+        "isError": true,
+        "code": "APPROVAL_REQUIRED",
+        "statesLossWindow": true,
+        "writes": 0
+      },
+      "dataRestore": {
+        "plan": {
+          "kind": "code_and_data",
+          "dataKept": false,
+          "takenAt": "2026-11-30T16:00:19.835Z",
+          "lossWindow": "Restoring data loses every write made since 16:00 UTC on 2026-11-30 (about 1 minute ago)."
+        },
+        "unconfirmed": {
+          "status": 422,
+          "code": "DATA_RESTORE_CONFIRMATION_REQUIRED"
+        },
+        "restored": true,
+        "restoreCalls": 1,
+        "lockVersion": "1.3.0",
+        "columnGone": true,
+        "checks": {
+          "healthz": 200,
+          "landing": 200,
+          "signIn": 200,
+          "workspaces": 200,
+          "present": {
+            "before": true
+          },
+          "absent": {
+            "after": true
+          }
+        }
+      },
+      "rollForwardRefused": {
+        "status": 422,
+        "code": "ROLLBACK_TARGET_NEEDS_MIGRATIONS",
+        "writes": 0
+      },
+      "forwardAfterRestore": {
+        "status": 200,
+        "error": null,
+        "lockVersion": "1.4.0",
+        "columnPresent": true,
+        "checks": {
+          "healthz": 200,
+          "landing": 200,
+          "signIn": 200,
+          "workspaces": 200,
+          "present": {
+            "before": true
+          },
+          "absent": {
+            "after": true
+          }
+        }
+      },
+      "completedAt": "2026-11-30T16:03:26.460Z"
+    }
+  },
+  "teardown": {
+    "removed": [
+      {
+        "kind": "workflow",
+        "name": "px-tangebricks-test-000bb4ac-preview-graphs"
+      },
+      {
+        "kind": "workflow",
+        "name": "px-tangebricks-test-000bb4ac-production-graphs"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-000bb4ac-preview"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-000bb4ac-production"
+      },
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-000bb4ac-preview-db"
+      },
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-000bb4ac-production-db"
+      }
+    ],
+    "alreadyGone": [],
+    "leftBehind": []
+  },
+  "writesDuringRedeploy": -1,
+  "blueprint": "reference-ai-saas",
+  "rollbackCheck": true,
+  "callsFile": "studio-rollback-drill-calls.json",
+  "callsSha256": "e68255ebad0119b72514aa64a021f9bcf69b4cd0b294a79cb081e4c17fb84fc0"
+}

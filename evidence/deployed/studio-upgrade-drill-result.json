@@ -1,10 +1,10 @@
 {
-  "commandStartedAt": "2026-12-01T08:15:58.719Z",
-  "finishedAt": "2026-12-01T08:20:34.413Z",
+  "commandStartedAt": "2026-12-31T12:43:41.390Z",
+  "finishedAt": "2026-12-31T12:45:52.924Z",
   "completed": true,
   "stoppedBecause": null,
-  "project": "tangebricks-test-0bbb3905",
-  "prefix": "px-tangebricks-test-0bbb3905-",
+  "project": "tangebricks-test-aeec1d41",
+  "prefix": "px-tangebricks-test-aeec1d41-",
   "steps": {
     "foreignResourcesLeftAlone": 2,
     "connect": {
@@ -35,14 +35,14 @@
       "mechanism": "Two real releases cut by pnpm release's own code in a temporary clone of the committed HEAD (local tags only, removed after): A = HEAD, B = A plus a version-only patch release of one reference-app brick. Each release is checked out as its own source tree; Studio runs on A's catalog, then on B's, over the same Studio state, and every build is bundled with the brick sources of the release its lock names. The major is simulated: B's catalog with that brick at the next major, served by Studio but never released, built or deployed.",
       "releases": {
         "a": {
-          "tag": "v0.4.0",
-          "catalogVersion": "12da57d6233f784ce5e2ff8e9ccdeb0c8de547d5a00eb11ef5548f04f62e4ea6",
-          "brickVersion": "1.3.0"
+          "tag": "v0.7.0",
+          "catalogVersion": "8a6ef2bc4535aa75fcd04836df948ec06c03ab680b095751c12663a821ae77db",
+          "brickVersion": "1.3.2"
         },
         "b": {
-          "tag": "v0.4.1",
-          "catalogVersion": "5c8cb2837947ad712d49ffa3e9c50438e55fc43f444cfde9ba6905951adf2b6c",
-          "brickVersion": "1.3.1"
+          "tag": "v0.7.1",
+          "catalogVersion": "cc1e793f913e53dddac6b187e03a2ebc35179e48d8930d5ee20fced87eaca11e",
+          "brickVersion": "1.3.3"
         },
         "major": {
           "brickVersion": "2.0.0",
@@ -51,15 +51,15 @@
         "snapshotDiff": [
           {
             "id": "audit-trail",
-            "from": "1.3.0",
-            "to": "1.3.1",
+            "from": "1.3.2",
+            "to": "1.3.3",
             "sourceChanged": true
           }
         ]
       },
       "atA": {
-        "tag": "v0.4.0",
-        "lockVersion": "1.3.0",
+        "tag": "v0.7.0",
+        "lockVersion": "1.3.2",
         "signUp": 200,
         "workspaceCreated": 201,
         "checks": {
@@ -77,8 +77,8 @@
         "bricks": [
           {
             "id": "audit-trail",
-            "from": "1.3.0",
-            "to": "1.3.1",
+            "from": "1.3.2",
+            "to": "1.3.3",
             "kind": "patch"
           }
         ]
@@ -90,8 +90,8 @@
           "bricks": [
             {
               "id": "audit-trail",
-              "from": "1.3.0",
-              "to": "1.3.1",
+              "from": "1.3.2",
+              "to": "1.3.3",
               "kind": "patch"
             }
           ]
@@ -100,8 +100,8 @@
         "accepted": 200
       },
       "upgraded": {
-        "tag": "v0.4.1",
-        "lockVersion": "1.3.1",
+        "tag": "v0.7.1",
+        "lockVersion": "1.3.3",
         "lockChanged": true,
         "bundleChanged": true,
         "buildChanged": true,
@@ -146,8 +146,8 @@
         "cloudflareWrites": 0
       },
       "rollback": {
-        "to": "v0.4.0",
-        "lockVersion": "1.3.0",
+        "to": "v0.7.0",
+        "lockVersion": "1.3.2",
         "sameBuildAsA": true,
         "sameCodeAsA": true,
         "newWorkerVersion": true,
@@ -164,34 +164,34 @@
           "workspaceFromAStillThere": true
         }
       },
-      "completedAt": "2026-12-01T08:20:24.661Z"
+      "completedAt": "2026-12-31T12:45:44.484Z"
     }
   },
   "teardown": {
     "removed": [
       {
         "kind": "workflow",
-        "name": "px-tangebricks-test-0bbb3905-preview-graphs"
+        "name": "px-tangebricks-test-aeec1d41-preview-graphs"
       },
       {
         "kind": "workflow",
-        "name": "px-tangebricks-test-0bbb3905-production-graphs"
+        "name": "px-tangebricks-test-aeec1d41-production-graphs"
       },
       {
         "kind": "worker_script",
-        "name": "px-tangebricks-test-0bbb3905-preview"
+        "name": "px-tangebricks-test-aeec1d41-preview"
       },
       {
         "kind": "worker_script",
-        "name": "px-tangebricks-test-0bbb3905-production"
+        "name": "px-tangebricks-test-aeec1d41-production"
       },
       {
         "kind": "d1_database",
-        "name": "px-tangebricks-test-0bbb3905-preview-db"
+        "name": "px-tangebricks-test-aeec1d41-preview-db"
       },
       {
         "kind": "d1_database",
-        "name": "px-tangebricks-test-0bbb3905-production-db"
+        "name": "px-tangebricks-test-aeec1d41-production-db"
       }
     ],
     "alreadyGone": [],
@@ -201,5 +201,5 @@
   "blueprint": "reference-ai-saas",
   "upgradeCheck": true,
   "callsFile": "studio-upgrade-drill-calls.json",
-  "callsSha256": "1273c229bc70494c74b0e31d7ce2da3a7d3b43d989f81789041a4d63fa5ed267"
+  "callsSha256": "08dc569dcb584edc59db53ee4e6e99d5104fe45cdcf20c5500e6e2402fa454b5"
 }

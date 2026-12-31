@@ -1,0 +1,166 @@
+{
+  "commandStartedAt": "2026-12-01T18:59:32.246Z",
+  "finishedAt": "2026-12-01T19:01:05.026Z",
+  "completed": true,
+  "stoppedBecause": null,
+  "project": "tangebricks-test-d8697447",
+  "prefix": "px-tangebricks-test-d8697447-",
+  "steps": {
+    "foreignResourcesLeftAlone": 2,
+    "connect": {
+      "httpStatus": 201,
+      "status": "active",
+      "permissions": [
+        {
+          "label": "Account Settings: Read",
+          "granted": true
+        },
+        {
+          "label": "Workers Scripts: Edit",
+          "granted": true
+        },
+        {
+          "label": "D1: Edit",
+          "granted": true
+        },
+        {
+          "label": "Queues: Edit",
+          "granted": true
+        }
+      ]
+    },
+    "integrationImport": {
+      "ran": true,
+      "mechanism": "The reference app applied through Studio; a public spec URL imported through Studio's import routes as the owner (preview, then a set_integration proposal the owner accepts); a workflow with the imported node; the project deployed to preview through Studio; one signed run on the deployed preview, read back from Cloudflare's own record of the Workflow run.",
+      "api": {
+        "specUrl": "https://httpbin.org/spec.json",
+        "app": "httpbin",
+        "operation": "get_get",
+        "why": "read-only GET (GET /get echoes the request), no auth, one call, stable and well known; its Swagger 2.0 spec is served by the API itself"
+      },
+      "preview": {
+        "specHash": "sha256:f31c8befba8bf58b24782b66c4aefacd889014cb4f00a822380d6ebfafdbedab",
+        "format": "swagger2",
+        "baseUrl": "https://httpbin.org",
+        "allowedHosts": [
+          "httpbin.org"
+        ],
+        "authType": "none",
+        "operationsInSpec": 73,
+        "selected": [
+          "get_get"
+        ],
+        "report": {
+          "mapped": 5,
+          "normalized": 1,
+          "curated": 0,
+          "approximated": 0,
+          "unsupported": 0
+        },
+        "acknowledgements": 0
+      },
+      "refusals": {
+        "a private address": {
+          "status": 400,
+          "code": "IMPORT_URL_FORBIDDEN"
+        },
+        "the metadata address": {
+          "status": 400,
+          "code": "IMPORT_URL_FORBIDDEN"
+        },
+        "a loopback address": {
+          "status": 400,
+          "code": "IMPORT_URL_FORBIDDEN"
+        },
+        "plain http": {
+          "status": 400,
+          "code": "IMPORT_URL_NOT_HTTPS"
+        },
+        "oversizedSpec": {
+          "status": 413,
+          "code": "IMPORT_SPEC_TOO_LARGE"
+        }
+      },
+      "approve": {
+        "proposalId": "prop_25f482272f314848",
+        "accepted": 200,
+        "stored": {
+          "operations": [
+            "get_get"
+          ],
+          "allowedHosts": [
+            "httpbin.org"
+          ],
+          "specHash": "sha256:f31c8befba8bf58b24782b66c4aefacd889014cb4f00a822380d6ebfafdbedab",
+          "source": {
+            "kind": "url",
+            "url": "https://httpbin.org/spec.json"
+          }
+        },
+        "acknowledgedByRecorded": true,
+        "workflow": 200
+      },
+      "deploy": {
+        "status": 200,
+        "buildCarriesImport": true,
+        "healthz": 200
+      },
+      "run": {
+        "readyz": 200,
+        "started": 202,
+        "startAttempts": [
+          {
+            "status": 202,
+            "fromWorker": true
+          }
+        ],
+        "instance": {
+          "found": true,
+          "status": "complete",
+          "success": true,
+          "error": null,
+          "ok": true,
+          "failed": {},
+          "steps": [
+            {
+              "name": "load graph-1",
+              "success": true
+            },
+            {
+              "name": "node:start-1",
+              "success": true
+            },
+            {
+              "name": "node:call-1",
+              "success": true
+            }
+          ]
+        },
+        "importedStepRuns": 1
+      }
+    }
+  },
+  "teardown": {
+    "removed": [
+      {
+        "kind": "workflow",
+        "name": "px-tangebricks-test-d8697447-preview-graphs"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-d8697447-preview"
+      },
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-d8697447-preview-db"
+      }
+    ],
+    "alreadyGone": [],
+    "leftBehind": []
+  },
+  "writesDuringRedeploy": -1,
+  "blueprint": "reference-ai-saas",
+  "integrationImportCheck": true,
+  "callsFile": "studio-integration-import-calls.json",
+  "callsSha256": "e9d3cd1e41191414ce7b57ec15ca84a6736ca180f18c6b879f19cc10e7e9cbeb"
+}

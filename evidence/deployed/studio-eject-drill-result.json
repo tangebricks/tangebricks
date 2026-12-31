@@ -1,10 +1,10 @@
 {
-  "commandStartedAt": "2026-12-01T07:24:34.229Z",
-  "finishedAt": "2026-12-01T07:26:57.670Z",
+  "commandStartedAt": "2026-12-31T12:47:47.321Z",
+  "finishedAt": "2026-12-31T12:49:56.090Z",
   "completed": true,
   "stoppedBecause": null,
-  "project": "tangebricks-test-73cf3613",
-  "prefix": "px-tangebricks-test-73cf3613-",
+  "project": "tangebricks-test-390ec471",
+  "prefix": "px-tangebricks-test-390ec471-",
   "steps": {
     "foreignResourcesLeftAlone": 2,
     "connect": {
@@ -31,21 +31,21 @@
     },
     "eject": {
       "ran": true,
-      "mechanism": "The reference app deployed to preview through Studio; the project exported from Studio and ejected with projectx eject's own code to a folder outside the repository, installed with npm ci; the folder's own wrangler and hand-over script run against the preview's D1 through a local proxy into the run's guard (wrangler holds a one-run proxy token, never the API token); the ejected Worker deployed with wrangler under this run's prefix.",
+      "mechanism": "The reference app deployed to preview through Studio; the project exported from Studio and ejected with tangebricks eject's own code to a folder outside the repository, installed with npm ci; the folder's own wrangler and hand-over script run against the preview's D1 through a local proxy into the run's guard (wrangler holds a one-run proxy token, never the API token); the ejected Worker deployed with wrangler under this run's prefix.",
       "before": {
         "signUp": 200,
         "workspace": 201
       },
       "ejected": {
-        "files": 219,
+        "files": 295,
         "vendored": 14,
-        "migrations": 29,
+        "migrations": 41,
         "sameMigrations": true
       },
       "handOver": {
         "pendingBefore": true,
         "checkBefore": 1,
-        "recorded": 29,
+        "recorded": 41,
         "secondRunWrites": 0,
         "checkAfter": 0,
         "pendingAfter": false
@@ -69,8 +69,8 @@
         "pendingAfterDeploy": false,
         "appliedAgain": false,
         "migrationRows": {
-          "pipeline": 29,
-          "wrangler": 29
+          "pipeline": 41,
+          "wrangler": 41
         }
       },
       "proxy": {
@@ -83,19 +83,19 @@
     "removed": [
       {
         "kind": "workflow",
-        "name": "px-tangebricks-test-73cf3613-preview-graphs"
+        "name": "px-tangebricks-test-390ec471-preview-graphs"
       },
       {
         "kind": "worker_script",
-        "name": "px-tangebricks-test-73cf3613-preview"
+        "name": "px-tangebricks-test-390ec471-preview"
       },
       {
         "kind": "worker_script",
-        "name": "px-tangebricks-test-73cf3613-ejected"
+        "name": "px-tangebricks-test-390ec471-ejected"
       },
       {
         "kind": "d1_database",
-        "name": "px-tangebricks-test-73cf3613-preview-db"
+        "name": "px-tangebricks-test-390ec471-preview-db"
       }
     ],
     "alreadyGone": [],
@@ -105,5 +105,5 @@
   "blueprint": "reference-ai-saas",
   "ejectCheck": true,
   "callsFile": "studio-eject-drill-calls.json",
-  "callsSha256": "fe75c91d90df6b648e5464a096104125368dc3c71f7244363b255ac9f214ebd1"
+  "callsSha256": "0f998094266be0ddcdfe930573a83be4129fcaee2b8031a35de79527779bb521"
 }

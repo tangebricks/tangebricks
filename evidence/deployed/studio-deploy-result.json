@@ -1,10 +1,10 @@
 {
-  "commandStartedAt": "2026-12-03T10:35:09.113Z",
-  "finishedAt": "2026-12-03T10:37:11.197Z",
+  "commandStartedAt": "2026-12-31T12:50:59.133Z",
+  "finishedAt": "2026-12-31T12:52:08.868Z",
   "completed": true,
   "stoppedBecause": null,
-  "project": "tangebricks-test-307fbcf2",
-  "prefix": "px-tangebricks-test-307fbcf2-",
+  "project": "tangebricks-test-ad403a6f",
+  "prefix": "px-tangebricks-test-ad403a6f-",
   "steps": {
     "foreignResourcesLeftAlone": 2,
     "connect": {
@@ -32,16 +32,16 @@
     "deploy_preview": {
       "planAction": "create",
       "action": "create",
-      "workerUrl": "https://px-tangebricks-test-307fbcf2-preview.<account-subdomain>.workers.dev",
+      "workerUrl": "https://px-tangebricks-test-ad403a6f-preview.<account-subdomain>.workers.dev",
       "healthzStatus": 200,
-      "mutatingCallCount": 16
+      "mutatingCallCount": 9
     },
     "deploy_production": {
       "planAction": "create",
       "action": "create",
-      "workerUrl": "https://px-tangebricks-test-307fbcf2-production.<account-subdomain>.workers.dev",
+      "workerUrl": "https://px-tangebricks-test-ad403a6f-production.<account-subdomain>.workers.dev",
       "healthzStatus": 200,
-      "mutatingCallCount": 16
+      "mutatingCallCount": 9
     },
     "redeploy": {
       "preview": {
@@ -61,7 +61,7 @@
       "writeCalls": 0
     },
     "wallet": {
-      "workspaceId": "ws_live_307fbcf2",
+      "workspaceId": "ws_live_ad403a6f",
       "fundedMilli": 100000,
       "before": {
         "balanceMilli": 100000,
@@ -84,52 +84,39 @@
         "balanceMilli": 95000,
         "deductions": 1
       }
-    },
-    "revoked": {
-      "verifyHttpStatus": 422,
-      "verifyStatus": "invalid",
-      "errorCode": "INVALID_OR_EXPIRED_TOKEN",
-      "directVerify": "refused at both endpoints (HTTP 401)",
-      "deployRefused": true,
-      "deployRefusal": "Cloudflare refused PUT /accounts/{account}/workers/scripts/px-tangebricks-test-307fbcf2-revoked: HTTP 401, code 10000: Authentication error"
     }
   },
   "teardown": {
     "removed": [
       {
         "kind": "workflow",
-        "name": "px-tangebricks-test-307fbcf2-preview-graphs"
+        "name": "px-tangebricks-test-ad403a6f-preview-graphs"
       },
       {
         "kind": "workflow",
-        "name": "px-tangebricks-test-307fbcf2-production-graphs"
+        "name": "px-tangebricks-test-ad403a6f-production-graphs"
       },
       {
         "kind": "worker_script",
-        "name": "px-tangebricks-test-307fbcf2-preview"
+        "name": "px-tangebricks-test-ad403a6f-preview"
       },
       {
         "kind": "worker_script",
-        "name": "px-tangebricks-test-307fbcf2-production"
+        "name": "px-tangebricks-test-ad403a6f-production"
       },
       {
         "kind": "d1_database",
-        "name": "px-tangebricks-test-307fbcf2-preview-db"
+        "name": "px-tangebricks-test-ad403a6f-preview-db"
       },
       {
         "kind": "d1_database",
-        "name": "px-tangebricks-test-307fbcf2-production-db"
+        "name": "px-tangebricks-test-ad403a6f-production-db"
       }
     ],
-    "alreadyGone": [
-      {
-        "kind": "worker_script",
-        "name": "px-tangebricks-test-307fbcf2-revoked"
-      }
-    ],
+    "alreadyGone": [],
     "leftBehind": []
   },
   "writesDuringRedeploy": 0,
   "callsFile": "studio-deploy-calls.json",
-  "callsSha256": "fc690eb326b5750ae909776c50a0fcee61f8679da3c2cfccb8d54e66127bdea3"
+  "callsSha256": "7ba8fb6e9b167fb22ba396895e3c98c4063e830eb624463849e6b6b3cf122bed"
 }
