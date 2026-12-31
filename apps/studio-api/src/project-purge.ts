@@ -179,6 +179,11 @@ export async function purgeProjectState(env: StudioApiEnv, project: string, opti
   }
 }
 
+/** The rows of the project that `orgId` has under this name, and no more: neither its Durable Objects nor the name itself. */
+export async function deleteProjectRows(db: D1Like, project: string, orgId: string): Promise<void> {
+  for (const { table, column } of PROJECT_STATE_TABLES) await deleteGuardedRows(db, table, column, project, orgId);
+}
+
 async function deleteGuardedRows(db: D1Like, table: string, column: string, project: string, claimedByOrgId: string | undefined): Promise<void> {
   try {
     await db

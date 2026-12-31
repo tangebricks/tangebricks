@@ -16,6 +16,7 @@ import { studioSandboxPlatformFor } from "../studio-sandbox-platform.ts";
 import { usageOverview } from "../usage-limits.ts";
 import { createAccountDeletionRoutes } from "./account-deletion.ts";
 import { createKeyRoutes } from "./root-keys.ts";
+import { createRestoreRoutes } from "./restore.ts";
 import { createDataExportRoutes } from "./data-export.ts";
 import { createSuspensionRoutes } from "./suspensions.ts";
 
@@ -38,7 +39,7 @@ const DEPLOY_PATH = /^\/api\/projects\/[^/]+\/(sandbox\/(deploy|promote-to-byoc)
  * below, which check for an operator themselves: a Studio whose email fails must not keep its operator from the switches.
  */
 const WITHOUT_CONFIRMED_EMAIL =
-  /^\/api\/(auth\/|me\/email\/|sign-up\/|admin\/sign-up(\/|$)|admin\/switches\/|admin\/suspensions(\/|$)|admin\/keys(\/|$)|admin\/deletions\/|me\/delete\/?$)/;
+  /^\/api\/(auth\/|me\/email\/|sign-up\/|admin\/sign-up(\/|$)|admin\/switches\/|admin\/suspensions(\/|$)|admin\/keys(\/|$)|admin\/deletions\/|admin\/restore\/|me\/delete\/?$)/;
 /** Signing in to an app saves a credential, and it does so on GET too. */
 const CHANGES_ON_GET = /^\/api\/(projects\/[^/]+\/)?connections\/oauth\//;
 
@@ -231,6 +232,7 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
   );
 
   router.route("/", createSuspensionRoutes());
+  router.route("/", createRestoreRoutes());
   router.route("/", createAccountDeletionRoutes());
   router.route("/", createKeyRoutes());
   router.route("/", createDataExportRoutes());

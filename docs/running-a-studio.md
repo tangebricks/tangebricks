@@ -4,6 +4,8 @@ A Studio you run for yourself needs none of this. Nothing here is on until you t
 
 Use it when other people depend on your Studio. Who may join and how much they may use is in [Sign-up controls](sign-up-controls.md).
 
+**Something is wrong right now?** Go to [When something goes wrong](bad-days.md).
+
 Cloudflare's part was read in its documentation on 2026-12-31 and changes often. The links go to the current text. Each step that needs a real Cloudflare account is one you try yourself before you rely on it.
 
 ## In short
@@ -14,6 +16,7 @@ Cloudflare's part was read in its documentation on 2026-12-31 and changes often.
 | Let something outside ask [`/healthz`](#is-studio-up) | you hear within minutes that Studio is down |
 | Turn on [Issues with an automation](#errors) | you hear about new errors, once each |
 | Set a [budget alert and spending limits](#spending) | a bad day has a known price |
+| Read [When something goes wrong](bad-days.md), and practise it once | a bad day is a list of steps |
 | Put the text of every [key](#keys) in a password manager | you can replace a key without anybody losing a secret |
 
 ## Daily clean-up

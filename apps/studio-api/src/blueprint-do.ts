@@ -114,6 +114,8 @@ export interface StudioApiEnv extends SignUpSettings {
   PX_SANDBOX_PLATFORM?: string;
   /** Comma-separated user ids of platform operators; only they may use `/api/admin/*` (story 16). */
   PX_PLATFORM_OPERATORS?: string;
+  /** Story 16.10: set, nobody but operators can use Studio (closed.ts). */
+  PX_STUDIO_CLOSED?: string;
   /** Comma-separated origins allowed to call with credentials (CORS, CSRF, WebSocket); unset = same origin only. */
   PX_ALLOWED_ORIGINS?: string;
   BETTER_AUTH_SECRET?: string;
@@ -1321,6 +1323,14 @@ interface ExpiringApprovalRow {
   expires_at: string;
 }
 
+/** What the check after a restore asks (restore-check.ts). `holds`: whether there is a project in the object at all. */
+export interface BlueprintHead {
+  holds: boolean;
+  orgId: string | null;
+  revision: number;
+  semanticHash: string | null;
+}
+
 export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements InboxSocketTarget {
   private tablesInitialized = false;
   /** Story 8.2: whether the proposals table has plain_summary_json and risk_json (false until an ALTER confirms it). */
@@ -1331,7 +1341,8 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
 
   constructor(ctx: DurableObjectState, env: StudioApiEnv) {
     super(ctx, env);
-    this.ensureTables();
+    // Not for an object that was never used: it gets its tables from the first call that is more than a look (`head`).
+    if (this.ctx.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_meta'").toArray().length > 0) this.ensureTables();
     this.inboxPusher = new InboxPusher(
       () => ({ db: this.env.STUDIO_DB, env: this.env, fetch: (url, init) => fetch(url, init), proposalAgent: (id) => this.proposalAgentName(id) }),
       // A DO keeps running a started promise after it answers; waitUntil (where the runtime has it) says so explicitly.
@@ -1515,6 +1526,21 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       if (Number(rows[0]?.hit ?? 0) === 1) return false;
     }
     return (await this.ctx.storage.getAlarm()) === null;
+  }
+
+  /** Reads and writes nothing else: an object that was never used stays without tables. */
+  private head(): BlueprintHead {
+    const sql = this.ctx.storage.sql;
+    const none = { holds: false, orgId: null, revision: 0, semanticHash: null };
+    if (sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_meta'").toArray().length === 0) return none;
+    // org_id came later: an object from before it says so by itself, in tables that are there.
+    this.ensureTables();
+    const row = sql
+      .exec<{ org_id: string | null; current_revision: number; semantic_hash: string }>(
+        "SELECT org_id, current_revision, semantic_hash FROM project_meta LIMIT 1",
+      )
+      .toArray()[0];
+    return row ? { holds: true, orgId: row.org_id, revision: Number(row.current_revision), semanticHash: row.semantic_hash } : none;
   }
 
   /** How often this object was emptied: an edit committed before that is gone. */
@@ -3220,6 +3246,8 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const project = url.searchParams.get("project") ?? "default-project";
+    if (request.method === "GET" && url.pathname === "/head") return Response.json(this.head());
+    this.ensureTables();
     const callerOrgHeader = request.headers.get("x-studio-org-id")?.trim();
 
     if (callerOrgHeader && url.pathname !== "/init" && url.pathname !== "/seed") {
