@@ -93,6 +93,7 @@ async function deployHeldEnvironment(params: Execution, claim: EnvironmentClaim,
           buildHash: ctx.buildHash,
           target: ctx.envRecord.target,
           configuredSecretValues: ctx.configuredSecretValues,
+          promoted: params.promotedFromEnv !== undefined,
           ...(appOrigin ? { appOrigin } : {}),
           kitHash: await promotedKitHash(db, project, params.promotedFromEnv, ctx.buildHash), // story 11.2: the kit Preview ran
         },

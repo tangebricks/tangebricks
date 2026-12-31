@@ -70,6 +70,8 @@ import {
   triggerKindOf,
   stepsPutBackBy,
   withEndedStepKeys,
+  keysKeptByImport,
+  withKeysOfAddedSteps,
   withProposalDescription,
 } from "@tangebricks/blueprint";
 
@@ -88,6 +90,7 @@ import type {
   ReadinessResult,
   SemanticDiff,
 } from "@tangebricks/blueprint";
+import { savedKeyNames } from "./saved-key-names.ts";
 import { PX_RATE_LIMITS_DDL, applyMigration, hashLegacySessionTokensOnce } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import { PX_TELEMETRY_MIGRATION_SQL, ensureTelemetryTables } from "@tangebricks/telemetry";
@@ -2947,7 +2950,13 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     }
 
     const current = this.getProjectState(input.project);
-    const evaluated = evaluateProposalSelection(current.state, proposal.ops, input.opIds, catalog, catalogNodeRegistry);
+    const evaluated = evaluateProposalSelection(
+      current.state,
+      withKeysOfAddedSteps(current.state, proposal.ops as Op[]),
+      input.opIds,
+      catalog,
+      catalogNodeRegistry,
+    );
     if (!evaluated.ok) {
       return {
         ok: false,
@@ -4344,6 +4353,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     const reserved = reservedNameRefusal((parsed.state.secretRefs ?? []).map((r) => r.secretName));
     if (reserved) return reserved;
 
+    const saved = parsed.state.secretRefs.length > 0 ? await savedKeyNames(this.env.STUDIO_DB, input.project) : new Set<string>();
     const current = this.getProjectState(input.project);
     // As in revertToRevision: nothing is awaited from here to the commit.
     const moved = approvedRevisionConflict(input.approvedRevision, current);
@@ -4365,7 +4375,9 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     }
 
     const nextRevision = current.revision + 1;
-    const ops = buildImportOps(parsed.state, current.revision > 0 ? current.state : undefined, `import-r${nextRevision}`);
+    // An import attaches no saved key by itself: it keeps those its bricks and steps already have here.
+    const imported = { ...parsed.state, secretRefs: keysKeptByImport(parsed.state, current.state, saved) };
+    const ops = buildImportOps(imported, current.revision > 0 ? current.state : undefined, `import-r${nextRevision}`);
 
     return this.applyBatch(
       {

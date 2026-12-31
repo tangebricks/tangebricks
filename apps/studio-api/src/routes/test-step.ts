@@ -266,7 +266,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
       revision: projectState.revision,
       nodeId,
       nodeType,
-      config: stepsForRun(projectState.state, [{ id: nodeId, type: nodeType, data: mergedConfig }], catalog)[0]!.data, // story 14.33
+      config: stepsForRun(projectState.state, workflowId, [{ id: nodeId, type: nodeType, data: mergedConfig }], catalog)[0]!.data, // story 14.33
       input: effectiveInput ?? {},
       workspaceId: rehearsalWorkspace.workspaceId,
       ...(Object.keys(mergedUpstreamSteps).length > 0 ? { upstreamSteps: mergedUpstreamSteps } : {}),

@@ -162,7 +162,7 @@ function StepInspector({ workflow, node, draft, onDraftChange, onDiscard, onClos
   const ports = useMemo(() => getEffectiveNodePorts(preview, catalog, entities, integrations), [preview, catalog, entities, integrations]);
   const face = stepFace(node, def.role, ports, palette.get(node.type));
 
-  const boundSecret = (projectState && stepKey(projectState, node, { integrations })) ?? "";
+  const boundSecret = (projectState && stepKey(projectState, { ...node, workflowId: workflow.id }, { integrations })) ?? "";
   const changed = draft ? changedKeys(draft, node, defs, boundSecret) : [];
   const value = (field: SettingField) => (draft && field.key in draft.data ? draft.data[field.key] : currentSettingValue(field, node.data));
   const nameError = draft?.label !== undefined && draft.label.trim() === "" ? INSPECTOR_COPY.errors.name : undefined;
@@ -689,7 +689,7 @@ export function useWorkflowInspector(workflow: WorkflowDefinition | null): {
       if (!d || !n) return 0;
       const def = getCatalogNodeDefinition(n.type, catalog, integrations);
       const defs = Object.fromEntries(stepSettingFields(n.type, def.config, mergedData(d, n, {})).map((f) => [f.key, f.def]));
-      const bound = stepKey({ secretRefs: secretRefs ?? [], workflows: workflows ?? [] }, n, { integrations }) ?? "";
+      const bound = stepKey({ secretRefs: secretRefs ?? [], workflows: workflows ?? [] }, { ...n, workflowId: d.workflowId }, { integrations }) ?? "";
       return changedKeys(d, n, defs, bound).length;
     },
     [catalog, integrations, secretRefs, workflows],

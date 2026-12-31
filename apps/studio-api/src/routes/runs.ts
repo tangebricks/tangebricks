@@ -283,7 +283,7 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
       workspaceId: runWorkspace.workspaceId,
       ...(usePinnedOutputs ? { usePinnedOutputs: true, pinnedOutputs: pinnedOutputsMap } : {}),
       graph: {
-        nodes: stepsForRun(projectState.state, workflow.nodes, catalog),
+        nodes: stepsForRun(projectState.state, workflow.id, workflow.nodes, catalog),
         edges: (workflow.edges ?? []).map((e) => ({
           id: e.id,
           source: e.source,
@@ -853,7 +853,7 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
         workspaceId: ev.workspaceId || sourceRun!.workspaceId,
       })),
       graph: {
-        nodes: stepsForRun(targetStatePayload.state, workflow.nodes, catalog),
+        nodes: stepsForRun(targetStatePayload.state, workflow.id, workflow.nodes, catalog),
         edges: (workflow.edges ?? []).map((e) => ({
           id: e.id,
           source: e.source,

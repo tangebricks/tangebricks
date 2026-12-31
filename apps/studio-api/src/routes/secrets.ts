@@ -2,7 +2,7 @@
 // deleting one. Only a person writes or deletes a secret; an agent's token is refused.
 import { Hono } from "hono";
 import { z } from "zod";
-import { isValidSecretRefHandle, PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
+import { ofWorkflow, isValidSecretRefHandle, PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import { ensureConnectionsTable } from "@tangebricks/runtime";
 import { getBlueprintStub } from "../blueprint-stub.ts";
 import { resolveConnectionRequests } from "../connection-requests.ts";
@@ -45,6 +45,8 @@ const UpsertSecretBodySchema = z.strictObject({
       targetKind: z.enum(["brick", "node", "connection"]),
       targetId: z.string().min(1).max(120),
       secretName: z.string().min(1).max(120),
+      /** The step's workflow, when two workflows have a step of this id. */
+      workflowId: z.string().min(1).max(64).optional(),
     })
     .optional(),
 });
@@ -513,6 +515,7 @@ export function createSecretRoutes() {
             targetKind: target.targetKind === "node" ? "connection" : target.targetKind,
             targetId: target.targetId,
             secretName: target.secretName,
+            ...ofWorkflow(target),
             ref: data.ref,
           },
         ],
@@ -616,6 +619,7 @@ export function createSecretRoutes() {
             targetKind: sr.targetKind,
             targetId: sr.targetId,
             secretName: sr.secretName,
+            ...ofWorkflow(sr),
           })),
           refusal,
         });

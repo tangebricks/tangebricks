@@ -894,7 +894,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   // every JSON response from the API and MCP routes has the key removed, wherever it sits.
   app.use("*", async (c, next) => {
     await next();
-    const path = new URL(c.req.url).pathname;
+    const path = c.req.path;
     if (!(path.startsWith("/api/") || path === "/mcp")) return;
     const type = c.res.headers.get("content-type") ?? "";
     if (!type.includes("application/json") || (c.res.ok && EXPORT_PATH.test(c.req.path))) return; // that one is written while it is read
@@ -4425,6 +4425,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
               // Exactly the vault refs the last deploy resolved each brick secret from (recorded as secretRefs), never a guess by
               // name; a ref no longer in the vault leaves that secret on the Worker untouched (a rollback never deletes a secret).
               configuredSecretValues: (await secretsOfRollback(db, project, envName, b.previous.secretRefs)).given,
+              promoted: true,
               ...(b.state.kitHash ? { kitHash: b.state.kitHash } : {}), // story 11.2: compose with exactly the recorded kit
               appOrigin: await workersDevOriginFor({
                 controlPlane,

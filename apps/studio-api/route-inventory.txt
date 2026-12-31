@@ -4,7 +4,7 @@
 
 ## Middleware
 
-m1 *: inline a95934d3
+m1 *: inline eb2bc621
 m2 *: waitForWholeBody
 m3 *: oneSchemaCheckPerRequest
 m4 *: auditAddressCodes

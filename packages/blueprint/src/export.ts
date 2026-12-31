@@ -6,6 +6,7 @@ import { applyOps } from "./apply.ts";
 import type { BlueprintValidationError } from "./apply.ts";
 import { semanticHash } from "./hash.ts";
 import type { Op } from "./ops.ts";
+import { ofWorkflow } from "./key-slot.ts";
 import { ProjectIntegrationsSchema } from "./integrations.ts";
 import type { ProjectIntegration } from "./integrations.ts";
 import {
@@ -141,6 +142,7 @@ export function exportBlueprintBundle(state: BlueprintState, revisionMeta?: Part
       targetKind: s.targetKind,
       targetId: s.targetId,
       secretName: s.secretName,
+      ...ofWorkflow(s),
     })),
     metadata: canonicalizeValue(normalized.metadata),
     ...(normalized.assets ? { assets: sortRecordKeys(normalized.assets) } : {}),
@@ -169,6 +171,7 @@ const RawSecretRefSchema = z.strictObject({
   targetKind: SecretRefTargetKindSchema,
   targetId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
   secretName: z.string().regex(IDENTIFIER_PATTERN),
+  workflowId: z.string().min(1).max(64).optional(),
 });
 
 const RawBlueprintBundleSchema = z.strictObject({
@@ -216,6 +219,7 @@ export function buildImportOps(targetState: BlueprintState, currentState?: Bluep
         targetKind: s.targetKind,
         targetId: s.targetId,
         secretName: s.secretName,
+        ...ofWorkflow(s),
       });
     }
 
@@ -322,6 +326,7 @@ export function buildImportOps(targetState: BlueprintState, currentState?: Bluep
         targetKind: s.targetKind,
         targetId: s.targetId,
         secretName: s.secretName,
+        ...ofWorkflow(s),
       });
     }
 
@@ -389,6 +394,7 @@ export function buildImportOps(targetState: BlueprintState, currentState?: Bluep
       targetKind: s.targetKind,
       targetId: s.targetId,
       secretName: s.secretName,
+      ...ofWorkflow(s),
     });
   }
 
