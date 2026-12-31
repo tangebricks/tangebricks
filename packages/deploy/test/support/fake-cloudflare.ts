@@ -386,6 +386,12 @@ export function createFakeCloudflare(options: FakeOptions) {
           const params = (s.params ?? []) as SQLInputValue[];
           if (/^\s*(select|pragma|with)\b/i.test(s.sql))
             return { results: stmt.all(...params).map((r) => ({ ...r })), success: true, meta: { changes: 0, changed_db: false } };
+          // A write that gives rows back (the apps' request counters do).
+          if (/\breturning\b/i.test(s.sql)) {
+            const results = stmt.all(...params).map((r) => ({ ...r }));
+            const { n } = db.sqlite.prepare("SELECT changes() AS n").get() as { n: number };
+            return { results, success: true, meta: { changes: Number(n), changed_db: Number(n) > 0 } };
+          }
           const r = stmt.run(...params);
           return { results: [], success: true, meta: { changes: Number(r.changes), changed_db: Number(r.changes) > 0 } };
         });
@@ -403,6 +409,9 @@ export function createFakeCloudflare(options: FakeOptions) {
     if ((m = path.match(/^\/d1\/database\/([^/]+)\/time_travel\/bookmark$/)) && method === "GET") {
       const db = databases.get(m[1]!);
       if (!db) return failure(404, 7404, "database not found");
+      // As D1 answered in a live run for a time in the database's first half minute.
+      const asked = url.searchParams.get("timestamp");
+      if (asked && Date.parse(asked) < Date.parse(db.created) + 60_000) return failure(400, 7400, "Requested time is before this database existed.");
       const bookmark = `bm_${Date.now()}_${randomUUID().slice(0, 8)}`;
       const snapPath = join(tmpDir, `${m[1]}-${bookmark}.sqlite`);
       db.sqlite.exec(`VACUUM INTO '${snapPath.replace(/\\/g, "/")}'`);

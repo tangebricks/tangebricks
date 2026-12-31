@@ -96,7 +96,7 @@ A Studio rollback (`POST /api/projects/:project/environments/:envName/rollback`)
 - **No restore point, or too old.** These answers are each 409, and nothing is changed:
   - `NO_RESTORE_POINT`: no later deployment of the environment applied a migration to an existing database, or the bookmark belongs to a database the environment no longer uses.
   - `RESTORE_POINT_EXPIRED`: the bookmark is older than D1 Time Travel's retention. That is 30 days on Workers Paid, less a one-hour margin, and 7 on Free.
-  - `RESTORE_POINT_UNVERIFIED`: before any code changes, Cloudflare did not confirm the bookmark for the restore point's time.
+  - `RESTORE_POINT_UNVERIFIED`: before any code changes, Cloudflare did not confirm the bookmark for the restore point's time (for a point of the last day: any bookmark of the database).
 
   The code-only rollback is offered only when no migration since the target fails the additive allowlist. When one does, neither rollback can run, and the remedy is a fix deployed forward.
 - **Who can confirm.** Only an org member with deploy rights (owner, admin or builder): by typing the environment's name, or by approving an agent's request.

@@ -1249,6 +1249,9 @@ describe("Story 5.5 — Studio API Drift Detection & One-Click Rollback", () => 
   it("a restore point Cloudflare no longer confirms (past retention) changes nothing, the code included", async () => {
     const project = `cp5-restore-unverified-${testCounter}`;
     const { conn, depV1 } = await deployTwiceWithMigration(project);
+    const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60_000).toISOString();
+    await studioDb.prepare("UPDATE deployments SET created_at = ? WHERE deploy_id = ?").bind(daysAgo(9), depV1.deployId).run();
+    await studioDb.prepare("UPDATE deploy_restore_points SET created_at = ? WHERE project_id = ?").bind(daysAgo(8), project).run();
     const cp = getStudioFakeControlPlane(conn.accountId, TEST_ENV);
     const workerBefore = cp.inspectWorker(conn.accountId, `px-${project}-preview`)!.sha256;
     const before = await deploymentCount(project);
@@ -1272,6 +1275,42 @@ describe("Story 5.5 — Studio API Drift Detection & One-Click Rollback", () => 
     expect(cp.calls.some((call) => call.action === "restore_d1")).toBe(false);
     expect(await deploymentCount(project)).toBe(before);
     expect(cp.inspectWorker(conn.accountId, `px-${project}-preview`)!.sha256).toBe(workerBefore);
+  });
+
+  // Cloudflare refuses a time in the first moments of a database ("Requested time is before this database existed"), although
+  // it gave the bookmark itself: seen in the live rollback drill, on a database half a minute old.
+  it("the data of a database that was just made goes back, although Cloudflare does not look up times that early", async () => {
+    const project = `cp5-restore-young-${testCounter}`;
+    const { conn, depV1 } = await deployTwiceWithMigration(project);
+    const cp = getStudioFakeControlPlane(conn.accountId, TEST_ENV);
+    const patched = cp as unknown as Record<string, unknown>;
+    const original = cp.getD1Bookmark.bind(cp);
+    const goBack = () => rollbackTo(project, { targetDeploymentId: depV1.deployId, restoreData: true, confirmDataLoss: "preview" });
+
+    // A database whose history does not answer is left alone, and nothing is said about the age of the point.
+    patched.getD1Bookmark = () => Promise.reject(new Error("no answer"));
+    const refused = await goBack();
+    expect(refused.status).toBe(409);
+    const { error } = (await refused.json()) as { error: { code: string; message: string } };
+    expect(error.code).toBe("RESTORE_POINT_UNVERIFIED");
+    expect(error.message).toContain("Nothing was changed");
+    expect(error.message).not.toContain("retention");
+    expect(cp.calls.some((call) => call.action === "restore_d1")).toBe(false);
+
+    let asked = 0;
+    patched.getD1Bookmark = async (accountId: string, token: string, databaseId: string, timestamp?: string) => {
+      if (timestamp !== undefined) throw new Error("HTTP 400, code 7400: Requested time is before this database existed.");
+      asked += 1;
+      return original(accountId, token, databaseId);
+    };
+    try {
+      const res = await goBack();
+      expect(res.status, await res.clone().text()).toBe(200);
+      expect(asked).toBe(1);
+      expect(cp.calls.some((call) => call.action === "restore_d1")).toBe(true);
+    } finally {
+      delete patched.getD1Bookmark;
+    }
   });
 
   it("a restore point of another database (the environment's was recreated) is no restore point", async () => {

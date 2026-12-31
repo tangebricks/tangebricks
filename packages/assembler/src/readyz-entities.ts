@@ -15,7 +15,7 @@ import { MONEY_CURRENCY_SUFFIX, tableName } from "@tangebricks/sdk";
 const TABLE_PREFIX = tableName({ name: "" });
 const SYSTEM_COLUMNS = ["id", "workspace_id", "created_at", "updated_at"];
 // One statement for all tables: D1 allows few terms in a UNION, and each statement is a round trip.
-const COLUMNS_QUERY =
+export const COLUMNS_QUERY =
   "SELECT lower(m.name) AS tbl, lower(c.name) AS col, (c.[notnull] = 1 AND c.dflt_value IS NULL AND c.pk = 0) AS needed " +
   `FROM sqlite_master AS m JOIN pragma_table_info(m.name) AS c WHERE m.type = 'table' AND lower(substr(m.name, 1, ${TABLE_PREFIX.length})) = '${TABLE_PREFIX}'`;
 

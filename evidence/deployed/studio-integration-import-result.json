@@ -1,10 +1,10 @@
 {
-  "commandStartedAt": "2026-12-01T18:59:32.246Z",
-  "finishedAt": "2026-12-01T19:01:05.026Z",
+  "commandStartedAt": "2026-12-31T12:50:02.696Z",
+  "finishedAt": "2026-12-31T12:50:54.559Z",
   "completed": true,
   "stoppedBecause": null,
-  "project": "tangebricks-test-d8697447",
-  "prefix": "px-tangebricks-test-d8697447-",
+  "project": "tangebricks-test-e1250adb",
+  "prefix": "px-tangebricks-test-e1250adb-",
   "steps": {
     "foreignResourcesLeftAlone": 2,
     "connect": {
@@ -82,7 +82,7 @@
         }
       },
       "approve": {
-        "proposalId": "prop_25f482272f314848",
+        "proposalId": "prop_5b73b22676824653",
         "accepted": 200,
         "stored": {
           "operations": [
@@ -144,15 +144,15 @@
     "removed": [
       {
         "kind": "workflow",
-        "name": "px-tangebricks-test-d8697447-preview-graphs"
+        "name": "px-tangebricks-test-e1250adb-preview-graphs"
       },
       {
         "kind": "worker_script",
-        "name": "px-tangebricks-test-d8697447-preview"
+        "name": "px-tangebricks-test-e1250adb-preview"
       },
       {
         "kind": "d1_database",
-        "name": "px-tangebricks-test-d8697447-preview-db"
+        "name": "px-tangebricks-test-e1250adb-preview-db"
       }
     ],
     "alreadyGone": [],
@@ -162,5 +162,5 @@
   "blueprint": "reference-ai-saas",
   "integrationImportCheck": true,
   "callsFile": "studio-integration-import-calls.json",
-  "callsSha256": "e9d3cd1e41191414ce7b57ec15ca84a6736ca180f18c6b879f19cc10e7e9cbeb"
+  "callsSha256": "c3131619791994afffbd04871e7d9d59c37de4a44bdf213d90b4bfe47fba7967"
 }

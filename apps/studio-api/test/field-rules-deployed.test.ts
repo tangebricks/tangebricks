@@ -81,6 +81,20 @@ describe("a wider rule of a field", () => {
     expect((await t.p.plan("preview")).body.d1.pendingMigrations).toEqual([]);
   });
 
+  it("is deployed the first time although the database has the app's own view, which is not on Studio's record", async () => {
+    const t = await start("wider-own-view", entity(title, status("a")));
+    const read = vi.mocked(t.fake.getDatabase).getMockImplementation()!;
+    const view = "CREATE VIEW px_steps AS SELECT * FROM px_step_events";
+    vi.mocked(t.fake.getDatabase).mockImplementation(async (...args) => {
+      const db = await read(...args);
+      return db && { ...db, tableSql: { ...db.tableSql, "view px_steps": view } };
+    });
+    await t.p.edit({ type: "update_entity", entity: entity(title, status("a", "b")) });
+    const answer = await t.p.ship("preview");
+    expect(answer.status, JSON.stringify(answer.body?.error)).toBe(200);
+    expect(widened(t)).toHaveLength(1);
+  });
+
   it("is planned as a copy: nothing to confirm, said in the plan, and named apart each time", async () => {
     const t = await start("wider-plan", entity(title, status("a")));
     await t.p.edit({ type: "update_entity", entity: entity(title, status("a", "b")) });

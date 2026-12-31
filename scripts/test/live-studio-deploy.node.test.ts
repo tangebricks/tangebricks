@@ -2127,7 +2127,7 @@ describe("scripts/live-studio-deploy.ts --blueprint reference-ai-saas (story 3.1
   test("story 3.5: SIGINT or SIGTERM runs the teardown once, then exits; the handlers can be removed", async () => {
     const handlers = new Map<string, () => void>();
     const proc = {
-      once: (signal: "SIGINT" | "SIGTERM", handler: () => void) => handlers.set(signal, handler),
+      on: (signal: "SIGINT" | "SIGTERM", handler: () => void) => handlers.set(signal, handler),
       removeListener: (signal: "SIGINT" | "SIGTERM") => handlers.delete(signal),
     };
     let teardowns = 0;

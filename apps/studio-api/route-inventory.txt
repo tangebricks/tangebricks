@@ -1373,7 +1373,7 @@ POST /api/projects/:project/environments/:envName/rollback
     refuses error.code if restorePoint
     refuses error.code if error instanceof CloudflareSignInError [when restorePoint]
     guard refuseRollback(403, error.code, error.message) -> returned [when restorePoint && error instanceof CloudflareSignInError]
-    guard refuseRollback(409, "RESTORE_POINT_UNVERIFIED", `Cloudflare did not confirm the D1 restore point taken at ${restorePoint.createdAt} (${why}); it may be past D1 Time Travel's retention. Nothing was changed${schema.codeOnlyAllowed ? "; roll back without restoreData to revert the code only (the data is kept)." : ", and the code-only rollback is refused as well; deploy a fix forward instead."}`) -> returned [when restorePoint]
+    guard refuseRollback(409, "RESTORE_POINT_UNVERIFIED", `Cloudflare did not confirm the D1 restore point taken at ${restorePoint.createdAt} (${why})${recent ? "" : "; it may be past D1 Time Travel's retention"}. Nothing was changed${schema.codeOnlyAllowed ? "; roll back without restoreData to revert the code only (the data is kept)." : ", and the code-only rollback is refused as well; deploy a fix forward instead."}`) -> returned [when restorePoint]
     guard claimEnvironment(db, envRecord, deployId, false) -> no exit found on its result
     calls prepareRealWorkerUpload
     calls failRealDeploy

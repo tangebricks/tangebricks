@@ -411,7 +411,10 @@ export async function runTeardownOnly(deps: {
     () => data.suffix,
     () => new Date(),
     STUDIO_TEST_NAME_POLICY,
+    deps.credentials.accountId,
   );
+  if (data.account === undefined && data.entries.some((e) => e.status !== "removed"))
+    (deps.log ?? console.warn)("this ledger is from before ledgers knew their account: what is not found may be in another account");
   const calls: CallLine[] = [];
   const guarded = createGuardedFetch({
     fetch: deps.cloudflareFetch,

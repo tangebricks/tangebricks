@@ -1,0 +1,135 @@
+{
+  "commandStartedAt": "2026-12-03T10:35:09.113Z",
+  "finishedAt": "2026-12-03T10:37:11.197Z",
+  "completed": true,
+  "stoppedBecause": null,
+  "project": "tangebricks-test-307fbcf2",
+  "prefix": "px-tangebricks-test-307fbcf2-",
+  "steps": {
+    "foreignResourcesLeftAlone": 2,
+    "connect": {
+      "httpStatus": 201,
+      "status": "active",
+      "permissions": [
+        {
+          "label": "Account Settings: Read",
+          "granted": true
+        },
+        {
+          "label": "Workers Scripts: Edit",
+          "granted": true
+        },
+        {
+          "label": "D1: Edit",
+          "granted": true
+        },
+        {
+          "label": "Queues: Edit",
+          "granted": true
+        }
+      ]
+    },
+    "deploy_preview": {
+      "planAction": "create",
+      "action": "create",
+      "workerUrl": "https://px-tangebricks-test-307fbcf2-preview.<account-subdomain>.workers.dev",
+      "healthzStatus": 200,
+      "mutatingCallCount": 16
+    },
+    "deploy_production": {
+      "planAction": "create",
+      "action": "create",
+      "workerUrl": "https://px-tangebricks-test-307fbcf2-production.<account-subdomain>.workers.dev",
+      "healthzStatus": 200,
+      "mutatingCallCount": 16
+    },
+    "redeploy": {
+      "preview": {
+        "httpStatus": 200,
+        "action": "noop",
+        "noChanges": true,
+        "changes": [],
+        "mutatingCallCount": 0
+      },
+      "production": {
+        "httpStatus": 200,
+        "action": "noop",
+        "noChanges": true,
+        "changes": [],
+        "mutatingCallCount": 0
+      },
+      "writeCalls": 0
+    },
+    "wallet": {
+      "workspaceId": "ws_live_307fbcf2",
+      "fundedMilli": 100000,
+      "before": {
+        "balanceMilli": 100000,
+        "deductions": 0
+      },
+      "afterRun": {
+        "balanceMilli": 95000,
+        "deductions": 1
+      },
+      "runStatus": 202,
+      "noWorkspace": {
+        "status": 400,
+        "code": "NO_WORKSPACE"
+      },
+      "badWorkspace": {
+        "status": 400,
+        "code": "BAD_WORKSPACE"
+      },
+      "final": {
+        "balanceMilli": 95000,
+        "deductions": 1
+      }
+    },
+    "revoked": {
+      "verifyHttpStatus": 422,
+      "verifyStatus": "invalid",
+      "errorCode": "INVALID_OR_EXPIRED_TOKEN",
+      "directVerify": "refused at both endpoints (HTTP 401)",
+      "deployRefused": true,
+      "deployRefusal": "Cloudflare refused PUT /accounts/{account}/workers/scripts/px-tangebricks-test-307fbcf2-revoked: HTTP 401, code 10000: Authentication error"
+    }
+  },
+  "teardown": {
+    "removed": [
+      {
+        "kind": "workflow",
+        "name": "px-tangebricks-test-307fbcf2-preview-graphs"
+      },
+      {
+        "kind": "workflow",
+        "name": "px-tangebricks-test-307fbcf2-production-graphs"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-307fbcf2-preview"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-307fbcf2-production"
+      },
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-307fbcf2-preview-db"
+      },
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-307fbcf2-production-db"
+      }
+    ],
+    "alreadyGone": [
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-307fbcf2-revoked"
+      }
+    ],
+    "leftBehind": []
+  },
+  "writesDuringRedeploy": 0,
+  "callsFile": "studio-deploy-calls.json",
+  "callsSha256": "fc690eb326b5750ae909776c50a0fcee61f8679da3c2cfccb8d54e66127bdea3"
+}
