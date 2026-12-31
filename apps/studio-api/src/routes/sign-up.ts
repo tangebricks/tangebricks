@@ -19,6 +19,7 @@ import { createAccountDeletionRoutes } from "./account-deletion.ts";
 import { createKeyRoutes } from "./root-keys.ts";
 import { createRestoreRoutes } from "./restore.ts";
 import { createDataExportRoutes } from "./data-export.ts";
+import { createPasswordRoutes } from "./password.ts";
 import { createTermsRoutes } from "./terms.ts";
 import { createSuspensionRoutes } from "./suspensions.ts";
 
@@ -41,7 +42,7 @@ const DEPLOY_PATH = /^\/api\/projects\/[^/]+\/(sandbox\/(deploy|promote-to-byoc)
  * below, which check for an operator themselves: a Studio whose email fails must not keep its operator from the switches.
  */
 const WITHOUT_CONFIRMED_EMAIL =
-  /^\/api\/(auth\/|me\/email\/|me\/terms\/?$|sign-up\/|admin\/sign-up(\/|$)|admin\/switches\/|admin\/suspensions(\/|$)|admin\/keys(\/|$)|admin\/deletions\/|admin\/restore\/|me\/delete\/?$)/;
+  /^\/api\/(auth\/|me\/email\/|me\/terms\/?$|sign-up\/|password\/|admin\/sign-up(\/|$)|admin\/switches\/|admin\/suspensions(\/|$)|admin\/keys(\/|$)|admin\/deletions\/|admin\/restore\/|me\/delete\/?$)/;
 /** Signing in to an app saves a credential, and it does so on GET too. */
 const CHANGES_ON_GET = /^\/api\/(projects\/[^/]+\/)?connections\/oauth\//;
 
@@ -54,7 +55,7 @@ const badEmail = (c: Ctx) => invalid(c, "Give a valid email address.");
 const body = (c: Ctx): Promise<unknown> => c.req.json().catch(() => null);
 
 /** After the answer where the platform can, so neither the answer nor how long it took tells one address from another. */
-async function afterAnswer(c: Ctx, work: Promise<unknown>): Promise<void> {
+export async function afterAnswer(c: Ctx, work: Promise<unknown>): Promise<void> {
   const safe = work.catch((error: unknown) => console.error("sign-up step failed:", error instanceof Error ? error.name : "unknown error"));
   try {
     c.executionCtx.waitUntil(safe);
@@ -246,6 +247,7 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
   router.route("/", createKeyRoutes());
   router.route("/", createDataExportRoutes());
   router.route("/", createTermsRoutes());
+  router.route("/", createPasswordRoutes());
 
   // Story 16.8: goes on with deletions that could not be finished at once, whoever began them.
   router.post("/api/admin/deletions/finish", (c) =>

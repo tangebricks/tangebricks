@@ -1,0 +1,423 @@
+import { env as workerEnv } from "cloudflare:workers";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { D1Like } from "@tangebricks/sdk";
+import type { StudioApiEnv } from "../src/blueprint-do.ts";
+import { app as studioApp } from "../src/index.ts";
+import { answerForgotten } from "../src/password.ts";
+import { WITHOUT_TERMS } from "../src/terms.ts";
+
+// Story 16.9: a new password for somebody who forgot theirs, and changing it while signed in.
+
+const ORIGIN = "https://studio.example.com";
+const OLD = "correct-horse-battery";
+const NEW = "a-brand-new-password";
+const db = (workerEnv as unknown as { STUDIO_DB: D1Like }).STUDIO_DB;
+const outbox: Array<{ to: string; subject: string; text: string }> = [];
+const EMAIL = { send: async (mail: { to: string; subject: string; text: string }) => void outbox.push(mail) };
+const NO_EMAIL = {
+  ...(workerEnv as unknown as StudioApiEnv),
+  BETTER_AUTH_SECRET: "studio-test-better-auth-secret-0123456789abcdef",
+  GITHUB_CLIENT_ID: "gh",
+  GITHUB_CLIENT_SECRET: "gh-secret",
+} as StudioApiEnv;
+const STUDIO = { ...NO_EMAIL, PX_EMAIL_FROM: "studio@example.com", EMAIL } as StudioApiEnv;
+
+let ip = 0;
+class Browser {
+  jar = new Map<string, string>();
+  settings: StudioApiEnv;
+  ip = `198.51.100.${++ip}`;
+  constructor(settings = STUDIO) {
+    this.settings = settings;
+  }
+  async send(method: string, path: string, body?: unknown, more: Record<string, string> = {}) {
+    const res = await studioApp.fetch(
+      new Request(ORIGIN + path, {
+        method,
+        redirect: "manual",
+        headers: {
+          origin: ORIGIN,
+          "cf-connecting-ip": this.ip,
+          cookie: [...this.jar].map(([k, v]) => `${k}=${v}`).join("; "),
+          ...(body ? { "content-type": "application/json" } : {}),
+          ...more,
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      }),
+      this.settings,
+    );
+    for (const line of res.headers.getSetCookie()) {
+      const [name, value] = line.split(";")[0]!.split(/=(.*)/s) as [string, string];
+      if (value) this.jar.set(name, value);
+      else this.jar.delete(name);
+    }
+    const text = await res.text();
+    return { status: res.status, text, json: /^[[{]/.test(text) ? JSON.parse(text) : null, location: res.headers.get("location") };
+  }
+  signUp = (email: string) => this.send("POST", "/api/auth/sign-up/email", { email, password: OLD, name: "Someone" });
+  signIn = async (email: string, password: string) => (await this.send("POST", "/api/auth/sign-in/email", { email, password })).status;
+  forgot = (email: string, more = {}) => this.send("POST", "/api/password/forgot", { email }, more);
+  reset = (email: string, code: string, newPassword = NEW) => this.send("POST", "/api/password/reset", { email, code, newPassword });
+  change = (currentPassword: string, newPassword = NEW, more = {}) => this.send("POST", "/api/auth/change-password", { currentPassword, newPassword, ...more });
+  me = async () => (await this.send("GET", "/api/auth/me")).json?.user ?? null;
+  startGithub = async (path = "sign-in/social") => {
+    const begin = await this.send("POST", `/api/auth/${path}`, { provider: "github", callbackURL: "/home", errorCallbackURL: "/sign-in" });
+    return `/api/auth/callback/github?code=abc&state=${new URL(begin.json.url).searchParams.get("state")}`;
+  };
+  async github(email: string) {
+    github = { id: github.id + 1, email };
+    return this.send("GET", await this.startGithub());
+  }
+}
+let github = { id: 5000, email: "" };
+let onGithub: () => Promise<unknown> = async () => undefined;
+let n = 0;
+const fresh = (who: string) => `${who}-${++n}@example.com`;
+const mails = (email: string) => outbox.filter((mail) => mail.to === email);
+const codeFor = (email: string) => /\b\d{8}\b/.exec(mails(email).at(-1)?.text ?? "")?.[0] ?? "none";
+const count = async (table: string, id: string) =>
+  (await db.prepare(`SELECT count(*) AS n FROM "${table}" WHERE "userId" = ?`).bind(id).first<{ n: number }>())!.n;
+const confirmed = (id: string) => db.prepare('UPDATE "user" SET "emailVerified" = 1 WHERE "id" = ?').bind(id).run();
+const isConfirmed = async (id: string) =>
+  Boolean((await db.prepare('SELECT "emailVerified" AS v FROM "user" WHERE "id" = ?').bind(id).first<{ v: number }>())!.v);
+const suspend = (id: string) =>
+  db.prepare("INSERT INTO studio_suspensions (kind, id, reason, suspended_at, suspended_by) VALUES ('person', ?, '', '2026-01-01', 'op')").bind(id).run();
+
+async function account({ email = fresh("person"), confirm = true } = {}) {
+  const browser = new Browser();
+  expect((await browser.signUp(email)).status).toBe(200);
+  const id = (await browser.me()).id as string;
+  if (confirm) await confirmed(id);
+  return { browser, email, id };
+}
+async function withToken(made: { browser: Browser }) {
+  const org = (await made.browser.send("GET", "/api/auth/me")).json.orgs[0].id as string;
+  const projectId = `password-${++n}`;
+  expect((await made.browser.send("POST", `/api/orgs/${org}/projects`, { project: projectId })).status).toBe(201);
+  const token = await made.browser.send("POST", `/api/orgs/${org}/mcp-tokens`, { clientName: "Agent", projectId, scopes: ["read"] });
+  expect(token.status, token.text).toBe(201);
+  const works = async () =>
+    (await new Browser().send("GET", "/api/auth/me", undefined, { cookie: "", authorization: `Bearer ${token.json.token}` })).status === 200;
+  expect(await works()).toBe(true);
+  return { org, works };
+}
+
+beforeEach(() => {
+  outbox.length = 0;
+  onGithub = async () => undefined;
+  vi.stubGlobal("fetch", async (input: Request | string | URL) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.includes("login/oauth/access_token")) return Response.json({ access_token: "gho_x", token_type: "bearer", scope: "user:email" });
+    if (url.endsWith("api.github.com/user")) {
+      await onGithub();
+      return Response.json({ id: github.id, login: "x", name: "X", email: github.email });
+    }
+    if (url.endsWith("api.github.com/user/emails")) return Response.json([{ email: github.email, primary: true, verified: true }]);
+    if (url.includes("turnstile/v0/siteverify")) return Response.json({ success: false });
+    throw new Error(`unexpected fetch ${url}`);
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("a forgotten password", () => {
+  it("sets a new one with the code, and signs every browser out", async () => {
+    const { browser, email, id } = await account();
+    const { works } = await withToken({ browser });
+    const second = new Browser();
+    expect(await second.signIn(email, OLD)).toBe(200);
+    const stranger = new Browser();
+    expect((await stranger.forgot(` ${email.toUpperCase()} `)).status).toBe(202);
+    expect(mails(email)).toHaveLength(1);
+    expect(mails(email)[0]!.text).not.toMatch(/https?:/);
+    expect((await stranger.reset(email, codeFor(email))).json).toEqual({ ok: true });
+    expect(stranger.jar.size).toBe(0);
+    expect([await browser.me(), await second.me(), await count("session", id)]).toEqual([null, null, 0]);
+    expect(await second.signIn(email, OLD)).toBe(401);
+    expect(await second.signIn(email, NEW)).toBe(200);
+    expect(mails(email).at(-1)!.subject).toContain("password was changed");
+    // An account with a confirmed address keeps its agents.
+    expect(await works()).toBe(true);
+  });
+
+  it("answers the same for an address with no account, a suspended one and one that has only GitHub", async () => {
+    const known = await account();
+    const suspended = await account();
+    await suspend(suspended.id);
+    const onlyGithub = fresh("gh");
+    const gh = new Browser();
+    expect((await gh.github(onlyGithub)).location).toBe("/home");
+    const nobody = fresh("nobody");
+    const answers = [];
+    for (const email of [known.email, suspended.email, onlyGithub, nobody]) {
+      const asker = new Browser();
+      const asked = await asker.forgot(email);
+      const wrong = await asker.reset(email, "00000000");
+      answers.push([asked.status, asked.text, wrong.status, wrong.text]);
+      expect(mails(email)).toHaveLength(1);
+    }
+    expect(new Set(answers.map((answer) => JSON.stringify(answer))).size).toBe(1);
+    expect(mails(suspended.email)[0]!.text).toContain("suspended");
+    expect(mails(onlyGithub)[0]!.text).toContain("sign in with GitHub");
+    expect(mails(nobody)[0]!.text).toContain("no account");
+    for (const email of [suspended.email, onlyGithub, nobody]) expect(codeFor(email)).toBe("none");
+    const { id } = await gh.me();
+    expect(await db.prepare(`SELECT count(*) AS n FROM "account" WHERE "userId" = ? AND "password" IS NOT NULL`).bind(id).first()).toEqual({ n: 0 });
+  });
+
+  it("takes a code once, only for its account, and five wrong tries end it", async () => {
+    const one = await account();
+    const two = await account();
+    const asker = new Browser();
+    await asker.forgot(one.email);
+    const code = codeFor(one.email);
+    expect((await asker.reset(two.email, code)).json.error.code).toBe("SIGN_UP_CODE_WRONG");
+    expect((await asker.reset(one.email, code, "short")).json.error.code).toBe("SIGN_UP_PASSWORD_LENGTH");
+    expect((await asker.reset(one.email, code)).status).toBe(200);
+    expect((await asker.reset(one.email, code, "yet-another-password")).status).toBe(403);
+    expect(await new Browser().signIn(two.email, OLD)).toBe(200);
+
+    await asker.forgot(two.email);
+    for (let i = 0; i < 5; i++) expect((await asker.reset(two.email, codeFor(two.email) === "11111111" ? "22222222" : "11111111")).status).toBe(403);
+    expect((await asker.reset(two.email, codeFor(two.email))).status).toBe(403);
+  });
+
+  it("sets one password when a code is sent twice at the same moment", async () => {
+    const { email } = await account();
+    await new Browser().forgot(email);
+    const both = await Promise.all(["first-new-password", "second-new-password"].map((password) => new Browser().reset(email, codeFor(email), password)));
+    expect(both.map((answer) => answer.status).toSorted()).toEqual([200, 403]);
+  });
+
+  it("does not take a code of another purpose, nor is its own taken there", async () => {
+    const settings = { ...STUDIO, PX_VERIFIED_EMAIL: "required" } as StudioApiEnv;
+    const { browser, email, id } = await account({ confirm: false });
+    browser.settings = settings;
+    await browser.send("POST", "/api/me/email/start");
+    expect((await browser.reset(email, codeFor(email))).status).toBe(403);
+    await browser.forgot(email);
+    expect((await browser.send("POST", "/api/me/email/confirm", { code: codeFor(email) })).status).toBe(403);
+    expect(await isConfirmed(id)).toBe(false);
+
+    const newcomer = new Browser(settings);
+    const free = fresh("free");
+    await newcomer.send("POST", "/api/sign-up/start", { email: free });
+    expect((await newcomer.reset(free, codeFor(free))).status).toBe(403);
+    expect((await browser.reset(email, codeFor(email))).status).toBe(200);
+  });
+
+  it("ends the code when the password or the address changed, the person was suspended, or the account is gone", async () => {
+    const ends: Array<(made: Awaited<ReturnType<typeof account>>) => Promise<unknown>> = [
+      ({ browser }) => browser.change(OLD, "changed-meanwhile"),
+      ({ id }) => db.prepare('UPDATE "user" SET "email" = ? WHERE "id" = ?').bind(fresh("moved"), id).run(),
+      ({ id }) => suspend(id),
+      ({ browser }) => browser.send("POST", "/api/me/delete", { password: OLD }),
+    ];
+    for (const end of ends) {
+      const made = await account();
+      await new Browser().forgot(made.email);
+      const code = codeFor(made.email);
+      await end(made);
+      expect((await new Browser().reset(made.email, code)).status).toBe(403);
+    }
+  });
+
+  it("works no longer than 15 minutes, and leaves no code behind", async () => {
+    const { email } = await account();
+    await new Browser().forgot(email);
+    await db.prepare("UPDATE studio_sign_up_codes SET expires_at = '2020-01-01T00:00:00.000Z'").run();
+    expect((await new Browser().reset(email, codeFor(email))).status).toBe(403);
+    await answerForgotten(STUDIO, fresh("other"));
+    expect((await db.prepare("SELECT count(*) AS n FROM studio_sign_up_codes WHERE expires_at < '2021'").first<{ n: number }>())!.n).toBe(0);
+  });
+
+  it("sends at most three emails an hour to an address, whoever asks", async () => {
+    const { email } = await account();
+    const answers = [];
+    for (let i = 0; i < 4; i++) answers.push((await new Browser().forgot(email)).status);
+    expect(answers).toEqual([202, 202, 202, 429]);
+    expect(mails(email)).toHaveLength(3);
+  });
+
+  it("asks for the bot check where it is on, before an address is counted", async () => {
+    const { email } = await account();
+    const settings = { ...STUDIO, TURNSTILE_SITE_KEY: "site", TURNSTILE_SECRET_KEY: "secret" } as StudioApiEnv;
+    for (let i = 0; i < 4; i++) expect((await new Browser(settings).forgot(email, { "x-captcha-response": "x" })).json.error.code).toBe("BOT_CHECK_FAILED");
+    expect((await new Browser().forgot(email)).status).toBe(202);
+  });
+
+  it("is a reset and no sign-up: stopped sign-ups don't stop it, a closed Studio does", async () => {
+    const { email } = await account();
+    await db.prepare("INSERT INTO studio_switches (name, stopped_at, stopped_by) VALUES ('sign_ups', '2026-01-01', 'op')").run();
+    expect((await new Browser().forgot(email)).status).toBe(202);
+    const closed = new Browser({ ...STUDIO, PX_STUDIO_CLOSED: "on" } as StudioApiEnv);
+    expect([(await closed.forgot(email)).status, (await closed.reset(email, codeFor(email))).status]).toEqual([503, 503]);
+    expect((await new Browser().reset(email, codeFor(email))).status).toBe(200);
+    await db.prepare("DELETE FROM studio_switches").run();
+  });
+
+  it("is offered only where this Studio can send email; elsewhere the page can say whom to ask", async () => {
+    const methods = async (settings: StudioApiEnv) => (await new Browser(settings).send("GET", "/api/auth/methods")).json;
+    expect(await methods(NO_EMAIL)).toEqual({ social: ["github"] });
+    expect(await methods({ ...NO_EMAIL, PX_STUDIO_CONTACT: "help@example.com" } as StudioApiEnv)).toEqual({ social: ["github"], contact: "help@example.com" });
+    expect(await methods(STUDIO)).toEqual({ social: ["github"], passwordReset: true });
+    expect((await new Browser(NO_EMAIL).forgot(fresh("x"))).json.error.code).toBe("PASSWORD_EMAIL_NOT_SET");
+  });
+
+  it("works for somebody who has not accepted the terms, who is asked after the sign-in", async () => {
+    const { browser, email } = await account();
+    const terms = { ...STUDIO, PX_TERMS_URL: "https://example.com/terms", PX_TERMS_VERSION: "1" } as StudioApiEnv;
+    browser.settings = terms;
+    expect((await browser.me()).acceptTerms).toBeDefined();
+    expect((await browser.forgot(email)).status).toBe(202);
+    expect((await browser.reset(email, codeFor(email))).status).toBe(200);
+    expect(await browser.signIn(email, NEW)).toBe(200);
+    expect((await browser.me()).acceptTerms).toBeDefined();
+    expect(["forgot", "reset", "other"].map((path) => WITHOUT_TERMS.test(`POST /api/password/${path}`))).toEqual([true, true, false]);
+  });
+
+  it("puts no address and no code in a log", async () => {
+    const { email } = await account();
+    const lines: unknown[] = [];
+    for (const kind of ["log", "info", "warn", "error"] as const) vi.spyOn(console, kind).mockImplementation((...line) => void lines.push(...line));
+    const broken = { ...STUDIO, EMAIL: { send: () => Promise.reject(new Error(`no ${email}`)) } } as unknown as StudioApiEnv;
+    await new Browser(broken).forgot(email);
+    await new Browser().forgot(email);
+    await new Browser().reset(email, codeFor(email));
+    vi.restoreAllMocks();
+    expect(JSON.stringify(lines)).not.toContain(email);
+    expect(JSON.stringify(lines)).not.toMatch(/\b\d{8}\b/);
+  });
+});
+
+describe("an account whose address was never confirmed", () => {
+  it("leaves nothing to whoever made it: sessions, agents, GitHub, invitations, sign-ins that have begun", async () => {
+    const made = await account({ confirm: false });
+    const { org, works } = await withToken(made);
+    const invited = await made.browser.send("POST", `/api/orgs/${org}/members`, { email: fresh("friend"), role: "admin" });
+    expect(invited.status, invited.text).toBeLessThan(300);
+    const now = new Date().toISOString();
+    await db
+      .prepare(`INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt") VALUES (?, '77', 'github', ?, ?, ?)`)
+      .bind(crypto.randomUUID(), made.id, now, now)
+      .run();
+    github = { id: github.id + 1, email: made.email };
+    const link = await made.browser.startGithub("link-social");
+
+    const owner = new Browser();
+    await owner.forgot(made.email);
+    expect(mails(made.email).at(-1)!.text).toContain("never confirmed");
+    expect((await owner.reset(made.email, codeFor(made.email))).status).toBe(200);
+
+    expect(await made.browser.me()).toBeNull();
+    expect(await works()).toBe(false);
+    expect(await isConfirmed(made.id)).toBe(true);
+    await made.browser.send("GET", link);
+    expect(await count("account", made.id)).toBe(1);
+    expect(await db.prepare("SELECT count(*) AS n FROM studio_org_invites WHERE invited_by = ? AND status = 'pending'").bind(made.id).first()).toEqual({
+      n: 0,
+    });
+    const log = await db.prepare("SELECT action, details_json FROM studio_audit_logs WHERE org_id = ? AND action = 'org.mcp_token.revoke'").bind(org).all();
+    expect(log.results).toHaveLength(1);
+    expect(await owner.signIn(made.email, NEW)).toBe(200);
+  });
+
+  it("does not let a link to GitHub that is under way finish after the new password", async () => {
+    const made = await account({ confirm: false });
+    github = { id: github.id + 1, email: made.email };
+    const link = await made.browser.startGithub("link-social");
+    const owner = new Browser();
+    await owner.forgot(made.email);
+    onGithub = async () => {
+      onGithub = async () => undefined;
+      expect((await owner.reset(made.email, codeFor(made.email))).status).toBe(200);
+    };
+    await made.browser.send("GET", link);
+    expect(await isConfirmed(made.id)).toBe(true);
+    expect(await count("account", made.id)).toBe(1);
+  });
+});
+
+describe("a sign-in with the old password that is under way", () => {
+  it("ends without a session", async () => {
+    const { email, id } = await account();
+    await new Browser().forgot(email);
+    const code = codeFor(email);
+    // The new password arrives after Better Auth has checked the old one and before it writes the session.
+    let once = true;
+    const slow = new Proxy(db, {
+      get(target, key) {
+        if (key !== "prepare") return Reflect.get(target, key).bind?.(target) ?? Reflect.get(target, key);
+        return (sql: string) => {
+          const statement = target.prepare(sql);
+          if (!once || !/insert into "session"/i.test(sql)) return statement;
+          once = false;
+          return new Proxy(statement, {
+            get(inner, name) {
+              if (name !== "bind") return Reflect.get(inner, name);
+              return (...values: unknown[]) => {
+                const bound = inner.bind(...values);
+                const after = (run: () => Promise<unknown>) => async (): Promise<unknown> => {
+                  expect((await new Browser().reset(email, code)).status).toBe(200);
+                  return run();
+                };
+                return new Proxy(bound, {
+                  get: (b, m) =>
+                    ["all", "run", "first", "raw"].includes(String(m))
+                      ? after(() => (b as never as Record<string, () => Promise<unknown>>)[String(m)]!())
+                      : Reflect.get(b, m),
+                });
+              };
+            },
+          });
+        };
+      },
+    });
+    const late = new Browser({ ...STUDIO, STUDIO_DB: slow } as unknown as StudioApiEnv);
+    expect(await late.signIn(email, OLD)).toBe(401);
+    expect(once).toBe(false);
+    expect(await count("session", id)).toBe(0);
+  });
+});
+
+describe("changing the password", () => {
+  it("needs the present one, ends the other sessions whatever the page sends, and tells the person", async () => {
+    const { browser, email, id } = await account();
+    const other = new Browser();
+    await other.signIn(email, OLD);
+    expect((await browser.change("not-the-password")).json.code).toBe("INVALID_PASSWORD");
+    expect(await other.me()).not.toBeNull();
+    expect(mails(email)).toHaveLength(0);
+    const before = new Map(browser.jar);
+    expect((await browser.change(OLD, NEW, { revokeOtherSessions: false })).status).toBe(200);
+    expect(await browser.me()).not.toBeNull();
+    expect(await other.me()).toBeNull();
+    // This browser got a new session: a copy of the old one is worth nothing either.
+    const copy = new Browser();
+    copy.jar = before;
+    expect(await copy.me()).toBeNull();
+    expect(await count("session", id)).toBe(1);
+    expect(mails(email).map((mail) => mail.subject)).toEqual(["Your Tangebricks Studio password was changed"]);
+    expect(await other.signIn(email, OLD)).toBe(401);
+    expect(await other.signIn(email, NEW)).toBe(200);
+  });
+
+  it("gives no password to an account without one", async () => {
+    const browser = new Browser();
+    await browser.github(fresh("gh"));
+    expect((await browser.send("GET", "/api/me/account")).json.hasPassword).toBe(false);
+    expect((await browser.change(OLD)).status).toBe(400);
+  });
+
+  it("is refused to a suspended person and to an agent, and after ten tries an hour", async () => {
+    const { browser, id } = await account();
+    const limited = { ...STUDIO, PX_RATE_LIMITS: '{"change-password":{"limit":2,"windowSeconds":3600}}' } as StudioApiEnv;
+    browser.settings = limited;
+    const tries = [];
+    for (let i = 0; i < 3; i++) tries.push((await browser.change("not-the-password")).status);
+    expect(tries.slice(0, 2)).toEqual([400, 400]);
+    expect(tries[2]).toBe(429);
+    await suspend(id);
+    expect((await browser.change(OLD)).status).toBe(401);
+    expect((await new Browser().change(OLD)).status).toBe(401);
+  });
+});

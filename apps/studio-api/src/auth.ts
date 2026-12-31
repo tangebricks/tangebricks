@@ -32,6 +32,7 @@ import {
   suspendNewTokenStatement,
   suspendedNote,
 } from "./suspensions.ts";
+import { passwordHelp, passwordRules } from "./password.ts";
 import { termsNote } from "./terms.ts";
 import { deleteOrganization } from "./organization-deletion.ts";
 import { AUDIT_LOG_NO_UPDATE_DDL, jsonWithoutAddress } from "./stored-data.ts";
@@ -211,7 +212,7 @@ export function createStudioBetterAuth(env: StudioApiEnv, requestUrl?: string, s
     socialProviders: githubSignIn(env),
     // Where a sign-in ends that cannot say which page it came from (its state is gone or too old).
     onAPIError: { errorURL: "/sign-in" },
-    plugins: [bearer(), ownScopesPlugin, signUpGate(env, origin)],
+    plugins: [bearer(), ownScopesPlugin, signUpGate(env, origin), passwordRules(env)],
   });
 }
 
@@ -1875,7 +1876,7 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
   });
 
   // Public: which providers the sign-in page offers. Their names only.
-  router.get("/api/auth/methods", (c) => c.json({ social: Object.keys(githubSignIn(c.env)), ...signUpNeeds(c.env) }));
+  router.get("/api/auth/methods", (c) => c.json({ social: Object.keys(githubSignIn(c.env)), ...signUpNeeds(c.env), ...passwordHelp(c.env) }));
 
   router.get("/api/auth/me", async (c) => {
     const resolved = await resolveStudioCaller(c.env, c.req.raw);
