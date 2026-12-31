@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- **core-auth 3.0.0: an invite sent to an email address waits until that address is proven.** Somebody who signed up with a
+  password signs in once with an emailed code, or uses the link of "forgotten password"; then the invite is there. Invites
+  without an address work as before.
 - **credit-wallet 3.0.0: who can read the whole credit history is now a permission.** Owners and admins have it; a member gets
   their own entries from `GET /wallet/history`. Every member still sees the balance and the prices, spends credits and starts
   a top-up.
