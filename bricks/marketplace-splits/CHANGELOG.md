@@ -19,7 +19,7 @@
   everybody's. Leave the vendor id out to list all.
 - An idempotency key answers only the caller who used it. `POST /marketplace/splits` and `/marketplace/payouts` answer a retry by
   the same person as before. The same key from another person is 409 `IDEMPOTENCY_KEY_REUSED`, also for the same request, and
-  records nothing.
+  records nothing. Each API key is a caller of its own, so retry with the key that made the request.
 
 ### Added
 

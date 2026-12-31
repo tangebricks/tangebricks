@@ -141,7 +141,7 @@ export function CloudflareAccountSection({
             <dt className="type-caption text-text-muted">{token.signedIn ? CLOUDFLARE_SIGN_IN_COPY.method : copy.token}</dt>
             <dd className="flex min-w-0 flex-wrap items-baseline gap-x-3 text-text-primary">
               <span data-testid="cloudflare-connected-token-hint" className={token.signedIn ? "type-body" : "type-mono"}>
-                {token.signedIn ? CLOUDFLARE_SIGN_IN_COPY.signedIn : `••••${token.tokenLast4}`}
+                {token.signedIn ? CLOUDFLARE_SIGN_IN_COPY.signedIn : token.tokenLast4 ? `••••${token.tokenLast4}` : copy.tokenHidden}
               </span>
               {checked ? <span className="type-caption text-text-secondary tabular-nums">{CONNECTIONS_COPY.checked(checked)}</span> : null}
             </dd>

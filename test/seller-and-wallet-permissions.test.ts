@@ -266,6 +266,14 @@ describe("an idempotency key answers only its own caller", () => {
     expect(await statuses(deduct, "mel", "max")).toEqual(refused);
   });
 
+  it("each API key is a caller of its own (public-api-keys names it `apikey:<id>`)", async () => {
+    const call = appWith();
+    await createWallet(db, undefined).openWallet(WS, 100_000);
+    const deduct = (user: string) => call("POST", "/wallet/deduct", user, { amount: 1 }, { ...other, "x-key-role": "member" });
+    expect(await statuses(deduct, "apikey:one", "apikey:two")).toEqual([200, 200, 409, "IDEMPOTENCY_KEY_REUSED"]);
+    expect(await createWallet(db, undefined).getBalanceMilli(WS)).toBe(99_000);
+  });
+
   it("marketplace-splits: recording a split and paying out", async () => {
     const call = appWith();
     await call("POST", "/marketplace/contracts", "ada", { vendorId: "shop-1", escrowDays: 0 });

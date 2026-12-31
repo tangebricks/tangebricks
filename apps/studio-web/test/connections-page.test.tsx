@@ -323,6 +323,13 @@ describe("the Connections page", () => {
     expect(screen.getByTestId("download-openapi-btn").getAttribute("data-openapi-url")).toBe(`/api/projects/${PROJECT}/openapi.json?rev=1`);
   });
 
+  it("says who sees a token's last characters when the person does not (story 14.15)", async () => {
+    server.activeToken = { ...CF_TOKEN, accountName: "Account acct_0", tokenLast4: "" };
+    renderPage();
+    expect((await screen.findByTestId("cloudflare-connected-token-hint")).textContent).toBe("Shown to owners and admins");
+    expect(screen.getByTestId("cloudflare-connected-account-name").textContent).toBe("Account acct_0");
+  });
+
   it("opens the brick or the step a used-by chip names", async () => {
     renderPage();
     fireEvent.click(await screen.findByTestId("secret-used-by-target-sec_stripe_wh-webhook-gateway"));

@@ -501,8 +501,8 @@ export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenCo
       }
     }
 
-    // Whoever saved a token knows its account. Story 14.15: another member who checks it again does not get the name.
-    const details = seesPrivateDetails(resolved.caller, authz.role) || existingMeta.createdBy === resolved.caller.author.id;
+    // Story 14.15: a pending token is checked by the person who is connecting it, who chose the account just now.
+    const details = seesPrivateDetails(resolved.caller, authz.role) || existingMeta.pending === true;
 
     // The result is recorded on the stored token, so only the stored token is checked.
     if (body.token !== undefined) {

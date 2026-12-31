@@ -142,8 +142,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Production that an agent asked for before this release and has not used yet is asked for again.
 - **Studio: the names of Cloudflare accounts are for owners and admins,** and so are a token's last characters. An account's name
   is often its owner's email address. Builders, viewers and agents now see `Account` and the first characters of the account's id, in
-  the lists of accounts and environments, in the plan of a deploy, in a drift check, in the approvals list and in the connect events.
-  The activity log does the same. Connecting, checking and choosing an account work as before.
+  the lists of accounts and environments, in the plan of a deploy, in a drift check, and in the approvals list.
+  The connect events leave both out, as the activity log does. Connecting, checking and choosing an account work as before.
 - **An idempotency key answers only the caller who used it.** In credit-wallet (`/wallet/deduct`, `/wallet/charge`,
   `/wallet/transfer`) and marketplace-splits (`/marketplace/splits`, `/marketplace/payouts`) a retry by the same person is answered
   as before. When another member sends the same key with the same request, the answer is 409 `IDEMPOTENCY_KEY_REUSED` and nothing is

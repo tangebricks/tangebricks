@@ -21,7 +21,8 @@
 - An idempotency key answers only the caller who used it. `POST /wallet/deduct`, `/wallet/charge` and `/wallet/transfer` answer a
   retry by the same person as before. The same key from another member is 409 `IDEMPOTENCY_KEY_REUSED`, also for the same amount,
   and takes nothing. If several people of a workspace send one key on purpose, treat this 409 as "somebody did it already".
-  An API key counts as the person it acts for.
+  Each API key is a caller of its own: a retry with another key, or by the person who made the key, gets the 409 too. Do not
+  answer it with a new idempotency key before you have looked at the history, or the work may be charged twice.
 
 ### Added
 

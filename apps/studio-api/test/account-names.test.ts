@@ -119,6 +119,8 @@ describe("the name of a Cloudflare account and a token's last characters", () =>
         expect([200, 403], `${who} ${path}`).toContain(res.status);
         expect(res.text, `${who} ${path}`).not.toContain(`cloud-${unique}`);
         expect(res.text, `${who} ${path}`).not.toContain(LAST4);
+        // What Cloudflare itself calls the account when it is asked again (the fake's name).
+        expect(res.text, `${who} ${path}`).not.toContain("Acme");
         if (res.status !== 200) continue;
         answered += 1;
         if (!path.endsWith("-events")) expect(res.text, `${who} ${path}`).toContain(NEUTRAL);

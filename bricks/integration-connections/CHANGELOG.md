@@ -9,9 +9,10 @@
   `CONNECTION_ADDRESS_CHANGED`, and nothing is sent. Another address is another host, port or path, or an API with an extra allowed
   host. Connecting the workspace again clears the note.
 - Existing connections keep working: their address is noted at the first use after the update. An app of the shipped catalog may move
-  with a new version of the catalog. A step that names another provider's connection uses it as before.
-- The runtime does the check, so upgrade `@tangebricks/runtime` with this brick (`upgrade` does both). In whichever order they
-  arrive, connections work.
+  with a new version of the catalog.
+- A connection that no step has used since it was made, or since the update, has no address yet: the first use decides.
+- The runtime does the check, so upgrade `@tangebricks/runtime` with this brick (`upgrade` does both). A new
+  runtime works without this migration, and an older one with it. As always, run the migration before the brick's new code.
 
 ## 1.0.2 — hono 4.13.26
 

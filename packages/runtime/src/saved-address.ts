@@ -90,7 +90,7 @@ export function requireSavedFor(row: { ref: string; saved_for?: string | null },
  * Story 14.15: the same for a workspace's connection in a deployed app (`int_connections`, integration-connections 1.1.0). Who
  * connects a workspace signs in at a provider and names no API, so the address is noted when the API of that name first uses
  * the connection. That is also how a connection made before the column existed goes on working. Only the API of the
- * connection's own name counts: a step that names another provider's connection (one sign-in for several APIs) uses it as before.
+ * connection's own name counts; an API step that names another app's connection is refused before it gets here.
  */
 export async function requireWorkspaceSavedFor(
   db: D1Like,
