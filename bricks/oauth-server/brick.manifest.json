@@ -73,12 +73,28 @@
       "oauth_auth_codes": {
         "subject": "workspace",
         "erase": "delete",
-        "export": true
+        "export": true,
+        "exportOmit": [
+          {
+            "column": "code",
+            "reason": "A code that gives access until it is used or ends"
+          }
+        ]
       },
       "oauth_tokens": {
         "subject": "workspace",
         "erase": "delete",
-        "export": true
+        "export": true,
+        "exportOmit": [
+          {
+            "column": "access_token",
+            "reason": "A token that gives access until it ends"
+          },
+          {
+            "column": "refresh_token",
+            "reason": "A token that gives access until it ends"
+          }
+        ]
       }
     }
   }

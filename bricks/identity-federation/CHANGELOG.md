@@ -13,8 +13,8 @@
 
 ### Changed
 
-- A privacy export lists `sso_connections` without `scim_token`, the hash of the SCIM token, and says so under `$omitted_columns`
-  with the reason. An erasure still deletes the whole row.
+- A privacy export lists `sso_connections` without `client_secret` and `scim_token` (the hash of the SCIM token), and
+  says so under `$omitted_columns` with the reason. An erasure still deletes the whole row.
 - A token saved by 1.0.1 or earlier is still accepted and is rewritten as its hash on its first successful SCIM call.
   To hash an idle connection's token now, save the connection again with a new token.
 - `createConnection` returns the stored hash in `scim_token`. The routes still show only `has_scim_token`.

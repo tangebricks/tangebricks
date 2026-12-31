@@ -2,6 +2,11 @@
 
 ## 2.0.2 — hono 4.13.26
 
+### Changed
+
+- A privacy export lists `owh_endpoints` without `secret`, the signing key,
+  and says so under `$omitted_columns` with the reason. An erasure still deletes the whole row.
+
 ### Security
 
 - hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this

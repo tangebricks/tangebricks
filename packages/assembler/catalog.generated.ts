@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "8ee1e8e5a6c108911d54df9be3e6077520ed945b8d3beb4d3fe762c63bfea7ba",
+  "catalogVersion": "bf0c652c650f9ab9b96642783dc886cf5cb030635e48dee28a571958a6a6e717",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -4110,6 +4110,10 @@ export const catalog: Catalog = {
               "export": true,
               "exportOmit": [
                 {
+                  "column": "client_secret",
+                  "reason": "The secret the app signs in to your identity provider with"
+                },
+                {
                   "column": "scim_token",
                   "reason": "The value the app checks the token of your directory with. The token itself is not kept"
                 }
@@ -4475,7 +4479,17 @@ export const catalog: Catalog = {
               "subject": "user",
               "userColumn": "user_id",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "state",
+                  "reason": "A value of a sign-in at a provider that is under way"
+                },
+                {
+                  "column": "code_verifier",
+                  "reason": "A secret of a sign-in at a provider that is under way"
+                }
+              ]
             }
           }
         },
@@ -6629,12 +6643,28 @@ export const catalog: Catalog = {
             "oauth_auth_codes": {
               "subject": "workspace",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "code",
+                  "reason": "A code that gives access until it is used or ends"
+                }
+              ]
             },
             "oauth_tokens": {
               "subject": "workspace",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "access_token",
+                  "reason": "A token that gives access until it ends"
+                },
+                {
+                  "column": "refresh_token",
+                  "reason": "A token that gives access until it ends"
+                }
+              ]
             }
           }
         },
@@ -7081,7 +7111,13 @@ export const catalog: Catalog = {
             "owh_endpoints": {
               "subject": "workspace",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "secret",
+                  "reason": "The key that signs the webhooks. Whoever has it can send webhooks in your name"
+                }
+              ]
             },
             "owh_deliveries": {
               "subject": "workspace",
@@ -11213,7 +11249,17 @@ export const catalog: Catalog = {
             "wh_endpoints": {
               "subject": "workspace",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "signing_secret",
+                  "reason": "The key that signs the webhooks. Whoever has it can send webhooks in your name"
+                },
+                {
+                  "column": "previous_secret",
+                  "reason": "The signing key from before the last change, which can still be in use"
+                }
+              ]
             },
             "wh_deliveries": {
               "subject": "workspace",
@@ -11223,7 +11269,13 @@ export const catalog: Catalog = {
             "wh_subscriptions": {
               "subject": "workspace",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "signing_secret",
+                  "reason": "The key the app checks incoming webhooks with"
+                }
+              ]
             },
             "px_webhook_deliveries": {
               "subject": "workspace",
