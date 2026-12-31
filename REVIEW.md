@@ -63,6 +63,8 @@ only guard: spend your time there.
   date (`pnpm studio:routes` writes it). It lists checks of who is calling, not whether they are enough,
   and its limits are at the top of `scripts/lib/studio-route-inventory.ts`;
   `apps/studio-api/test/control-plane-attack.test.ts` sends the requests. `pnpm lint:route-permissions` reads bricks only.
+- A new Studio API route checks who calls, or stands on the short list in
+  `apps/studio-api/test/route-guards.node.test.ts` with the reason. A line added to that list is a decision: ask why.
 - A changed default role is deliberate. `test/route-permission-defaults.test.ts` pins the roles of every mutating route
   of the production bricks.
 - A `GET` that returns admin-only data checks a role or permission. **Not checked:** the lint
