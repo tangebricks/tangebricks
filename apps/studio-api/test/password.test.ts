@@ -618,6 +618,18 @@ describe("a request with a large body", () => {
       const imported = await studioApp.fetch(new Request(`${ORIGIN}${project}/import`, { method: "POST", headers, body }), STUDIO);
       expect([imported.status, await imported.json()], start).toEqual([200, expect.objectContaining({ mode: "apply", project: projectId })]);
     }
+    const steps = `/api/projects/${projectId}/workflows/wf`;
+    for (const path of [
+      `${steps}/runs`,
+      `${steps}/run`,
+      `/api/projects/${projectId}/runs/r/rerun`,
+      `${steps}/nodes/n/test-step`,
+      `${steps}/nodes/n/pin`,
+      `/api/projects/${projectId}/environments/preview/data/seed`,
+    ]) {
+      const answer = await upload(3, { cookie, "content-type": "application/json", "x-org-id": org }, path);
+      expect([answer.sent, answer.code === "REQUEST_TOO_LARGE"], path).toEqual([3, false]);
+    }
     const viaMcp = { jsonrpc: "2.0", id: 1, method: "tools/list", padding: "x".repeat(3 * 1024 * 1024) };
     const listed = await new Browser().send("POST", "/mcp", viaMcp, bearer);
     expect([listed.status, listed.json.result.tools.length > 0]).toEqual([200, true]);

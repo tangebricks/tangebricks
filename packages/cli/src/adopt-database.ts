@@ -129,12 +129,18 @@ function completeEntities(entities: readonly EntityDeclaration[], columns: reado
 const TABLE_CHANGE =
   /^(?:(?:drop_table|create_table)__([a-z][a-z0-9_]*)|(?:add_column|drop_column|widen_column)__([a-z][a-z0-9_]*_[a-z0-9_]+))(?:\.\d+)?\.sql$/;
 
-/** Whether `key` names a field change of one of these entities. */
-function changesOneOf(entities: ReadonlySet<string>, key: string): boolean {
+/**
+ * Whether `key` names a change of one of these entities. `notes_archive_x` can be a column of `notes` or of `notes_archive`:
+ * each entity of `known` that it can belong to has to be one of them.
+ */
+function changesOneOf(entities: ReadonlySet<string>, known: ReadonlySet<string>, key: string): boolean {
   const [, table, column] = TABLE_CHANGE.exec(key) ?? [];
   if (table !== undefined) return entities.has(table);
-  return column !== undefined && [...entities].some((name) => column.startsWith(`${name}_`));
+  const owners = column === undefined ? [] : [...known].filter((name) => column.startsWith(`${name}_`));
+  return owners.length > 0 && owners.every((name) => entities.has(name));
 }
+
+const entityOf = (key: string): string | undefined => /^entity__([a-z][a-z0-9_]*)\.sql$/.exec(key)?.[1];
 
 /**
  * The entities that have no file here and whose table is as the migrations that ran leave it: made once more than dropped
@@ -145,7 +151,7 @@ function removedEntities(fileKeys: ReadonlySet<string>, applied: readonly Applie
   const times = (change: string, name: string) => ran.filter((key) => key.startsWith(`${change}__${name}.`) && TABLE_CHANGE.test(key)).length;
   const removed = new Set<string>();
   for (const key of ran) {
-    const name = /^entity__([a-z][a-z0-9_]*)\.sql$/.exec(key)?.[1];
+    const name = entityOf(key);
     if (name === undefined || fileKeys.has(key)) continue;
     if (1 + times("create_table", name) - times("drop_table", name) === Number(tables.has(`ent_${name}`))) removed.add(name);
   }
@@ -173,11 +179,13 @@ export function planAdoption(
     else byKey.set(key, file);
   }
   const removed = tables ? removedEntities(new Set(byKey.keys()), applied, tables) : new Set<string>();
+  const explained = new Set([...complete, ...removed]);
+  const known = new Set([...explained, ...[...byKey.keys(), ...applied.map((row) => migrationKey(row.name))].flatMap((key) => entityOf(key) ?? [])]);
   const appliedFiles = new Map<string, AppliedMigration>();
   for (const row of applied) {
     const key = migrationKey(row.name);
     const file = byKey.get(key);
-    if (!file && (changesOneOf(complete, key) || changesOneOf(removed, key) || [...removed].some((name) => key === `entity__${name}.sql`))) continue;
+    if (!file && (changesOneOf(explained, known, key) || removed.has(entityOf(key) ?? ""))) continue;
     if (!file) {
       problems.push(
         `${row.name} ran on this database but is not in migrations/: this folder is older than the database (eject again from the release the app was deployed with, or a newer one)`,

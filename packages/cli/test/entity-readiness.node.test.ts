@@ -212,16 +212,44 @@ describe("the hand-over after a field change in Studio (story 14.15)", () => {
 
   test("the check before `npm run deploy` of a created app reads src/entities.json: due before the hand-over, done after it", async () => {
     const { wranglerHandOverCheck } = (await import(new URL("../../create/template/scripts/deploy.mjs", import.meta.url).href)) as {
-      wranglerHandOverCheck: (root: string, wrangler: unknown) => (target: Record<string, string>) => Promise<string | undefined>;
+      wranglerHandOverCheck: (root: string, wrangler: unknown, log: (line: string) => void) => (target: Record<string, string>) => Promise<string | undefined>;
     };
     const db = studioDatabase(before);
     for (const m of [ADD_STATUS, MADE]) deploy(db, m);
     const wrangler = async (args: string[]) => ({ status: 0, out: "", stdout: JSON.stringify(await execute(db)(args.at(-1)!)) });
+    const noted: string[] = [];
     const check = () =>
-      wranglerHandOverCheck(folder(), wrangler)({ database: "app", env: "staging", migrationsDir: "migrations", table: WRANGLER_MIGRATIONS_TABLE });
+      wranglerHandOverCheck(folder(), wrangler, (line) => noted.push(line))({
+        database: "app",
+        env: "staging",
+        migrationsDir: "migrations",
+        table: WRANGLER_MIGRATIONS_TABLE,
+      });
     expect(await check()).toContain("the hand-over is due");
     expect(await adopt(db)).toMatchObject({ ok: true });
     expect(await check()).toBeUndefined();
+    expect(noted).toEqual([expect.stringContaining("the table ent_notes belongs to no entity of this folder")]);
+  });
+
+  test("a removed entity does not explain a change of one that is there and whose name begins with its own", async () => {
+    const ARCHIVE: Entity = { ...projects, name: "notes_archive" };
+    const LIVE = { name: "0030_entity__notes_archive.sql", sql: entityDdl(ARCHIVE) };
+    const LOST = { name: "9002_drop_column__notes_archive_status.sql", sql: 'ALTER TABLE "ent_notes_archive" DROP COLUMN "status";' };
+    for (const history of [
+      [LIVE, MADE, LOST],
+      [LIVE, MADE],
+    ]) {
+      const db = studioDatabase(projects);
+      for (const m of history) deploy(db, m);
+      const result = await adoptDatabase({
+        execute: execute(db),
+        files: [...fileList(), { name: LIVE.name, sha256: sha256(LIVE.sql) }],
+        entities: [...parsed.entities, ARCHIVE],
+        log: () => {},
+      });
+      expect(result.ok).toBe(!history.includes(LOST));
+      expect(result.plan.problems).toEqual(history.includes(LOST) ? [expect.stringContaining(LOST.name)] : []);
+    }
   });
 
   test("the last entity removed: a folder without entities is handed its database too", async () => {

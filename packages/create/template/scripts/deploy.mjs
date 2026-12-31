@@ -256,9 +256,9 @@ function appWrangler(root) {
 
 /**
  * The hand-over check on the env's database, with this app's adopt-database library (reads only): why a hand-over is
- * still due, or undefined.
+ * still due, or undefined. What it notes besides (a table no entity of this app has) goes to `log`.
  */
-export function wranglerHandOverCheck(root, wrangler) {
+export function wranglerHandOverCheck(root, wrangler, log) {
   return async ({ database, env, migrationsDir, table }) => {
     const library = join(root, "scripts", "adopt-database.lib.mjs");
     if (!existsSync(library)) return "scripts/adopt-database.lib.mjs is missing, so the hand-over cannot be checked";
@@ -278,7 +278,9 @@ export function wranglerHandOverCheck(root, wrangler) {
       check: true,
       log: (line) => lines.push(line),
     });
-    return result.ok ? undefined : lines.join("\n");
+    if (!result.ok) return lines.join("\n");
+    for (const line of lines) if (line.startsWith("note:")) log(line);
+    return undefined;
   };
 }
 
@@ -300,7 +302,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       wrangler,
       randomHex: (bytes) => randomBytes(bytes).toString("hex"),
       log: (line) => console.log(`deploy: ${line}`),
-      handOverCheck: wranglerHandOverCheck(root, wrangler),
+      handOverCheck: wranglerHandOverCheck(root, wrangler, (line) => console.log(`deploy: ${line}`)),
     })
       .then((done) => console.log(`deploy: done, env ${done.env}${done.url ? `: ${done.url}` : ""}`))
       .catch((error) => {
