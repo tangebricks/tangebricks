@@ -1,5 +1,22 @@
 # Changelog
 
+## 3.0.0 — an invite's token is for people at or above its role (story 14.46)
+
+### Breaking
+
+- `GET /workspaces/:id/invites` gives `token: null` for an invite above the caller's own role: an admin still sees that an
+  `owner` invite is open, with its role, email and dates, and no longer gets its token. Owners get every token as before, and
+  admins get those of `admin` and `member` invites. No permission or custom role changes this.
+  - What to change: where your app shows an invite link or a revoke button from this list, expect `token` to be `null`. Leave
+    the link out then, and revoke with the entry's `id`.
+  - Invites that are open when you upgrade stay valid, for everybody who has their token. An owner can look through the list,
+    revoke an `owner` invite that should only be known to owners, and make a new one.
+
+### Added
+
+- `id` on each invite in that list. `DELETE /workspaces/:id/invites/<id>` revokes the invite and answers
+  `{ revoked: true, id }`. Revoking with the token works as before. The `id` cannot be used to join. No migration.
+
 ## 2.2.0 — a workspace can require two-factor sign-in (story 14.8)
 
 ### Added

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "checkout-gateway",
-  "version": "1.2.2",
+  "version": "2.0.0",
   "trust": "first-party",
   "provides": [
     "checkout-engine"
@@ -108,6 +108,42 @@
       }
     ]
   },
+  "permissions": [
+    {
+      "id": "sessions.create",
+      "description": "Start a payment",
+      "defaultRoles": [
+        "owner",
+        "admin",
+        "member"
+      ]
+    },
+    {
+      "id": "sessions.read",
+      "description": "Read every checkout session of the workspace",
+      "defaultRoles": [
+        "owner",
+        "admin"
+      ]
+    },
+    {
+      "id": "invoices.read",
+      "description": "Read the workspace's invoices",
+      "defaultRoles": [
+        "owner",
+        "admin"
+      ]
+    }
+  ],
+  "permissionExempt": [
+    {
+      "method": "POST",
+      "path": "/checkout/webhook",
+      "reason": "payment provider webhook: no caller and no workspace; authenticated by the provider's signature over the raw body (verifyWebhook)",
+      "guard": "verifyWebhook",
+      "kind": "webhook"
+    }
+  ],
   "worker": {
     "package": "@tangebricks/checkout-gateway",
     "routes": [

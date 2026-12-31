@@ -210,10 +210,11 @@ describe("compose", () => {
     // Story 14.7: multi-workspace 2.1.0 (a version bump) changes the same two files, so both hashes move.
     // Story 14.8: multi-workspace 2.2.0 (its migration 0003, which moves the later ones up by one) moves both again.
     // Story 15.11: openapi.json describes answers, errors, placeholders and the workspace header, so both hashes move.
-    expect(await computeBuildHash(files)).toBe("680ce68bb8d9b2100aee920c39523c20485447ceba1d65aa41dcfda5bbc09cfb");
+    // Story 14.46: multi-workspace 3.0.0 (a version bump only, no migration) changes project.json and the entry, so both hashes move.
+    expect(await computeBuildHash(files)).toBe("e9475aeff3654903dbcf3e88aba4207486a83c0f9979ec458734a8225af8fe22");
     const two = assemble(TWO_BRICK_BLUEPRINT, catalog);
     if (!two.ok) throw new Error(two.errors.join("; "));
-    expect(await computeBuildHash(two.files)).toBe("e5ddb263334616bec8cb699e54befa2df31b412ed2d2cd2f53d27888a993f568");
+    expect(await computeBuildHash(two.files)).toBe("19ac5704993a25c6b8b6b35bb37e81cc030fe76fa66586ad5d1fcc032bb4fcdd");
   });
 
   test.each([
