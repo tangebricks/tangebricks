@@ -197,7 +197,13 @@ describe("Deploy plan sheet (story 11.3)", () => {
 
     route("POST", "/api/projects/acme/environments/preview/plan", planBody({ ...same, accountChanged: true }));
     renderSheet();
-    expect((await screen.findByTestId("deploy-plan-account-changed")).textContent).toContain("Preview is connected to another Cloudflare account now");
+    const changed = await screen.findByTestId("deploy-plan-account-changed");
+    expect(changed.textContent).toContain("Preview is connected to another Cloudflare account now");
+    expect(changed.textContent).not.toContain("couldn't read");
+    cleanup();
+    route("POST", "/api/projects/acme/environments/preview/plan", planBody({ ...same, accountChanged: true, databaseNotRead: true }));
+    renderSheet();
+    expect((await screen.findByTestId("deploy-plan-account-changed")).textContent).toContain("couldn't read this account's database");
     expect(screen.queryByTestId("deploy-plan-noop")).toBeNull();
     await waitFor(() => expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(false));
     cleanup();

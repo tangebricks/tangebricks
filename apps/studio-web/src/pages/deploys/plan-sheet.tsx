@@ -702,6 +702,7 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
                 <div data-testid="deploy-plan-account-changed">
                   <Callout variant="warn" title={PLAN_SHEET_COPY.accountChanged(env)}>
                     {PLAN_SHEET_COPY.accountChangedBody}
+                    {data.databaseNotRead ? ` ${PLAN_SHEET_COPY.databaseNotRead}` : null}
                   </Callout>
                 </div>
               ) : data.action === "noop" ? (

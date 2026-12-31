@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "oauth-server",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "trust": "first-party",
   "provides": [
     "oauth2-server"
@@ -62,7 +62,13 @@
       "oauth_clients": {
         "subject": "workspace",
         "erase": "delete",
-        "export": true
+        "export": true,
+        "exportOmit": [
+          {
+            "column": "client_secret_hash",
+            "reason": "The value the app checks the secret of the client with. The secret itself is not kept"
+          }
+        ]
       },
       "oauth_auth_codes": {
         "subject": "workspace",

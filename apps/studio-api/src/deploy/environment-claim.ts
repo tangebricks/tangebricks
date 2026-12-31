@@ -207,7 +207,7 @@ function outdated(envName: string): StudioDeployRefusal {
   );
 }
 
-const isOfAnother = (state: PersistedDeployedState, accountId: string) => state.accountId !== undefined && state.accountId !== accountId;
+export const isOfAnother = (state: PersistedDeployedState, accountId: string) => state.accountId !== undefined && state.accountId !== accountId;
 
 function takenOver(envName: string): StudioDeployRefusal {
   return new StudioDeployRefusal(
@@ -304,6 +304,7 @@ const readMark = (db: D1Like, environment: Environment) =>
 /**
  * For a rollback's review: `state` with the migrations the database itself has, after a deploy that did not end well and may
  * have run some, and when the state is of another account. Null when they can't be read. `sql` is the text of the ones known otherwise.
+ * A text counts only when it is what the database says ran: the same name can stand for other SQL in another account.
  */
 export async function withLiveMigrations(
   db: D1Like,
@@ -315,15 +316,12 @@ export async function withLiveMigrations(
   if (!isOfAnother(state, environment.target.accountId) && !(await readMark(db, environment))?.changed_since) return state;
   const live = await read();
   if (!live) return null;
-  // That deploy recorded nothing, but it noted its field changes, and the build it shipped has the text of its bricks' migrations.
-  const ofBuilds: Record<string, string> = {};
+  // That deploy recorded nothing, but it noted its field changes and custom migrations, and the build it shipped has the text of its bricks' migrations.
+  const ran: Record<string, string> = {};
   for (const { name, sha256 } of live) {
-    if (sql?.[name] !== undefined || state.appliedMigrationSql?.[name] !== undefined || name.includes('"')) continue;
-    const tried = state.fieldChangesTried?.[name];
-    if (tried !== undefined && (await sha256Hex(tried)) === sha256) {
-      ofBuilds[name] = tried;
-      continue;
-    }
+    for (const text of [state.appliedMigrationSql?.[name], sql?.[name], state.fieldChangesTried?.[name]])
+      if (text !== undefined && (await sha256Hex(text)) === sha256) ran[name] = text;
+    if (ran[name] !== undefined || name.includes('"')) continue;
     const at = `$."migrations/${name}"`;
     const row = await db
       .prepare(
@@ -331,13 +329,9 @@ export async function withLiveMigrations(
       )
       .bind(at, environment.projectId, at)
       .first<{ text: string }>();
-    if (row && (await sha256Hex(row.text)) === sha256) ofBuilds[name] = row.text;
+    if (row && (await sha256Hex(row.text)) === sha256) ran[name] = row.text;
   }
-  return withMigrations(
-    state,
-    live.map((m) => m.name),
-    { ...ofBuilds, ...sql },
-  );
+  return { ...state, appliedMigrations: live.map((m) => m.name), appliedMigrationSql: ran };
 }
 
 export function withMigrations(state: PersistedDeployedState, names: string[], sql: Record<string, string> | undefined): PersistedDeployedState {

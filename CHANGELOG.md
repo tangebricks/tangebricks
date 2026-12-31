@@ -94,6 +94,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - After a failed deploy that added a field, a rollback of the code alone works again: the older code runs with the new column.
   - An environment that was connected to another account can be deployed there without a new change, and its plan says why.
   - A deploy that only runs migrations also checks that the app answers.
+  - A rollback of the code alone also works after a deploy that added a date, long text, relation or money field: the older code
+    never writes the new column. Any other column with a `CHECK` still needs the data restore or a fix deployed forward.
+  - After a failed deploy with a custom migration, a rollback judges that migration by its SQL, as it does after a deploy that
+    passed. One that only adds no longer stands in the way.
+  - The plan of an environment that was connected to another account lists the database changes that will run there. Studio reads
+    that account's database for it and changes nothing; when it can't, the plan says so and lists them all. A custom migration
+    that ran in the account before is not part of a new deploy: add it again if the new database needs it.
 - **A saved key belongs to one step of one workflow.** When another workflow gets a step with the same id, the first step keeps
   its key and the new one asks for its own; until now neither used it. Keys that are bound today go on working as they are.
   `bind_secret_ref` and `unbind_secret_ref` take an optional `workflowId`, which says whose key is meant when two workflows have
@@ -162,6 +169,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Studio: the names of Cloudflare accounts are for owners and admins,** and so are a token's last characters. An account's name
   is often its owner's email address. Builders, viewers and agents now see `Account` and the first characters of the account's id, in
   the lists of accounts and environments, in the plan of a deploy, in a drift check, and in the approvals list.
+  So do the answers and error messages of a deploy, a promotion, a rollback and a move from the sandbox.
   The connect events leave both out, as the activity log does. Connecting, checking and choosing an account work as before.
 - **An idempotency key answers only the caller who used it.** In credit-wallet (`/wallet/deduct`, `/wallet/charge`,
   `/wallet/transfer`) and marketplace-splits (`/marketplace/splits`, `/marketplace/payouts`) a retry by the same person is answered
@@ -171,6 +179,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   step of an API first uses the connection, the app notes the API's address. If the app later calls that API at another address, the
   step fails with `CONNECTION_ADDRESS_CHANGED` and nothing is sent, until the workspace connects again. Existing connections keep working:
   the first use after the update notes the address the app has then. This matters for apps that give the brick a provider of their own.
+- **A privacy export leaves out what a brick keeps encrypted or as a hash:** the keys of connections (integration-connections,
+  webhook-gateway) and channels (omnichannel-outbound), and the hashes of API keys (public-api-keys), codes, SCIM tokens
+  (identity-federation) and client secrets (oauth-server 1.0.1). The rows are still in it, and it names each column with the reason. An app gets this with `upgrade`, which
+  rewrites `src/privacy.generated.ts`.
 - **Studio reads at most 1 MiB of a request before it knows who sends it.** The rest, up to 32 MiB, is read for a known sign-in or
   agent token; otherwise the answer is 401. Imports work as before.
 - **Studio no longer lists an issue that is none** for a project with a brick that leaves a column out of its privacy export

@@ -211,7 +211,17 @@
       "msg_channels": {
         "subject": "workspace",
         "erase": "delete",
-        "export": true
+        "export": true,
+        "exportOmit": [
+          {
+            "column": "credentials_ciphertext",
+            "reason": "The key of the channel, encrypted: only the app can open it"
+          },
+          {
+            "column": "verify_code_hash",
+            "reason": "A check value of a code that was sent, of no use to its reader"
+          }
+        ]
       },
       "msg_dispatches": {
         "subject": "workspace",

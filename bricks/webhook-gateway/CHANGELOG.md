@@ -2,6 +2,11 @@
 
 ## 1.0.2 — hono 4.13.28
 
+### Changed
+
+- A privacy export lists `px_connections` without `ciphertext_b64` and `iv_b64`, the encrypted key, and says so under
+  `$omitted_columns` with the reason. An erasure still deletes the whole row.
+
 ### Security
 
 - hono 4.13.28 (from 4.13.20), with Hono's security fixes up to that version (AWS Lambda adapters, `app.mount()`,

@@ -5,6 +5,7 @@ import { OWNER_DELETED, isOwnerDeleted } from "./stored-data.ts";
 import { HTTPException } from "hono/http-exception";
 import type { D1Like } from "@tangebricks/sdk";
 import { keepCallerApprovalSpent } from "./approval-gate.ts";
+import { accountAsSeen } from "./audit-details.ts";
 import { recordStudioAuditLog } from "./auth.ts";
 import { RECORDED_STATE, SAME_ENVIRONMENT, recordedStateBinds, sameEnvironment } from "./deploy/deployed-state-writes.ts";
 import type { EnvironmentRead } from "./deploy/deployed-state-writes.ts";
@@ -55,6 +56,7 @@ export async function saveRevert(
   state: object,
   made: MadeInCloudflare,
   claim: EnvironmentClaim,
+  privateDetails: boolean,
 ): Promise<{ sentence?: string; details?: Record<string, unknown> }> {
   const saved = await db
     .batch([
@@ -76,7 +78,7 @@ export async function saveRevert(
       },
     );
   if (saved) return {};
-  const { accountId, accountName } = madeIn(environment, made);
+  const { accountId, accountName } = accountAsSeen(madeIn(environment, made), privateDetails);
   const held = saved === null || (await db.prepare(`SELECT 1 AS hit WHERE ${CLAIM_IS_OURS}`).bind(...claim.ours()).first().catch(() => true)); // prettier-ignore
   const ending = "; look at it again first.";
   const why =
@@ -123,6 +125,8 @@ interface Recorded {
   data?: DataRestoreDone;
   /** Story 14.45: only the deploy that still holds the environment records its result, and the same write ends its claim. */
   claim: EnvironmentClaim;
+  /** Whether the caller sees the name of the account (seesPrivateDetails). The log keeps it, and shows it to the same people. */
+  privateDetails: boolean;
 }
 
 /**
@@ -209,6 +213,7 @@ export async function recordOnEnvironment(db: D1Like, p: Recorded): Promise<void
         }
       : {}),
   };
+  const seen = accountAsSeen(made, p.privateDetails);
   const now = await db
     .prepare(`SELECT account_id FROM project_environments WHERE project_id = ? AND env_name = ? AND org_id = ? AND ${ENVIRONMENT_OF_PROJECT_ORG}`)
     .bind(project, envName, orgId)
@@ -229,9 +234,9 @@ export async function recordOnEnvironment(db: D1Like, p: Recorded): Promise<void
   const queues = made.queues ? `, ${made.queues.length === 1 ? "queue" : "queues"} ${made.queues.join(", ")}` : "";
   const error = {
     code: failed ? "DEPLOYMENT_SAVE_FAILED" : takenOver ? takenOver.code : now ? "DEPLOYMENT_ACCOUNT_CHANGED" : "DEPLOYMENT_NOT_RECORDED",
-    message: `The app was changed in the Cloudflare account ${made.accountName} (${made.accountId}). ${why} What is there: the app ${made.workerUrl}, Worker ${made.worker}, database ${made.database}${queues}.${dataSentence(data)} Deploy id: ${deployId}.`,
+    message: `The app was changed in the Cloudflare account ${seen.accountName} (${made.accountId}). ${why} What is there: the app ${made.workerUrl}, Worker ${made.worker}, database ${made.database}${queues}.${dataSentence(data)} Deploy id: ${deployId}.`,
     deployId,
-    ...made,
+    ...seen,
   };
   await recordStudioAuditLog(db, {
     orgId,
