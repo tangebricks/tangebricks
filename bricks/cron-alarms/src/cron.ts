@@ -175,6 +175,10 @@ function workflowInstanceId(scheduleId: string, slotIso: string): string {
   return `${scheduleId}-${slotIso.replace(/[^0-9TZ]/g, "")}`;
 }
 
+/** What a slot's history row says until its outcome is written. */
+const NO_OUTCOME =
+  "NO_OUTCOME: this run started and has not reported how it went. If this stays, it was cut off: the target may or may not have been called, and it is not called again for this time.";
+
 export class CronService {
   /** URL targets are tenant-supplied, so every call goes through the public-URL guard (no internal addresses). */
   private readonly customFetch: PublicUrlFetcher;
@@ -427,11 +431,55 @@ export class CronService {
   }
 
   /**
-   * Invokes schedule target (Workflow instance or HTTP URL) and writes history record.
+   * Takes a slot for this run: moves the schedule on to `advanceTo` and writes the slot's history row, both or neither. Null
+   * when another run took it. The row comes before the call, so a run that is cut off in between leaves it as `NO_OUTCOME`.
    */
-  private async invokeTargetAndRecord(sched: DueRow, slotIso: string, nowIso: string): Promise<HistoryRecord> {
+  private async claimSlot(
+    sched: DueRow,
+    slotIso: string,
+    advanceTo: Date,
+    nowIso: string,
+    row: Pick<HistoryRecord, "status" | "response_summary"> = { status: "failure", response_summary: NO_OUTCOME },
+  ): Promise<HistoryRecord | null> {
+    const next = advanceTo.toISOString();
+    const record: HistoryRecord = {
+      id: `crh_${crypto.randomUUID().replace(/-/g, "")}`,
+      schedule_id: sched.id,
+      workspace_id: sched.workspace_id,
+      scheduled_time: slotIso,
+      actual_start_time: nowIso,
+      duration_ms: 0,
+      ...row,
+    };
+    const [claimed] = await this.db.batch([
+      this.db
+        .prepare("UPDATE cron_schedules SET next_run_at = ?, last_run_at = ? WHERE id = ? AND workspace_id = ? AND next_run_at = ? AND active = 1")
+        .bind(next, nowIso, sched.id, sched.workspace_id, slotIso),
+      this.db
+        .prepare(
+          `INSERT INTO cron_history (id, schedule_id, workspace_id, scheduled_time, actual_start_time, duration_ms, status, response_summary)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() > 0`,
+        )
+        .bind(record.id, sched.id, sched.workspace_id, slotIso, nowIso, 0, record.status, record.response_summary),
+    ]);
+    if ((claimed?.meta?.changes ?? 0) === 0) return null;
+    try {
+      await this.db
+        .prepare("UPDATE px_schedules SET next_run_at = ?, last_run_at = ? WHERE id = ? AND workspace_id = ?")
+        .bind(next, nowIso, sched.id, sched.workspace_id)
+        .run();
+    } catch {
+      // Standalone unit tests may run without px_schedules.
+    }
+    return record;
+  }
+
+  /**
+   * Invokes schedule target (Workflow instance or HTTP URL) and writes the outcome into the claimed slot's history row.
+   */
+  private async invokeTargetAndRecord(sched: DueRow, claimed: HistoryRecord): Promise<HistoryRecord> {
     const startTime = Date.now();
-    const histId = `crh_${crypto.randomUUID().replace(/-/g, "")}`;
+    const slotIso = claimed.scheduled_time;
     const dedupeId = `cron:${sched.id}:${slotIso}`;
     let outcomeStatus: "success" | "failure" = "success";
     let summary: string | null = null;
@@ -508,30 +556,17 @@ export class CronService {
     }
 
     const dur = Math.max(0, Date.now() - startTime);
-    const histRecord: HistoryRecord = {
-      id: histId,
-      schedule_id: sched.id,
-      workspace_id: sched.workspace_id,
-      scheduled_time: slotIso,
-      actual_start_time: nowIso,
-      duration_ms: dur,
-      status: outcomeStatus,
-      response_summary: summary,
-    };
+    await systemScope(this.db, "platform cron runner across all workspaces")
+      .raw("UPDATE cron_history SET duration_ms = ?, status = ?, response_summary = ? WHERE id = ? AND workspace_id = ?", [
+        dur,
+        outcomeStatus,
+        summary,
+        claimed.id,
+        sched.workspace_id,
+      ])
+      .run();
 
-    const sys = systemScope(this.db, "platform cron runner across all workspaces");
-    await sys.insert("cron_history", {
-      id: histId,
-      schedule_id: sched.id,
-      workspace_id: sched.workspace_id,
-      scheduled_time: slotIso,
-      actual_start_time: nowIso,
-      duration_ms: dur,
-      status: outcomeStatus,
-      response_summary: summary,
-    });
-
-    return histRecord;
+    return { ...claimed, duration_ms: dur, status: outcomeStatus, response_summary: summary };
   }
 
   /** Moves a schedule to `next` and runs nothing. One that has no next slot (31 February) is switched off. */
@@ -611,54 +646,11 @@ export class CronService {
 
       if (policy === "skip" && isMissed) {
         // Policy 'skip': skip overdue slots, advance to future next_run_at, record 'missed' history
-        const nextFutureRun = computeNextRun(sched.cron_expression, now);
-        const claimRes = (
-          await sys
-            .raw(
-              `UPDATE cron_schedules
-            SET next_run_at = ?, last_run_at = ?
-            WHERE id = ? AND next_run_at = ? AND active = 1
-            RETURNING id`,
-              [nextFutureRun.toISOString(), nowIso, sched.id, sched.next_run_at],
-            )
-            .all<{ id: string }>()
-        ).results;
-
-        if (!claimRes || claimRes.length === 0) {
-          continue; // Claimed concurrently by another invocation
-        }
-
-        try {
-          await this.db
-            .prepare("UPDATE px_schedules SET next_run_at = ?, last_run_at = ? WHERE id = ?")
-            .bind(nextFutureRun.toISOString(), nowIso, sched.id)
-            .run();
-        } catch {}
-
-        const histId = `crh_${crypto.randomUUID().replace(/-/g, "")}`;
-        const missedRecord: HistoryRecord = {
-          id: histId,
-          schedule_id: sched.id,
-          workspace_id: sched.workspace_id,
-          scheduled_time: sched.next_run_at,
-          actual_start_time: nowIso,
-          duration_ms: 0,
+        const missed = await this.claimSlot(sched, sched.next_run_at, computeNextRun(sched.cron_expression, now), nowIso, {
           status: "missed",
           response_summary: "Missed run skipped per catchUp policy",
-        };
-
-        await sys.insert("cron_history", {
-          id: histId,
-          schedule_id: sched.id,
-          workspace_id: sched.workspace_id,
-          scheduled_time: sched.next_run_at,
-          actual_start_time: nowIso,
-          duration_ms: 0,
-          status: "missed",
-          response_summary: missedRecord.response_summary,
         });
-
-        history.push(missedRecord);
+        if (missed) history.push(missed);
         continue;
       }
 
@@ -672,31 +664,9 @@ export class CronService {
           const nextSlot = computeNextRun(sched.cron_expression, currentSlot);
           const advanceTo = isLastRun && nextSlot.getTime() <= now.getTime() ? computeNextRun(sched.cron_expression, now) : nextSlot;
 
-          const claimRes = (
-            await sys
-              .raw(
-                `UPDATE cron_schedules
-              SET next_run_at = ?, last_run_at = ?
-              WHERE id = ? AND next_run_at = ? AND active = 1
-              RETURNING id`,
-                [advanceTo.toISOString(), nowIso, sched.id, currentSlot.toISOString()],
-              )
-              .all<{ id: string }>()
-          ).results;
-
-          if (!claimRes || claimRes.length === 0) {
-            break; // Another worker claimed this slot
-          }
-
-          try {
-            await this.db
-              .prepare("UPDATE px_schedules SET next_run_at = ?, last_run_at = ? WHERE id = ?")
-              .bind(advanceTo.toISOString(), nowIso, sched.id)
-              .run();
-          } catch {}
-
-          const record = await this.invokeTargetAndRecord(sched, currentSlot.toISOString(), nowIso);
-          history.push(record);
+          const claimed = await this.claimSlot(sched, currentSlot.toISOString(), advanceTo, nowIso);
+          if (!claimed) break; // Another worker claimed this slot
+          history.push(await this.invokeTargetAndRecord(sched, claimed));
 
           runCount++;
           currentSlot = advanceTo;
@@ -706,29 +676,8 @@ export class CronService {
       }
 
       // Default policy 'once': advance next_run_at to future, invoke exactly once
-      const nextRun = computeNextRun(sched.cron_expression, now);
-      const claimRes = (
-        await sys
-          .raw(
-            `UPDATE cron_schedules
-          SET next_run_at = ?, last_run_at = ?
-          WHERE id = ? AND next_run_at = ? AND active = 1
-          RETURNING id`,
-            [nextRun.toISOString(), nowIso, sched.id, sched.next_run_at],
-          )
-          .all<{ id: string }>()
-      ).results;
-
-      if (!claimRes || claimRes.length === 0) {
-        continue; // Claimed concurrently by another invocation
-      }
-
-      try {
-        await this.db.prepare("UPDATE px_schedules SET next_run_at = ?, last_run_at = ? WHERE id = ?").bind(nextRun.toISOString(), nowIso, sched.id).run();
-      } catch {}
-
-      const record = await this.invokeTargetAndRecord(sched, sched.next_run_at, nowIso);
-      history.push(record);
+      const claimed = await this.claimSlot(sched, sched.next_run_at, computeNextRun(sched.cron_expression, now), nowIso);
+      if (claimed) history.push(await this.invokeTargetAndRecord(sched, claimed));
     }
 
     return history;
