@@ -61,7 +61,8 @@ About a wider rule:
 - Its default, and the indexes, triggers and views that read it, are kept. A trigger does not run for the copy.
 - Every row is written once, so a large table takes a while. D1 stops a statement that runs too long; then nothing is changed.
 - A column stays as it is when a custom migration gave it a `CHECK` or a constraint of its own, when another column's `CHECK`
-  reads it, or when the table has no room for one more column (D1 allows 100). The plan says so; write a migration of your own.
+  reads it, when a trigger uses `SELECT *` or an `INSERT` without column names on the table, or when the table has no room for one more
+  column (D1 allows 100). The plan says so; write a migration of your own.
 
 A Preview sandbox gets new fields and wider rules too, and keeps the columns of removed fields. The CLI's `add-entity` only adds
 tables; see [add-a-table.md](add-a-table.md).

@@ -63,7 +63,10 @@ function accepted(check: string, column: string): Accepts {
 
 /** The rule in a column's definition, `"name" TYPE ...`. */
 export function columnRule(definition: string): ColumnRule {
-  const head = /^("[^"]+"|`[^`]+`|\[[^\]]+\]|\w+)\s*((?!NOT\b|DEFAULT\b|CHECK\b)[A-Za-z]\w*)?/i.exec(definition.trim());
+  const head =
+    /^("[^"]+"|`[^`]+`|\[[^\]]+\]|\w+)\s*((?!(?:NOT|DEFAULT|CHECK|UNIQUE|PRIMARY|REFERENCES|COLLATE|GENERATED|AS|CONSTRAINT|NULL)\b)[A-Za-z]\w*)?/i.exec(
+      definition.trim(),
+    );
   const column = cleanSqlIdentifier(head?.[1] ?? "");
   const rule: ColumnRule = { type: head?.[2] ?? "", notNull: false, accepts: { kind: "any" } };
   let rest = definition
@@ -165,11 +168,23 @@ export interface SetAside {
 }
 
 const lines = (comment: string, statements: string[]) => [`-- ${comment}`, ...statements.map((s) => `${s};`)].join("\n");
+const inOrder = (aside: readonly SetAside[], ...kinds: string[]) =>
+  kinds.flatMap((kind) => aside.filter((o) => o.kind === kind).sort((a, b) => (a.name < b.name ? -1 : 1)));
+/** A view takes its own triggers with it, so those go before it and come back after it. */
 const around = (aside: readonly SetAside[], statements: string[]) => [
-  ...aside.filter((o) => !o.lost).map((o) => `DROP ${o.kind} "${o.name}"`),
+  ...inOrder(aside, "TRIGGER", "INDEX", "VIEW")
+    .filter((o) => !o.lost)
+    .map((o) => `DROP ${o.kind} "${o.name}"`),
   ...statements,
-  ...aside.map((o) => o.sql),
+  ...inOrder(aside, "VIEW", "INDEX", "TRIGGER").map((o) => o.sql),
 ];
+
+/** Brings back what a try that stopped at its very end had set aside. */
+export const restoreSql = (table: string, field: string, lost: readonly SetAside[]): string =>
+  lines(
+    `The last deploy stopped while "${field}" of "${table.replace(/^ent_/, "")}" was changed. What it had set aside comes back. Nothing is deleted.`,
+    around(lost, []),
+  );
 
 /**
  * Gives a field's columns their wider rules. The amount of money comes before its currency, whose CHECK reads it: that is why
@@ -232,5 +247,9 @@ export function onlyWidens(name: string, statements: readonly string[]): boolean
     else if (create) back.push(cleanSqlIdentifier(create[1]!).toLowerCase());
     else return false;
   }
+  // The values were copied before their column went; without a new column, the one that has them only gets its name.
+  const at = (pattern: RegExp) => statements.findIndex((s) => pattern.test(s));
+  const [added, copied, dropped] = [at(/ ADD COLUMN /), at(/^UPDATE /), at(/ DROP COLUMN "(?!_new_)/)];
+  if (added !== -1 && (copied < added || dropped < copied)) return false;
   return JSON.stringify(gone.sort()) === JSON.stringify(back.sort()) && statements.some((s) => / RENAME COLUMN /.test(s));
 }

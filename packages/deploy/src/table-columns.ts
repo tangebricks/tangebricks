@@ -14,12 +14,16 @@ export interface TableColumn {
 export type Columns = Map<string, TableColumn> & { constraints?: string[] };
 /** An index, trigger or view, with the table it belongs to (a view: none). */
 interface TableObject {
+  name: string;
   kind: "INDEX" | "TRIGGER" | "VIEW";
   table: string;
   sql: string;
 }
 /** Per table its columns, all in lower case (SQLite compares names without case). No columns: the table's SQL can't be read. */
-export type TableColumns = Map<string, Columns> & { objects?: Map<string, TableObject> };
+export type TableColumns = Map<string, Columns> & {
+  /** By kind and name: a trigger may have the name of a table or an index. */
+  objects?: Map<string, TableObject>;
+};
 
 const NAME = String.raw`(?:main\.)?("[^"]+"|\`[^\`]+\`|\[[^\]]+\]|\w+)`;
 const CREATE = new RegExp(String.raw`^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+(IF\s+NOT\s+EXISTS\s+)?${NAME}\s*\(([\s\S]*)\)[\w\s,]*$`, "i");
@@ -27,7 +31,7 @@ const CREATE = new RegExp(String.raw`^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+
 const CREATE_OTHER = new RegExp(String.raw`^CREATE\s+(?:TEMP\s+|TEMPORARY\s+|VIRTUAL\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?${NAME}`, "i");
 /** The kind (with UNIQUE), the name, the text from the name on. */
 const CREATE_OBJECT = new RegExp(String.raw`^CREATE\s+(UNIQUE\s+INDEX|INDEX|TRIGGER|VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?(${NAME}[\s\S]*)$`, "i");
-const DROP_OBJECT = new RegExp(String.raw`^DROP\s+(?:INDEX|TRIGGER|VIEW)\s+(?:IF\s+EXISTS\s+)?${NAME}\s*$`, "i");
+const DROP_OBJECT = new RegExp(String.raw`^DROP\s+(INDEX|TRIGGER|VIEW)\s+(?:IF\s+EXISTS\s+)?${NAME}\s*$`, "i");
 const ON_TABLE = new RegExp(String.raw`\sON\s+${NAME}`, "i");
 const DROP_TABLE = new RegExp(String.raw`^DROP\s+TABLE\s+(IF\s+EXISTS\s+)?${NAME}\s*$`, "i");
 const ALTER = new RegExp(String.raw`^ALTER\s+TABLE\s+${NAME}\s+([\s\S]+)$`, "i");
@@ -104,14 +108,20 @@ function runOnObjects(tables: TableColumns, statement: string): boolean {
   const create = statement.match(CREATE_OBJECT);
   const drop = create ? null : statement.match(DROP_OBJECT);
   const objects = (tables.objects ??= new Map());
-  if (drop) objects.delete(plain(drop[1]!));
+  if (drop) {
+    const [kind, name] = [drop[1]!.toUpperCase(), plain(drop[2]!)];
+    // A view takes its INSTEAD OF triggers with it.
+    if (kind === "VIEW") for (const [key, o] of objects) if (o.kind === "TRIGGER" && o.table === name) objects.delete(key);
+    objects.delete(`${kind} ${name}`);
+  }
   if (!create) return drop !== null;
   const unique = /^UNIQUE/i.test(create[1]!);
   const kind = unique ? "INDEX" : (create[1]!.toUpperCase() as TableObject["kind"]);
   const name = plain(create[3]!);
   // As SQLite keeps it: without IF NOT EXISTS, and as it was written from the name on.
-  if (!objects.has(name))
-    objects.set(name, {
+  if (!objects.has(`${kind} ${name}`))
+    objects.set(`${kind} ${name}`, {
+      name,
       kind,
       table: kind === "VIEW" ? "" : plain(create[2]!.match(ON_TABLE)?.[1] ?? ""),
       sql: `CREATE ${unique ? "UNIQUE " : ""}${kind} ${create[2]!}`,
@@ -141,7 +151,7 @@ function runStatement(tables: TableColumns, raw: string): string | null {
   const dropTable = statement.match(DROP_TABLE);
   if (dropTable) {
     const gone = plain(dropTable[2]!);
-    for (const [name, object] of tables.objects ?? []) if (object.table === gone) tables.objects!.delete(name);
+    for (const [key, object] of tables.objects ?? []) if (object.table === gone) tables.objects!.delete(key);
     return tables.delete(gone) || dropTable[1] ? null : `no such table: ${gone}`;
   }
   const alter = statement.match(ALTER);
@@ -200,7 +210,7 @@ export function runOnTables(tables: TableColumns, sql: string): string | null {
   return first;
 }
 
-/** The tables, indexes, triggers and views a database's own CREATE statements describe; a table that can't be read has no columns. */
+/** The tables, indexes, triggers and views a database's own CREATE statements describe, by any key but for a table its name; a table that can't be read has no columns. */
 export function tablesOf(createSql: Readonly<Record<string, string>>): TableColumns {
   const tables: TableColumns = new Map();
   for (const [table, sql] of Object.entries(createSql)) {

@@ -184,8 +184,11 @@ function columnSwaps(statements: readonly string[]): Map<string, Map<string, str
         ? [m[2]!.toUpperCase(), cleanSqlIdentifier(m[3]!), ...(m[4] ? [cleanSqlIdentifier(m[4])] : [])].join(" ")
         : "";
     });
-    for (const text of copy[2]!.split(",")) {
-      const [to = "", from = ""] = text.split("=").map(cleanSqlIdentifier);
+    // A trigger made before the copy could change what was copied.
+    if (statements.slice(0, at).some((s) => /^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\s/i.test(s))) continue;
+    const pairs = copy[2]!.split(",").map((text) => text.split("=").map(cleanSqlIdentifier));
+    for (const [to = "", from = ""] of pairs) {
+      if (pairs.filter(([name]) => name!.toLowerCase() === to.toLowerCase()).length > 1) continue;
       const dropped = changes.indexOf(`DROP ${from}`);
       if (dropped === -1 || changes.indexOf(`RENAME ${to} ${from}`) < dropped || changes.includes(`DROP ${to}`)) continue;
       swaps.set(table, (swaps.get(table) ?? new Map<string, string>()).set(from, to));
@@ -335,7 +338,7 @@ export function lintMigration(name: string, sql: string, priorSchema?: PriorSche
       }
 
       const colTypeMatch = rest.match(/^([A-Za-z0-9_]+(?:\s*\(\s*\d+(?:\s*,\s*\d+)?\s*\))?)/);
-      const colType = colTypeMatch ? colTypeMatch[1]!.trim().toUpperCase() : "TEXT";
+      const colType = colTypeMatch ? colTypeMatch[1]!.trim().toUpperCase() : rest.split(/\s/)[0]!.toUpperCase();
       knownTables[tbl] = {
         ...knownTables[tbl],
         [col]: colType,
@@ -405,14 +408,14 @@ export function lintMigration(name: string, sql: string, priorSchema?: PriorSche
       const takesOver = swapped?.get(affectedColumn);
       const columns = knownTables[affectedTable];
       const types = [columns?.[affectedColumn], takesOver && columns?.[takesOver]] as const;
-      if (takesOver !== undefined && !(types[0] && types[1] && isNarrowerSqlType(types[0], types[1]))) {
+      if (takesOver !== undefined && types[0] && types[0] === types[1]) {
         hasRewrite = true;
         if (columns && types[1]) columns[affectedColumn] = types[1];
         if (columns) delete columns[takesOver];
         continue;
       }
       // Left by a try that stopped before the old column was gone; no field has such a name.
-      if (affectedColumn.startsWith("_new_") && [...(swapped?.values() ?? [])].includes(affectedColumn)) continue;
+      if (/^(?:\d+_)?widen_column__/.test(name) && affectedColumn.startsWith("_new_") && [...(swapped?.values() ?? [])].includes(affectedColumn)) continue;
       findings.push({
         migrationName: name,
         statement: stmt,

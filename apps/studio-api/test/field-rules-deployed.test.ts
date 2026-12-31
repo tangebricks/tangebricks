@@ -8,7 +8,7 @@ import { withDatabase } from "./deploy-database.ts";
 import { studioDb } from "./promotion-harness.ts";
 
 beforeEach(async () => {
-  await studioDb.prepare("DROP VIEW IF EXISTS open_notes").run();
+  for (const view of ["open_notes", "ids", "broken"]) await studioDb.prepare(`DROP VIEW IF EXISTS ${view}`).run();
   vi.restoreAllMocks();
   resetStudioDeployTestState();
 });
@@ -122,6 +122,98 @@ describe("a wider rule of a field", () => {
     expect(
       (await app(entity(title, status("a", "b"), fee(["INR", "USD"])))("POST", "/notes", { status: "b", fee: { amount: 1, currency: "USD" } })).status,
     ).toBe(201);
+  });
+
+  const OBJECTS = [
+    "CREATE UNIQUE INDEX one_title ON ent_notes(title, status)",
+    "CREATE VIEW open_notes AS SELECT id, status FROM ent_notes",
+    "CREATE VIEW ids AS SELECT status AS s FROM open_notes",
+    "CREATE VIEW broken AS SELECT x FROM not_there",
+    // By name it comes after its view, and it has the name of the table.
+    "CREATE TRIGGER ent_notes INSTEAD OF INSERT ON open_notes BEGIN INSERT INTO log VALUES (new.status); END",
+    "CREATE TRIGGER touch AFTER UPDATE ON ent_notes BEGIN UPDATE ent_notes SET updated_at = 'touched' WHERE id = new.id; END",
+  ];
+  const made = async () => {
+    const sql =
+      "SELECT type, name, sql FROM sqlite_master WHERE type <> 'table' AND name IN ('one_title', 'open_notes', 'ids', 'broken', 'ent_notes', 'touch') ORDER BY type, name";
+    return (await studioDb.prepare(sql).all<{ sql: string }>()).results ?? [];
+  };
+  const withObjects = async (name: string, first: object) => {
+    const t = await start(name, first);
+    await studioDb.prepare("CREATE TABLE IF NOT EXISTS log (what TEXT)").run();
+    await t.insert({ id: "1", title: "x", status: "a" });
+    for (const sql of OBJECTS) await studioDb.prepare(sql).run();
+    return t;
+  };
+  /** A first try may be refused because the database is not as recorded; the next one goes. */
+  const shipAgain = async (t: World) => {
+    const first = await t.p.ship("preview");
+    if (first.status === 200) return;
+    expect(first.body.error.code, JSON.stringify(first.body.error)).toBe("DATABASE_NOT_AS_RECORDED");
+    const second = await t.p.ship("preview");
+    expect(second.status, JSON.stringify(second.body?.error)).toBe(200);
+  };
+
+  it("works with views on views, their own triggers and a broken view, and all come back", async () => {
+    const t = await withObjects("wider-views", entity(title, status("a")));
+    const [before, had] = [await rows(), await made()];
+    expect(had).toHaveLength(OBJECTS.length);
+    await t.p.edit({ type: "update_entity", entity: entity(title, status("a", "b")) });
+    await shipAgain(t);
+    expect(widened(t)).toHaveLength(1);
+    expect(await rows()).toEqual(before);
+    expect(await made()).toEqual(had);
+    await t.insert({ title: "y", status: "b" });
+  });
+
+  it("stopped between any two statements, what it had set aside comes back as well", async () => {
+    const { splitStatements } = await import("@tangebricks/sdk");
+    for (let after = 1; ; after++) {
+      for (const view of ["open_notes", "ids", "broken"]) await studioDb.prepare(`DROP VIEW IF EXISTS ${view}`).run();
+      const t = await withObjects(`half-${after}`, entity(title, status("a")));
+      const [before, had] = [await rows(), await made()];
+      await t.p.edit({ type: "update_entity", entity: entity(title, status("a", "b")) });
+      expect((await t.p.ship("preview")).body.error?.code).toBe("DATABASE_NOT_AS_RECORDED");
+      const { d1 } = (await t.p.plan("preview")).body;
+      const [name] = d1.pendingMigrations;
+      const statements = splitStatements(d1.pendingMigrationSql[name]);
+      for (const s of statements.slice(0, after)) await studioDb.prepare(s).run();
+      await t.changeRecord((state) => (state.fieldChangesTried = { [name]: d1.pendingMigrationSql[name] }));
+      for (const db of (t.fake as any).databases.values()) delete db.tableSql;
+      await shipAgain(t);
+      expect(await rows(), `after ${after}`).toEqual(before);
+      expect(await made(), `after ${after}`).toEqual(had);
+      await t.insert({ title: "y", status: "b" });
+      vi.restoreAllMocks();
+      resetStudioDeployTestState();
+      if (after === statements.length) break;
+    }
+  }, 120_000);
+
+  it("a trigger that counts on the order of the columns: the column stays, and the plan says so", async () => {
+    const t = await start("wider-order", entity(title, status("a")));
+    await studioDb.prepare("CREATE TABLE IF NOT EXISTS old_notes AS SELECT * FROM ent_notes").run();
+    await studioDb.prepare("CREATE TRIGGER keep BEFORE DELETE ON ent_notes BEGIN INSERT INTO old_notes SELECT * FROM ent_notes WHERE id = old.id; END").run();
+    await t.p.edit({ type: "update_entity", entity: entity(title, status("a", "b")) });
+    await shipAgain(t);
+    expect(widened(t)).toEqual([]);
+    expect((await t.p.plan("preview")).body.d1.notes).toEqual([expect.stringContaining("may still refuse new values")]);
+  });
+
+  it("a field that is removed after its change stopped half-way takes all its values along, once confirmed", async () => {
+    const t = await start("wider-removed", entity(title, status("a")));
+    await t.insert({ title: "x", status: "a" });
+    for (const s of [`ADD COLUMN "_new_status" TEXT`, `DROP COLUMN "status"`]) await studioDb.prepare(`ALTER TABLE ent_notes ${s}`).run();
+    for (const db of (t.fake as any).databases.values()) delete db.tableSql;
+    await t.p.edit({ type: "update_entity", entity: entity(title) });
+    await shipAgain(t);
+    expect(await t.columns()).toEqual(["title"]);
+  });
+
+  it("a custom migration can't have the name of Studio's own", async () => {
+    const t = await start("wider-name", entity(title));
+    const answer = await t.p.ship("preview", { migrations: [{ name: "9950_widen_column__notes_title.sql", sql: "SELECT 1;" }] });
+    expect(answer.body.error.code).toBe("CUSTOM_MIGRATION_NAME_USED");
   });
 
   it("keeps a column's default", async () => {

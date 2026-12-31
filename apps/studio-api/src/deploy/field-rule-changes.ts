@@ -3,8 +3,9 @@
 // stricter, the database stays as it is, so that no row is lost or stops being usable, and the plan says so.
 import { EntityDefinitionSchema, toSdkEntity } from "@tangebricks/blueprint";
 import { columnDefinitions, fieldColumns, tableName } from "@tangebricks/sdk";
-import { columnRule, finishSql, stricter, temporary, widenSql, widerRule } from "../../../../packages/deploy/src/field-rules.ts";
+import { columnRule, finishSql, restoreSql, stricter, temporary, widenSql, widerRule } from "../../../../packages/deploy/src/field-rules.ts";
 import type { ColumnRule, SetAside } from "../../../../packages/deploy/src/field-rules.ts";
+import { migrationKey } from "../../../../packages/deploy/src/migration-key.ts";
 import { mentions, runOnTables } from "../../../../packages/deploy/src/table-columns.ts";
 import type { Columns, TableColumns } from "../../../../packages/deploy/src/table-columns.ts";
 
@@ -38,11 +39,24 @@ function recordedRules(field: Field | undefined) {
   return incomplete ? null : appRules(field);
 }
 
+/** What a try that stopped half-way set aside and did not bring back. */
+function lostObjects(p: { tables: TableColumns; tried: ReadonlyArray<readonly [string, string]>; entity: string; field: Field }): SetAside[] {
+  const own = new RegExp(`^widen_column__${p.entity}_${p.field.name}(?:\\.\\d+)?\\.sql$`);
+  const made: TableColumns = new Map();
+  for (const [name, sql] of p.tried) if (own.test(migrationKey(name))) runOnTables(made, sql);
+  return [...(made.objects ?? [])].filter(([key]) => !p.tables.objects?.has(key)).map(([, o]) => ({ ...o, lost: true }));
+}
+
+/** Whether a trigger relies on how many columns the table has and in which order: a widened one goes to the end. */
+const countsColumns = (sql: string, table: string) =>
+  mentions(sql, table) &&
+  (/(?:\bSELECT|,)\s*(?:"?\w+"?\.)?\*/i.test(sql) || new RegExp(`\\bINTO\\s+["\`[]?${table}["\`\\]]?\\s+(?:VALUES|SELECT)\\b`, "i").test(sql));
+
 export function ruleChanges(p: {
   /** The tables as they are when this runs; they follow what it does. */
   tables: TableColumns;
-  /** The same as the record of every migration makes them: what a try that stopped half-way may have left out. */
-  onRecord: () => TableColumns;
+  /** Name and SQL of the field changes that a deploy began and that are not known to have run. */
+  tried: ReadonlyArray<readonly [string, string]>;
   entity: string;
   field: Field;
   recorded: Field | undefined;
@@ -61,21 +75,32 @@ export function ruleChanges(p: {
   };
 
   const reads = (text: string) => names.some((n) => mentions(text, n));
-  const asideIn = (tables: TableColumns): SetAside[] =>
-    [...(tables.objects ?? [])]
-      .filter(([, o]) => (o.table === key ? o.kind === "TRIGGER" || reads(o.sql) : o.kind !== "INDEX" && mentions(o.sql, table) && reads(o.sql)))
-      .map(([name, o]) => ({ name, kind: o.kind, sql: o.sql }));
-  let leftOver = names.map(temporary).filter(has);
-  const aside = asideIn(p.tables);
-  if (leftOver.length > 0) {
-    const kept = new Set(aside.map((o) => o.name));
-    aside.push(...asideIn(p.onRecord()).filter((o) => !kept.has(o.name) && !p.tables.objects?.has(o.name)).map((o) => ({ ...o, lost: true }))); // prettier-ignore
-  }
+  const objects = [...(p.tables.objects?.values() ?? [])];
+  // SQLite checks every view when a column goes, and a view may read the table through another one: all of them are set aside.
+  // So is what fires on the table or a view, or reads one: a trigger must not run for the copy.
+  const read = [table, ...objects.filter((o) => o.kind === "VIEW").map((o) => o.name)];
+  const isAside = (o: (typeof objects)[number]) =>
+    o.kind === "INDEX" ? o.table === key && reads(o.sql) : o.kind === "VIEW" || o.table === key || read.some((name) => mentions(o.sql, name));
+  const aside: SetAside[] = objects.filter(isAside);
+  aside.push(...lostObjects(p));
+  const leftOver = names.map(temporary).filter(has);
   if (names.some((n) => !has(n) && has(temporary(n)))) {
     const held = names.filter((n) => has(temporary(n)));
     run(finishSql(table, p.field.name, held, held.filter(has), aside));
-    leftOver = [];
+    // The rule may have changed again since that try.
+    const next = ruleChanges(p);
+    return { ...next, sql: [...sql, ...next.sql] };
   }
+  const restore = () => {
+    if (aside.some((o) => o.lost))
+      run(
+        restoreSql(
+          table,
+          p.field.name,
+          aside.filter((o) => o.lost),
+        ),
+      );
+  };
   // A column that isn't there is added elsewhere.
   if (!names.every(has)) return { sql };
 
@@ -90,7 +115,10 @@ export function ruleChanges(p: {
   const narrower = wanted.some(({ rule }, i) => stricter(rule, before?.[i] ?? rules[i]!) && rules[i]!.accepts.kind !== "other");
   const note = narrower ? `The new rule of ${what} counts for what is saved from now on. The rows that are there are not changed.` : undefined;
   const tooStrict = rules.some((rule, i) => stricter(rule, wanted[i]!.rule));
-  if (!tooStrict) return { sql, ...(note ? { note } : {}) };
+  if (!tooStrict) {
+    restore();
+    return { sql, ...(note ? { note } : {}) };
+  }
 
   const wider = rules.map((rule, i) => widerRule(rule, wanted[i]!.rule));
   const mine = new Set([...names, ...names.map(temporary)].map((n) => n.toLowerCase()));
@@ -98,17 +126,19 @@ export function ruleChanges(p: {
   const movable =
     wider.every((rule) => rule !== null && (names.length === 1 || rule.default === undefined)) &&
     !others.some(reads) &&
+    !aside.some((o) => o.kind === "TRIGGER" && countsColumns(o.sql, table)) &&
     there().size - leftOver.length + names.length <= MAX_COLUMNS;
   if (movable) {
     run(widenSql(table, p.field.name, names.map((column, i) => ({ column, rule: wider[i]! })), aside, leftOver)); // prettier-ignore
     return { sql, ...(note ? { note } : {}) };
   }
+  restore();
   // A CHECK of the person's own may well take everything the app does: said only with the change that raises the question.
   const known = rules.some((rule, i) => (rule.accepts.kind === "other" ? rule.notNull && !wanted[i]!.rule.notNull : stricter(rule, wanted[i]!.rule)));
   const changed = before === undefined || JSON.stringify(before) !== JSON.stringify(wanted.map((w) => w.rule));
   if (!known && !changed) return { sql };
   return {
     sql,
-    note: `The database may still refuse new values of ${what}: a custom migration changed its table, so Studio leaves the column's rule as it is. Change it with a migration of your own.`,
+    note: `The database may still refuse new values of ${what}: a custom migration changed its table or added something that reads it, so Studio leaves the column's rule as it is. Change it with a migration of your own.`,
   };
 }

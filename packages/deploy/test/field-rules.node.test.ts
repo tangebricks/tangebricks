@@ -55,6 +55,7 @@ describe("a column's rule", () => {
       "TEXT CHECK (f <> 'x')",
       "TEXT CHECK (f IN ('a')) CHECK (length(f) <= 3)",
       "TEXT UNIQUE",
+      "UNIQUE",
       "TEXT COLLATE NOCASE CHECK (f IN ('a'))",
       "TEXT DEFAULT (upper('a'))",
       "TEXT CHECK (f IN ('a') OR f IN ('b'))",
@@ -92,6 +93,13 @@ describe("the migration of a wider rule", () => {
       SQL.replace('"_new_f" TEXT', '"_new_f" INTEGER'),
       SQL.replace('DROP COLUMN "f"', 'DROP COLUMN "f"; ALTER TABLE "ent_t" DROP COLUMN "g"'),
     ];
+    lossy.push(
+      SQL.replace('= "f";', `= "g", "_new_f" = "f";`),
+      SQL.replace('"_new_f" TEXT', '"_new_f" DATE'),
+      SQL.replace('"_new_f" TEXT', '"_new_f" "INTEGER"'),
+      SQL.replace("ALTER", `CREATE TRIGGER x AFTER UPDATE ON ent_t BEGIN UPDATE ent_t SET "_new_f" = 'a'; END; ALTER`),
+    );
+    expect(lintMigration("9950_mine.sql", retry, [CREATE]).findings.map((f) => f.affectedColumn)).toEqual(["_new_f"]);
     for (const sql of lossy) expect(lintMigration(NAME, sql, [CREATE]).class, sql).toBe("destructive");
     // A new column of the person's own that is dropped first had values.
     const own = SQL.replaceAll("_new_f", "h").replace("ALTER", 'ALTER TABLE "ent_t" DROP COLUMN "h"; ALTER');
@@ -111,6 +119,7 @@ describe("the migration of a wider rule", () => {
     for (const other of [`DROP TABLE x;`, `CREATE UNIQUE INDEX u ON ent_t(g);`, `ALTER TABLE "ent_t" DROP COLUMN "g";`, `UPDATE "ent_t" SET "g" = "f";`])
       expect(review(NAME, `${SQL}\n${other}`), other).toBe(false);
     expect(review(NAME, SQL.replace(/CREATE UNIQUE.*/, ""))).toBe(false);
+    expect(review(NAME, SQL.replace(/UPDATE.*\n/, ""))).toBe(false);
     expect(onlyWidens(NAME, splitStatements(finishSql("ent_t", "f", ["f"], [], [])))).toBe(true);
   });
 

@@ -1,7 +1,7 @@
 import { checkGraphBudget, splitStatements, toyRegistry } from "@tangebricks/sdk";
 import type { GraphEdge, GraphNode } from "@tangebricks/sdk";
 import { AppliedMigrationSet } from "../migration-key.ts";
-import { lintMigration, parseCreateTableColumns } from "../migration-lint.ts";
+import { cleanSqlIdentifier, lintMigration, parseCreateTableColumns } from "../migration-lint.ts";
 import type { DestructiveMigrationWarning } from "../migration-lint.ts";
 import { planLockChanges, planMigrations } from "../provisioner/plan-core.ts";
 import { unsignedWebhooksBlocker } from "../unsigned-webhooks.ts";
@@ -68,6 +68,12 @@ export function analyzeSqlMigrations(migrations: AnalyzeMigrationsInput, options
             ...knownTables[parsedTbl.tableName],
             ...parsedTbl.columns,
           };
+        }
+        // A column that was added since has a type too.
+        const added = /^ALTER\s+TABLE\s+(\S+)\s+ADD\s+(?:COLUMN\s+)?(\S+)\s+(\w+)/i.exec(stmt);
+        if (added) {
+          const table = cleanSqlIdentifier(added[1]!);
+          knownTables[table] = { ...knownTables[table], [cleanSqlIdentifier(added[2]!)]: added[3]!.toUpperCase() };
         }
       }
     }

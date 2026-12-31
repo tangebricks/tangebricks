@@ -22,7 +22,7 @@ type NamedMigration = ProvisionerMigrationItem & { sha256: string };
 
 export interface EntityMigrationInput {
   /** What Studio has on record about the environment. */
-  record: Pick<PersistedDeployedState, "appliedMigrations" | "appliedMigrationSql" | "entities" | "tablesRead">;
+  record: Pick<PersistedDeployedState, "appliedMigrations" | "appliedMigrationSql" | "entities" | "tablesRead" | "fieldChangesTried">;
   /** The entities that ship. */
   next: EntityShape[];
   /** The migrations of the build that ships. */
@@ -151,11 +151,8 @@ export async function entityMigrations(
   const recorded = new Map((record.entities ?? []).map((e) => [e.name, e]));
   const changes: Array<{ name: string; sql: string }> = [];
   const notes: string[] = [];
-  const onRecord = () => {
-    const made: TableColumns = new Map();
-    for (const name of names) runOnTables(made, record.appliedMigrationSql?.[name] ?? "");
-    return made;
-  };
+  // Field changes that a deploy began and that didn't get to be recorded, in the database or here.
+  const tried = Object.entries(record.fieldChangesTried ?? {}).filter(([name]) => !applied.has(name));
   const dropColumns = (entity: string, field: string, columns: string[]) =>
     changes.push({
       name: nameOf("9002", `drop_column__${entity}_${field}`),
@@ -194,7 +191,8 @@ export async function entityMigrations(
     for (const field of onlyAdd ? [] : before) {
       if (entity.fields.some((f) => f.name === field.name)) continue;
       // The currency column's CHECK reads the amount, so it goes first.
-      const there = columnsOf(field).reverse().filter(has);
+      // A change of its rule that stopped half-way may have left the values in the columns that were to take their place.
+      const there = [...columnsOf(field), ...columnsOf(field).map(temporary)].reverse().filter(has);
       if (there.length > 0) dropColumns(entity.name, field.name, there);
       for (const column of there) dropped.add(column.toLowerCase());
     }
@@ -206,7 +204,7 @@ export async function entityMigrations(
       dropColumns(entity.name, column, [column]);
     for (const field of entity.fields) {
       if (changed.has(field.name)) continue;
-      const rules = ruleChanges({ tables, onRecord, entity: entity.name, field, recorded: before.find((f) => f.name === field.name) });
+      const rules = ruleChanges({ tables, tried, entity: entity.name, field, recorded: before.find((f) => f.name === field.name) });
       for (const sql of rules.sql) changes.push({ name: nameOf("9003", `widen_column__${entity.name}_${field.name}`), sql });
       if (rules.note) notes.push(rules.note);
       for (const { column, sql } of entityAddColumnStatements(tableOf(entity.name), field)) {
@@ -220,12 +218,11 @@ export async function entityMigrations(
 /** For a preview sandbox, whose tables Studio can read: the fields, tables and wider rules its entities lack. Nothing is dropped. */
 export async function missingFields(db: D1Like, p: { migrations: string[]; assembled: readonly ProvisionerMigrationItem[]; next: EntityShape[] }) {
   const { results: rows = [] } = await db
-    .prepare("SELECT type, name, sql FROM sqlite_master WHERE (type = 'table' AND name GLOB 'ent_*') OR (type <> 'table' AND sql IS NOT NULL)")
+    .prepare("SELECT type, name, sql FROM sqlite_master WHERE (type = 'table' AND lower(name) GLOB 'ent_*') OR (type <> 'table' AND sql IS NOT NULL)")
     .all<{ type?: string; name: string; sql?: string }>();
-  rows.sort((a, b) => Number(a.type === "table") - Number(b.type === "table")); // a table wins over a trigger of the same name
   // The in-memory sandbox of a local setup keeps no CREATE statements, and accepts any column.
   if (rows.some((r) => typeof r.sql !== "string")) return [];
-  const tablesRead = { migrations: p.migrations, tables: Object.fromEntries(rows.map((r) => [r.name, r.sql!])) };
+  const tablesRead = { migrations: p.migrations, tables: Object.fromEntries(rows.map((r) => [r.type === "table" ? r.name : `${r.type} ${r.name}`, r.sql!])) };
   const planned = await entityMigrations({ record: { appliedMigrations: p.migrations, tablesRead }, next: p.next, assembled: p.assembled, onlyAdd: true });
   return planned.ok ? planned.migrations : [];
 }

@@ -26,13 +26,19 @@ export async function withDatabase(name: string) {
     await apply(account, token, databaseId, migration);
     if (own(migration.name)) ran.push(migration.name);
   });
+  // Every index, trigger and view, without those of the Studio that shares this database.
+  const objects = async () =>
+    (
+      await studioDb
+        .prepare("SELECT type || ' ' || name AS name, sql FROM sqlite_master WHERE type <> 'table' AND sql IS NOT NULL")
+        .all<{ name: string; sql: string }>()
+    ).results ?? [];
+  const studios = new Set((await objects()).map((o) => o.name));
   const read = fake.getDatabase.bind(fake);
   vi.spyOn(fake, "getDatabase").mockImplementation(async (...args) => {
     const db = await read(...args);
-    // As the real client: the entity tables, and the indexes, triggers and views that read them.
-    const { results = [] } = await studioDb
-      .prepare("SELECT name, sql FROM sqlite_master WHERE type <> 'table' AND sql LIKE '%ent\\_%' ESCAPE '\\'")
-      .all<{ name: string; sql: string }>();
+    // As the real client.
+    const results = (await objects()).filter((o) => !studios.has(o.name));
     return db && { ...db, tableSql: Object.fromEntries([...results, ...(await tables())].map((t) => [t.name, t.sql])) };
   });
   return {
