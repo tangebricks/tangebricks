@@ -1,17 +1,17 @@
 {
   "tokenizer": "gpt-tokenizer 4.1.0, o200k_base",
-  "timestamp": "2026-12-31T13:51:14.321Z",
+  "timestamp": "2026-12-31T14:46:50.604Z",
   "tenBrickSessionRatioPercent": 1.6,
   "tenBrickSession": {
     "tier": "Tier 3: 10-Brick App (10 Bricks, 2 Tables)",
     "bricksCount": 10,
     "entitiesCount": 2,
     "filesCount": 38,
-    "conversationTokens": 3874,
-    "firstPartySourceTokens": 242950,
-    "generatedFilesOnlyTokens": 61081,
+    "conversationTokens": 3875,
+    "firstPartySourceTokens": 243122,
+    "generatedFilesOnlyTokens": 61083,
     "ratioPercent": 1.6,
-    "projectHash": "2c9fe55617c7ae1546636d711249a4e32594e1d0bad42aa54bbb23d537559a3c",
+    "projectHash": "64cdb8ca5fa2b0c25fbaeba1d4e7c7b12da916d213cffa347ef800206c525fac",
     "status": "SUB-4% REACHED"
   },
   "results": [
@@ -20,11 +20,11 @@
       "bricksCount": 3,
       "entitiesCount": 1,
       "filesCount": 19,
-      "conversationTokens": 3510,
-      "firstPartySourceTokens": 85473,
-      "generatedFilesOnlyTokens": 22881,
+      "conversationTokens": 3509,
+      "firstPartySourceTokens": 85645,
+      "generatedFilesOnlyTokens": 22883,
       "ratioPercent": 4.1,
-      "projectHash": "3afc5aad92d9bd2ece67fb31ec46c765995a3dc0cbbd40ab83d85d730047c76c",
+      "projectHash": "725563a86d5e490e34998c32ced3e22eb53943c3d97bf031bfc1b8f49583aabc",
       "status": "PASS"
     },
     {
@@ -33,10 +33,10 @@
       "entitiesCount": 2,
       "filesCount": 29,
       "conversationTokens": 3749,
-      "firstPartySourceTokens": 199796,
-      "generatedFilesOnlyTokens": 49087,
+      "firstPartySourceTokens": 199965,
+      "generatedFilesOnlyTokens": 49086,
       "ratioPercent": 1.9,
-      "projectHash": "3a6d3594fbfe826e00c91dbc47f949e3999ffd11290d5e547e24cacc1bb9ebc8",
+      "projectHash": "8ceabff66adebad2b3d48c95521ce005eee7ca87760adc9d15b50699592a7615",
       "status": "SUB-4% REACHED"
     },
     {
@@ -44,11 +44,11 @@
       "bricksCount": 10,
       "entitiesCount": 2,
       "filesCount": 38,
-      "conversationTokens": 3874,
-      "firstPartySourceTokens": 242950,
-      "generatedFilesOnlyTokens": 61081,
+      "conversationTokens": 3875,
+      "firstPartySourceTokens": 243122,
+      "generatedFilesOnlyTokens": 61083,
       "ratioPercent": 1.6,
-      "projectHash": "2c9fe55617c7ae1546636d711249a4e32594e1d0bad42aa54bbb23d537559a3c",
+      "projectHash": "64cdb8ca5fa2b0c25fbaeba1d4e7c7b12da916d213cffa347ef800206c525fac",
       "status": "SUB-4% REACHED"
     },
     {
@@ -56,11 +56,11 @@
       "bricksCount": 12,
       "entitiesCount": 4,
       "filesCount": 44,
-      "conversationTokens": 4074,
-      "firstPartySourceTokens": 284430,
-      "generatedFilesOnlyTokens": 77733,
+      "conversationTokens": 4067,
+      "firstPartySourceTokens": 284599,
+      "generatedFilesOnlyTokens": 77732,
       "ratioPercent": 1.4,
-      "projectHash": "a318c927f587dcd41f07eb9ed29e1c3924b48c8a421a9e35dc59017a8815b6f6",
+      "projectHash": "18f3bdda232b6e3f8226ee59584eeaf11fbb506dba42538247294f0262dcc190",
       "status": "SUB-4% REACHED"
     },
     {
@@ -68,11 +68,11 @@
       "bricksCount": 16,
       "entitiesCount": 4,
       "filesCount": 59,
-      "conversationTokens": 4272,
-      "firstPartySourceTokens": 440039,
+      "conversationTokens": 4271,
+      "firstPartySourceTokens": 440209,
       "generatedFilesOnlyTokens": 103618,
       "ratioPercent": 1,
-      "projectHash": "cd9ff68c4174048094e3c9791c00e0b970656cd1f79ffdf2c6eab3dcd0502e03",
+      "projectHash": "e582b15ebdbb523ac80ae010cb3f6a8609f2fa5839ea67fcd78d241d26ab710b",
       "status": "SUB-4% REACHED"
     },
     {
@@ -80,11 +80,11 @@
       "bricksCount": 25,
       "entitiesCount": 4,
       "filesCount": 74,
-      "conversationTokens": 5288,
-      "firstPartySourceTokens": 515337,
-      "generatedFilesOnlyTokens": 124337,
+      "conversationTokens": 5289,
+      "firstPartySourceTokens": 515506,
+      "generatedFilesOnlyTokens": 124336,
       "ratioPercent": 1,
-      "projectHash": "3136e3a6a74bbffe19abb33f9f31207ee520b676e96626b1b12806d641871d04",
+      "projectHash": "481ae5e259049bf426d8fc0f3116cdbaafae3e99e9fef0a4e2d67aaa00489f19",
       "status": "SUB-4% REACHED"
     },
     {
@@ -92,17 +92,17 @@
       "bricksCount": 39,
       "entitiesCount": 4,
       "filesCount": 90,
-      "conversationTokens": 5946,
-      "firstPartySourceTokens": 636633,
-      "generatedFilesOnlyTokens": 152366,
+      "conversationTokens": 5944,
+      "firstPartySourceTokens": 636805,
+      "generatedFilesOnlyTokens": 152368,
       "ratioPercent": 0.9,
-      "projectHash": "815d552af686bd6c5e3a7556afc90a8300a116f549993c84dd9d71ef644bf227",
+      "projectHash": "0b141de1f834c60273062b5c9c30e6f87567167fc78678502b7646e36e63c9bb",
       "status": "SUB-4% REACHED"
     }
   ],
   "provenance": {
-    "generatedAt": "2026-12-31T13:51:10.566Z",
-    "gitSha": "d74b2350a949575a7f022e92e43984dd0916b7db",
+    "generatedAt": "2026-12-31T14:46:46.870Z",
+    "gitSha": "f0a8786f7f1839d272b60aebb9966c54952fc309",
     "gitDirty": false,
     "generator": "scripts/benchmark-mcp-scale.ts",
     "inputKind": "measured"
