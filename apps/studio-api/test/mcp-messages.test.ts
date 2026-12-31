@@ -105,10 +105,27 @@ it("a write whose tool throws is in the log, without the error's words", async (
   TEST_ENV.BLUEPRINT_DO = new Proxy(real.BLUEPRINT_DO, { get: (t, k) => (k === "get" || k === "getByName" ? () => stub : (t as any)[k].bind(t)) });
   const answer = await send(agent, { ...define(p, "tasks"), id: 1 });
   expect(answer.status).toBe(500);
+  expect(answer.body).toMatchObject({ id: 1, error: { code: -32603, data: { code: "TOOL_FAILED" } } });
+  expect(answer.body.error.data).not.toHaveProperty("notRecorded");
+  expect(answer.text).not.toContain("private-detail");
   const [row, ...more] = await logged(p);
   expect(more).toEqual([]);
   expect(row).toMatchObject({ action: "mcp.define_entity", status: "failed", details: { isError: true, code: "TOOL_FAILED" } });
   expect(JSON.stringify(row)).not.toContain("private-detail");
+});
+
+it("a write that throws or is refused says when it could not be logged", async () => {
+  const p = await startProject("mcp-throws-unlogged");
+  const [agent, reader] = [await agentOf(p), await agentOf(p, ["read"])];
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  TEST_ENV.STUDIO_DB = before(/INSERT INTO studio_audit_logs/, () => Promise.reject(new Error("the log is full"))).STUDIO_DB;
+  const refused = await send(reader, { ...define(p, "tasks"), id: 1 });
+  TEST_ENV.STUDIO_DB = before(/INSERT INTO studio_audit_logs/, () => Promise.reject(new Error("the log is full"))).STUDIO_DB;
+  const stub = { fetch: () => Promise.reject(new Error("private-detail-of-the-failure")) };
+  TEST_ENV.BLUEPRINT_DO = new Proxy(real.BLUEPRINT_DO, { get: (t, k) => (k === "get" || k === "getByName" ? () => stub : (t as any)[k].bind(t)) });
+  const threw = await send(agent, { ...define(p, "tasks"), id: 2 });
+  expect([refused.status, threw.status]).toEqual([403, 500]);
+  for (const { body } of [refused, threw]) expect(body.error.data.notRecorded).toBe(true);
 });
 
 it("a write that could not be logged says so after its own answer", async () => {

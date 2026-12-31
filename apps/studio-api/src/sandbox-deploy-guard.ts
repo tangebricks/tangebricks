@@ -21,7 +21,7 @@ import { orgStoppedSql, personSuspendedSql } from "./suspension-sql.ts";
  * A running sandbox deploy younger than this refuses another one and a project delete (story 8.11's rule; 8.10 measured
  * ~2.4 s for a first deploy).
  */
-const SANDBOX_DEPLOY_RUNNING_MS = 120_000;
+export const SANDBOX_DEPLOY_RUNNING_MS = 120_000;
 
 const claims = new WeakMap<Request, { deployId: string; started: boolean }>();
 

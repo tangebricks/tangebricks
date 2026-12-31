@@ -27,9 +27,27 @@ export function readRpcMessage(message: unknown): RpcMessage {
   return { ok: true, id, method, params: typeof params === "object" && params !== null ? (params as Record<string, unknown>) : {} };
 }
 
+/** JSON-RPC's code for a request that failed inside the server. */
+const INTERNAL_ERROR = -32603;
+
 /** The body for a refusal of Studio's own, such as FORBIDDEN_PROJECT: its text code and whatever else it says are in `data`. */
-export const refusedCall = (id: Id, error: { code: string; message: string }) => ({
+export const refusedCall = (id: Id, error: { code: string; message: string; notRecorded?: true }) => ({
   jsonrpc: "2.0",
   id,
   error: { code: INVALID_REQUEST, message: error.message, data: error },
 });
+
+/** The answer for a tool that threw: the error's own refusal when it has one, else 500 without its words. */
+export async function failedCall(id: Id, error: unknown, logged: { notRecorded?: true }): Promise<{ status: number; body: object }> {
+  const own = error as { getResponse?: () => Response } | null;
+  if (typeof own?.getResponse === "function") {
+    const res = own.getResponse();
+    const refusal = ((await res.json().catch(() => null)) as { error?: { code?: unknown; message?: unknown } } | null)?.error;
+    if (typeof refusal?.code === "string" && typeof refusal.message === "string") {
+      return { status: res.status, body: refusedCall(id, { ...refusal, code: refusal.code, message: refusal.message, ...logged }) };
+    }
+  }
+  console.error(error);
+  const message = "This call failed inside Studio. If it was a change, look at the project before you send it again.";
+  return { status: 500, body: { jsonrpc: "2.0", id, error: { code: INTERNAL_ERROR, message, data: { code: "TOOL_FAILED", message, ...logged } } } };
+}

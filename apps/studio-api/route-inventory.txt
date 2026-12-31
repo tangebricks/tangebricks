@@ -2054,10 +2054,9 @@ handleStudioMcp
     refuses { status: authz.status } if targetProject !== undefined [when method === "tools/call"]
     guard authorizeProjectAccess(c.env.STUDIO_DB, caller, targetProject, mode, undefined, requiredScope) -> exits if !authz.ok with { status: authz.status } [when method === "tools/call" && targetProject !== undefined]
     refuses { status: authz.status } if !authz.ok [when method === "tools/call" && targetProject !== undefined]
-    calls recordStudioAuditLog [when method === "tools/call" && targetProject !== undefined && !authz.ok && mode !== "read"]
+    calls recordStudioAuditLog
     test caller.kind === "mcp_token" -> exits if tool === revertToRevisionTool && caller.kind === "mcp_token" && targetProject !== undefined && authzOrgId !== null with its own answer [when method === "tools/call"]
     guard requireApproval(c.env.STUDIO_DB, caller, { orgId: authzOrgId, projectId: targetProject, action: "revert", target: String(revertArgs.targetRevision), ...revertBinding}, revertArgs.approvalId, { inbox: inboxTargetOf(c) }) -> exits if !gate.ok with its own answer [when method === "tools/call" && tool === revertToRevisionTool && caller.kind === "mcp_token" && targetProject !== undefined && authzOrgId !== null]
-    calls recordStudioAuditLog
     test caller.kind !== "session" -> no exit found on its result [when method === "tools/call"]
     calls releaseApproval [when method === "tools/call" && mcpRevertLease]
     refuses { status: 403 } if outOfScope [when method === "tools/call"]
@@ -2083,7 +2082,7 @@ isOrgActor
 kitRefusal
     body 8ace9b3d
 livePaymentRefusal
-    body 844c862a
+    body 183accf2
 logged
     calls studioAuditLogStatements
 longList

@@ -349,6 +349,10 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     sentence: "This sandbox was already moved to your Cloudflare account.",
     fix: "Deploy from the Deploys page, or start a new sandbox first.",
   },
+  TOOL_FAILED: {
+    sentence: "An agent's call failed inside Studio.",
+    fix: "If it was a change, look at the project before it is sent again.",
+  },
   SANDBOX_OLDER_THAN_MOVED: {
     sentence: "This sandbox is older than the one that moved last.",
     fix: "Load the page again and look at what it runs, then move it.",

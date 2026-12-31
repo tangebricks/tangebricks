@@ -188,6 +188,8 @@ async function applyNoChanges(run: SandboxApplyRun, existingRecord: SandboxWorke
 /** Graphs only: the stored graphs and schedules, without a new Worker. */
 async function hotApplyGraphs(run: SandboxApplyRun, existingRecord: SandboxWorkerRecord): Promise<ProvisionerApplyResult> {
   const { platform, input, target, scriptName, databaseName, nextCodeHash, nextGraphHash, previewUrl, appliedActions, steps, beginStep } = run;
+  // First: a secret that is refused or fails then leaves the workflows as they were, and the same deploy can be sent again.
+  await setChangedSecrets(run, true);
   const finishHotApply = await beginStep("workflow_graphs", "graph", databaseName);
   const graphEntries = Object.entries(input.graphs ?? {});
   if (graphEntries.length > 0) {
@@ -220,7 +222,6 @@ async function hotApplyGraphs(run: SandboxApplyRun, existingRecord: SandboxWorke
   await platform.updateWorkerHashes(target.dispatchNamespace, target.sandboxId, { buildHash: input.buildHash, graphHash: nextGraphHash });
 
   await finishHotApply("hot_apply_graphs", "succeeded", `Live without redeploy — updated workflow graphs (${nextGraphHash.slice(0, 8)}) in ${databaseName}`);
-  await setChangedSecrets(run, true);
 
   return {
     target,

@@ -140,7 +140,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A sandbox gets a new or changed secret with its next deploy**, also when nothing else changed. Until now only a deploy with a new
   build brought a new one, and a changed value in the request was not used.
 - **A live payment key saved for production only no longer stops sandbox deploys**, since the sandbox never gets it. A live key the
-  sandbox would get is refused as before. That now includes one in a saved connection, which was not looked at.
+  sandbox would get is refused as before, also one in a saved connection, and none can be saved while a sandbox is being deployed.
 - **A sandbox deploy names a secret it can't read.** It is in `secretsLeftOut` with `unreadable: true`; save it again.
 - **When Studio can't read a project's blueprint, a deploy, its plan, the environments and the drift check say so**: 503
   `PROJECT_STATE_UNAVAILABLE`, in place of an error without a reason. A drift check also refuses a body it can't read (400
@@ -148,7 +148,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Studio's MCP endpoint follows the protocol more closely.**
   - A refusal's `error.code` is now an integer. Studio's own code, such as `FORBIDDEN_PROJECT`, is in `error.data.code`.
   - A tool call without an `id` is refused with 400 and nothing runs. Until now it ran.
-  - A change that fails with an unexpected error is in the activity log. When a call can't be logged, the answer says so.
+  - A change that fails with an unexpected error is in the activity log. It answers a JSON-RPC error. When a call can't
+    be logged, the answer says so.
 - **A sandbox deploy no longer replaces a running app with an empty page.** When the project can't be built, it answers 422
   `ASSEMBLE_FAILED` and the sandbox keeps running what it ran. An empty project still gets its first sandbox.
 - **A sandbox gets today's version of a build.** A build that Studio saved before an update, and no longer uses for Preview, was still

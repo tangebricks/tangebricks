@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { upsertSealedConnection } from "@tangebricks/runtime";
 import { resetStudioDeployTestState } from "../src/index.ts";
 import { connectionKeyOf } from "../src/root-keys.ts";
+import { defaultSandboxIdFor } from "../src/project-purge.ts";
 import { getStudioSandboxPlatform } from "../src/studio-sandbox-platform.ts";
 import { TEST_ENV, startProject, studioDb } from "./promotion-harness.ts";
 
@@ -44,7 +45,25 @@ describe("a live payment key", () => {
     if (scope === "sandbox") await studioDb.prepare("UPDATE studio_secret_vault SET env_scope = 'sandbox' WHERE project_id = ?").bind(p.project).run();
     const refused = await deploy(p);
     expect([refused.status, refused.body.error?.code]).toEqual([403, "SANDBOX_LIVE_PAYMENTS_BLOCKED"]);
-    expect(getStudioSandboxPlatform().getWorker("px-sandboxes", p.project)).toBeNull();
+    expect(getStudioSandboxPlatform().getWorker("px-sandboxes", defaultSandboxIdFor(p.project))).toBeNull();
+  });
+
+  it("can't be saved while the first sandbox is being deployed", async () => {
+    const p = await startProject("live-while-deploying");
+    const running = (startedAt: number) =>
+      studioDb
+        .prepare(
+          "INSERT OR REPLACE INTO sandbox_deploys (deploy_id, project_id, sandbox_id, env_name, status, started_at) VALUES (?, ?, ?, 'preview', 'running', ?)",
+        )
+        .bind(`sbxdep_${p.project}`, p.project, defaultSandboxIdFor(p.project), new Date(startedAt).toISOString())
+        .run();
+    const attempt = () => p.call(`/api/projects/${p.project}/secrets`, { ref: "sec_live", label: "Stripe key", appOrBrick: "stripe", value: LIVE });
+    await running(Date.now());
+    const refused = await attempt();
+    expect([refused.status, refused.body.error?.code]).toEqual([403, "SANDBOX_LIVE_PAYMENTS_BLOCKED"]);
+    // One that was cut off long ago holds nothing up.
+    await running(Date.now() - 10 * 60_000);
+    expect((await attempt()).status).toBeLessThan(300);
   });
 
   it("in the request is refused, also under the name of a production secret", async () => {
@@ -91,6 +110,22 @@ describe("a secret that is new or changed, when the build is the same", () => {
     await save(p, "sec_added_later", TESTING);
     expect((await deploy(p, { secrets: { OPENAI_API_KEY: "value-two" } })).status).toBe(200);
     expect(await heldBy(sandboxId)).toMatchObject({ OPENAI_API_KEY: "value-two", sec_added_later: "sealed:sec_added_later" });
+  });
+
+  it("that can't be set leaves the workflows as they were", async () => {
+    const p = await startProject("secret-graphs-fail");
+    const first = (await deploy(p, { secrets: { OPENAI_API_KEY: "value-one" } })).body;
+    const platform = getStudioSandboxPlatform();
+    const was = (await platform.getWorker("px-sandboxes", first.sandboxId))!.graphHash;
+    await p.edit({ type: "add_workflow", workflow: { id: "wf-two", name: "Two", nodes: [{ id: "n1", type: "core.webhook", label: "Start", data: { method: "post" } }], edges: [] } }); // prettier-ignore
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(platform, "putSecret").mockImplementationOnce(() => {
+      throw new Error("no answer");
+    });
+    expect((await deploy(p, { secrets: { OPENAI_API_KEY: "value-two" } })).status).toBeGreaterThanOrEqual(500);
+    expect((await platform.getWorker("px-sandboxes", first.sandboxId))!.graphHash).toBe(was);
+    expect((await deploy(p, { secrets: { OPENAI_API_KEY: "value-two" } })).status).toBe(200);
+    expect((await platform.getWorker("px-sandboxes", first.sandboxId))!.graphHash).not.toBe(was);
   });
 });
 

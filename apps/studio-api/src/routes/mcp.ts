@@ -9,7 +9,7 @@ import {
   pinBlueprintClient,
   revertToRevisionTool,
 } from "@tangebricks/mcp-server";
-import { readRpcMessage, refusedCall } from "../mcp/json-rpc.ts";
+import { failedCall, readRpcMessage, refusedCall } from "../mcp/json-rpc.ts";
 import { studioMcpInitializeResult, studioMcpToolList } from "../mcp/connection.ts";
 import { releaseApproval, requireApproval } from "../approvals.ts";
 import { inboxTargetOf } from "../inbox-events.ts";
@@ -18,6 +18,7 @@ import { FIRST_WRITE_TOOLS } from "../project-claim.ts";
 import { holdRevertTo, revertApprovalBinding } from "../approval-gate.ts";
 import { projectHasLiveProduction } from "../live-production.ts";
 import { recordedAfter } from "../recorded-after.ts";
+import { OWNER_DELETED, isOwnerDeleted } from "../stored-data.ts";
 import type { BlueprintAuthor, StudioRequestFn } from "@tangebricks/mcp-server";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import type { StudioMcpScope, StudioOrgRole } from "../auth.ts";
@@ -195,7 +196,8 @@ export function createMcpRoutes({ catalog, app }: McpRoutesOptions) {
         const authz = await authorizeProjectAccess(c.env.STUDIO_DB, caller, targetProject, mode, undefined, requiredScope);
 
         if (!authz.ok) {
-          if (mode !== "read") {
+          const logged = await recordedAfter(async () => {
+            if (mode === "read") return;
             await recordStudioAuditLog(c.env.STUDIO_DB, {
               orgId: authz.orgId,
               projectId: targetProject,
@@ -209,8 +211,8 @@ export function createMcpRoutes({ catalog, app }: McpRoutesOptions) {
                 role: authz.role,
               },
             });
-          }
-          return Response.json(refusedCall(id, authz.error), { status: authz.status });
+          });
+          return Response.json(refusedCall(id, { ...authz.error, ...logged }), { status: authz.status });
         }
         authzOrgId = authz.orgId;
         authzRole = authz.role;
@@ -329,15 +331,17 @@ export function createMcpRoutes({ catalog, app }: McpRoutesOptions) {
       } catch (error) {
         const outOfScope = error instanceof ProjectOutOfScopeError;
         // What it did before it threw is not known here. The error's own words stay in the server's log.
-        await recordCall(outOfScope ? "forbidden" : "failed", { isError: true, code: outOfScope ? "FORBIDDEN_PROJECT" : "TOOL_FAILED" });
+        const logged = await recordCall(outOfScope ? "forbidden" : "failed", { isError: true, code: outOfScope ? "FORBIDDEN_PROJECT" : "TOOL_FAILED" });
         // AD-V8: a revert that threw after its approval was consumed gives the approval back for the same retry.
         if (mcpRevertLease) {
           await releaseApproval(c.env.STUDIO_DB, caller, { ...mcpRevertLease, reason: "the revert threw" }, { inbox: inboxTargetOf(c) });
         }
         if (outOfScope) {
-          return Response.json(refusedCall(id, { code: "FORBIDDEN_PROJECT", message: error.message }), { status: 403 });
+          return Response.json(refusedCall(id, { code: "FORBIDDEN_PROJECT", message: error.message, ...logged }), { status: 403 });
         }
-        throw error;
+        if (isOwnerDeleted(error)) return Response.json(refusedCall(id, { ...OWNER_DELETED, ...logged }), { status: 410 }); // Story 16.8
+        const failed = await failedCall(id, error, logged);
+        return Response.json(failed.body, { status: failed.status });
       }
 
       // AD-V8: a revert that failed after its approval was consumed gives the approval back for the same retry.
