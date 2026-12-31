@@ -20,7 +20,12 @@ export async function askForEmail(path: string, body: object, methods: Methods):
   const token = await captchaToken(methods.turnstileSiteKey);
   const answer = await ask(api.request("POST", path, { body, ...(token ? { headers: { "x-captcha-response": token } } : {}) }));
   if (answer.ok) return undefined;
-  return words(answer, methods.turnstileSiteKey && !token && (answer.status === 400 || answer.status === 403) ? { [answer.error.code]: NO_CAPTCHA } : {});
+  return words(
+    answer,
+    methods.turnstileSiteKey && !token && (answer.status === 400 || answer.status === 403)
+      ? { [answer.error.code]: NO_CAPTCHA }
+      : { MISSING_RESPONSE: NO_CAPTCHA },
+  );
 }
 
 /** What to do with the answer of a sign-in: on to where the person was going, to the second step, or what went wrong. */
@@ -177,7 +182,8 @@ export const signUp: Screen = {
           async (typed) =>
             finish(await ask(api.post("/api/auth/signup", { body: { email: typed.email!, password: typed.password!, displayName: typed.displayName! } })), {
               VALIDATION_ERROR: "Check the email address, and use at least 8 characters for the password.",
-              USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: "That did not work with this address. If you have an account, sign in, or ask for a new password.",
+              NO_ANSWER: "No answer came, so the account may be made or not. Check your connection, then try again.",
+              USER_ALREADY_EXISTS: "That did not work with this address. If you have an account, sign in, or ask for a new password.",
             }),
         ),
       );

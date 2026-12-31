@@ -54,14 +54,19 @@ test("the screens are added, type check and build; a second run changes nothing;
   expect(snapshot(dir)).toEqual(before);
 
   const log: string[] = [];
-  writeFileSync(join(dir, "account/wrong.ts"), "export const wrong: number = 'text';\n");
+  writeFileSync(join(dir, "account/settings.ts"), `${read(dir, "account/settings.ts")}export const wrong: number = "text";\n`);
   expect(buildScreens(["--check"], dir, (line) => log.push(line))).not.toBe(0);
-  expect(log.join("\n")).toContain("wrong.ts");
+  expect(log.join("\n")).toContain("settings.ts");
 
   rmSync(join(dir, "account"), { recursive: true });
   rmSync(join(dir, "public/account"), { recursive: true });
   expect(buildScreens([], dir, () => undefined)).toBe(0);
   expect(buildScreens(["--check"], dir, () => undefined)).toBe(0);
+
+  // The built files are not in git, so deleting the rest can leave them; the screens can be added again.
+  mkdirSync(join(dir, "public/account/js"), { recursive: true });
+  const again = add(dir);
+  expect(again.status, again.output).toBe(0);
 });
 
 test("an app that cannot have the screens is told why, and nothing is written", () => {
@@ -74,6 +79,10 @@ test("an app that cannot have the screens is told why, and nothing is written", 
     expect(output).toContain(why);
     expect(snapshot(dir)).toEqual(before);
   };
+  // The app's own folder of that name would be built and served with the screens.
+  mkdirSync(join(dir, "account"));
+  refused(() => writeFileSync(join(dir, "account/main.ts"), "export const cost = 1;\n"), "a folder account/ of its own");
+  rmSync(join(dir, "account"), { recursive: true });
   refused(() => rmSync(join(dir, "client/api.types.ts"), { force: true }), "no typed client yet");
   writeTypes([], dir, () => undefined);
   const project = read(dir, "project.json");
@@ -104,6 +113,28 @@ test("an app that answers its home page itself gets no page there, and the line 
   const { status, output } = add(dir);
   expect(status, output).toBe(0);
   expect(existsSync(join(dir, "public/index.html"))).toBe(false);
+  expect(output).toContain('add <script src="/account/links.js"></script>');
+});
+
+test("assets and builds the app has already are kept, and what is missing in them is said", () => {
+  const dir = app();
+  writeTypes([], dir, () => undefined);
+  const config = parse(read(dir, "wrangler.jsonc"));
+  config.assets = { directory: "./public" };
+  config.env.production.build = { command: "node mine.mjs" };
+  writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify(config, null, 2));
+  writeFileSync(
+    join(dir, "src/index.ts"),
+    read(dir, "src/index.ts").replace("const app = new Hono();\n", 'const app = new Hono();\napp.route("/", new Hono());\n'),
+  );
+  const { status, output } = add(dir);
+  expect(status, output).toBe(0);
+  const now = parse(read(dir, "wrangler.jsonc"));
+  expect(now.assets).toEqual({ binding: "ASSETS", directory: "./public" });
+  expect(now.env.production).toEqual(config.env.production);
+  expect(output).toContain("set assets.run_worker_first to true");
+  expect(output).toContain("of its own at env.production.build");
+  // A home page may be among the routes of the owner's own.
   expect(output).toContain('add <script src="/account/links.js"></script>');
 });
 

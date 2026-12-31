@@ -1,12 +1,11 @@
 import type { ApiAnswer } from "../../client/api.ts";
 import { api, ask, isSignedOut, words } from "../frame/api.ts";
-import { go, load, sessionEnded, signOut, stillYou } from "../frame/app.ts";
+import { go, load, sessionEnded, signOut } from "../frame/app.ts";
 import type { Screen } from "../frame/app.ts";
 import { button, h, say, text, when } from "../frame/ui.ts";
 
 /** Ends something, then shows the list again. */
 async function end(call: () => Promise<ApiAnswer<unknown>>, done: string): Promise<void> {
-  if (!(await stillYou())) return;
   const answer = await ask(call());
   // Not there any more: it ended by itself, which is what the person wanted.
   if (answer.ok || answer.status === 404) go("sessions", done);

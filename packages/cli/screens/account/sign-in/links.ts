@@ -49,6 +49,7 @@ export const newPassword: Screen = {
   for: "everyone",
   show(page) {
     const token = pending.resetToken;
+    let unsure = false;
     if (!token) {
       page.add(text("Open the link in the email again, or ask for a new one."), h("p", {}, linkTo("forgot-password", "Ask for a new link")));
       return;
@@ -75,12 +76,16 @@ export const newPassword: Screen = {
             go("sign-in", "Your password is changed. Sign in with the new one.");
           } else if (answer.error.code === "INVALID_TOKEN") {
             delete pending.resetToken;
-            go("forgot-password", "That link is too old or was used already. Ask for a new one.");
-          } else
+            if (unsure) go("sign-in", "That link was used already, so your new password is most likely saved. Sign in with it.");
+            else go("forgot-password", "That link is too old or was used already. Ask for a new one.");
+          } else {
+            unsure ||= answer.error.code === "NO_ANSWER";
             return words(answer, {
+              NO_ANSWER: "No answer came, so the new password may be saved or not. Check your connection, then try again.",
               PASSWORD_TOO_SHORT: "Use at least 8 characters.",
               PASSWORD_TOO_LONG: "That password is too long.",
             });
+          }
           return undefined;
         },
       ),

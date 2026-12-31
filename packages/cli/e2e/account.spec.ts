@@ -67,7 +67,7 @@ test("a person signs up, chooses a new password, turns on two-factor sign-in, en
   const key = (await page.locator("code.key").textContent())!;
   const bare = key.replace(/\s/g, "");
   await looksRight(page, "11-two-factor-key", [bare]);
-  await page.getByLabel("Code from your authenticator app").fill(await codeOf(key, -1));
+  await page.getByLabel("Code from your authenticator app").fill(codeOf(key, -1));
   await page.getByRole("button", { name: "Turn it on" }).click();
   await expect(page.getByRole("list", { name: "Recovery codes" })).toBeVisible();
   const codes = await page.getByRole("list", { name: "Recovery codes" }).getByRole("listitem").allTextContents();
@@ -87,7 +87,7 @@ test("a person signs up, chooses a new password, turns on two-factor sign-in, en
   await page.getByLabel("Code").fill("000000");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByText("That code is not right")).toBeVisible();
-  await page.getByLabel("Code").fill(await codeOf(key, 0));
+  await page.getByLabel("Code").fill(codeOf(key, 0));
   await page.getByRole("button", { name: "Sign in" }).click();
   await heading(page, "Your account");
 
@@ -116,7 +116,7 @@ test("a person signs up, chooses a new password, turns on two-factor sign-in, en
   await heading(page, "Delete your account");
   await looksRight(page, "18-delete-account");
   await page.getByLabel("Type").fill("delete");
-  await page.getByLabel("Code from your authenticator app").fill(await codeOf(key, 1));
+  await page.getByLabel("Code from your authenticator app").fill(codeOf(key, 1));
   await page.getByRole("button", { name: "Delete my account" }).click();
   await expect(page.getByText("Your account is deleted.")).toBeVisible();
   expect(await app.db.prepare('SELECT count(*) AS n FROM "user" WHERE "email" = ?').bind(email).first()).toEqual({ n: 0 });
@@ -198,17 +198,85 @@ test("after a sign-in only a page of the app is opened", async ({ app, page }) =
   }
 });
 
-test("a tab that shows somebody else changes nothing", async ({ app, page }) => {
-  await person(app, page, { proven: true });
+test("a tab that shows somebody else changes nothing and shows who is signed in", async ({ app, page }) => {
+  const there = async (email: string) => (await app.db.prepare('SELECT count(*) AS n FROM "user" WHERE "email" = ?').bind(email).first<{ n: number }>())!.n;
+  const first = await person(app, page);
   await page.goto(`${app.url}/account/#/delete-account`);
   await page.getByLabel("Type").fill("delete");
-  const second = await person(app, page, { proven: true });
-  const changes: string[] = [];
-  page.on("request", (request) => request.method() !== "GET" && changes.push(request.url()));
+  // Another tab signs in somebody else.
+  const second = await person(app, page);
   await page.getByRole("button", { name: "Delete my account" }).click();
   await expect(page.getByText(`This deletes the account of ${second}`)).toBeVisible();
-  expect(changes).toEqual([]);
+  await expect(page.getByText("Somebody else signed in on this browser.")).toBeVisible();
+  await expect(page.getByRole("link", { name: `Your account (${second})` })).toBeVisible();
   await expect(page.getByLabel("Type")).toHaveValue("");
+  expect([await there(first), await there(second)]).toEqual([1, 1]);
+
+  await page.goto(`${app.url}/account/`);
+  await expect(page.getByText(`You are signed in as ${second}.`)).toBeVisible();
+  const third = await person(app, page);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByText(`You are signed in as ${third}.`)).toBeVisible();
+});
+
+test("a change whose answer got lost is not called undone", async ({ app, page }) => {
+  const email = await person(app, page);
+  // The app does it, and the answer does not arrive.
+  const lose = (path: string) =>
+    page.route(
+      `**${path}`,
+      async (route) => {
+        await route.fetch();
+        await route.abort();
+      },
+      { times: 1 },
+    );
+  await lose("/api/auth/account/delete");
+  await page.goto(`${app.url}/account/#/delete-account`);
+  await page.getByLabel("Type").fill("delete");
+  await page.getByRole("button", { name: "Delete my account" }).click();
+  await expect(page.getByText("your account is most likely deleted")).toBeVisible();
+
+  await lose("/api/auth/signup");
+  const make = async () => {
+    await page.getByLabel("Your name").fill("Pat");
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Make the account" }).click();
+  };
+  await make();
+  await expect(page.getByText("the account may be made or not")).toBeVisible();
+  await make();
+  await expect(page.getByText("If you have an account, sign in")).toBeVisible();
+
+  await page.goto(`${app.url}/account/#/forgot-password`);
+  await page.getByLabel("Email").fill(email);
+  await page.getByRole("button", { name: "Send the link" }).click();
+  await expect(page.getByText("If this address has an account")).toBeVisible();
+  await page.goto(/https?:\/\/\S*#reset-token=[^\s"<]+/.exec(await app.mail(email, "password-reset"))![0]);
+  await lose("/api/auth/reset-password");
+  await page.getByLabel("New password").fill(NEW_PASSWORD);
+  await page.getByRole("button", { name: "Save the password" }).click();
+  await expect(page.getByText("the new password may be saved or not")).toBeVisible();
+  await page.getByLabel("New password").fill(NEW_PASSWORD);
+  await page.getByRole("button", { name: "Save the password" }).click();
+  await expect(page.getByText("your new password is most likely saved")).toBeVisible();
+  await signIn(page, email, NEW_PASSWORD);
+  await heading(page, "Your account");
+});
+
+test("a change that wants a fresh sign-in says so, moves the focus there and comes back", async ({ app, page }) => {
+  const email = await person(app, page);
+  const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
+  await app.db.prepare('UPDATE "session" SET "createdAt" = ? WHERE "userId" = (SELECT "id" FROM "user" WHERE "email" = ?)').bind(hourAgo, email).run();
+  await page.goto(`${app.url}/account/#/delete-account`);
+  await page.getByLabel("Type").fill("delete");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("this needs a sign-in from the last few minutes")).toBeFocused();
+  await looksRight(page, "31-sign-in-again");
+  await page.getByRole("button", { name: "Sign in again" }).click();
+  await signIn(page, email, PASSWORD);
+  await heading(page, "Delete your account");
 });
 
 test("a session that ended comes back to the same screen, and the back button does not show the old one", async ({ app, page }) => {

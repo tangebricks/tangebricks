@@ -75,13 +75,14 @@ async function call(
   app: App,
   method: string,
   path: string,
-  init: { token?: string; cookie?: string; body?: unknown; agent?: string; origin?: string; ip?: string; env?: AuthEnv } = {},
+  init: { token?: string; cookie?: string; body?: unknown; agent?: string; origin?: string; ip?: string; env?: AuthEnv; expected?: string } = {},
 ) {
   const headers = new Headers({ origin: init.origin ?? ORIGIN });
   if (init.token) headers.set("authorization", `Bearer ${init.token}`);
   if (init.cookie) headers.set("cookie", init.cookie);
   if (init.ip) headers.set("cf-connecting-ip", init.ip);
   if (init.agent) headers.set("user-agent", init.agent);
+  if (init.expected !== undefined) headers.set("x-expected-user", init.expected);
   if (init.body !== undefined) headers.set("content-type", "application/json");
   const res = await app.fetch(
     new Request(`${ORIGIN}${path}`, { method, headers, ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}) }),
@@ -535,5 +536,36 @@ describe("account deletion (story 14.7)", () => {
     await db.prepare("INSERT INTO mw_members (workspace_id, user_id, role) VALUES (?, ?, 'owner')").bind(ws, bob.userId).run();
     expect((await call(app, "POST", "/api/auth/account/delete", { token: alice.token })).status).toBe(200);
     expect((await call(app, "POST", "/api/auth/account/delete", { token: bob.token })).json.error.code).toBe("LAST_OWNER");
+  });
+});
+
+describe("a request that names the user it is for (story 15.12)", () => {
+  test("is refused when somebody else is signed in, on every route, and changes nothing", async () => {
+    const app = buildApp();
+    const first = await signIn(app, "first@example.com");
+    const second = await signIn(app, "second@example.com");
+    for (const [method, path, body] of [
+      ["POST", "/api/auth/account/delete", {}],
+      ["POST", "/api/auth/sessions/revoke-others", undefined],
+      ["POST", "/api/auth/logout", undefined],
+      ["GET", "/api/auth/me", undefined],
+      ["POST", "/api/workspaces", { name: "Mine" }],
+    ] as const)
+      for (const who of [{ cookie: second.cookie }, { token: second.token }])
+        for (const expected of [first.userId, "", second.userId.toUpperCase() + "x"]) {
+          const res = await call(app, method, path, { ...who, body, expected });
+          expect([res.status, res.json.error?.code], `${method} ${path}`).toEqual([409, "OTHER_USER"]);
+        }
+    expect(await alive(app, first.token)).toBe(true);
+    expect(await alive(app, second.token)).toBe(true);
+    expect(await count("mw_workspaces")).toBe(0);
+  });
+
+  test("goes on for that user; it signs nobody in, and a request without it is as before", async () => {
+    const app = buildApp();
+    const user = await signIn(app, "first@example.com");
+    expect((await call(app, "GET", "/api/auth/me", { token: user.token, expected: user.userId })).status).toBe(200);
+    expect((await call(app, "GET", "/api/auth/me", { token: user.token })).status).toBe(200);
+    expect((await call(app, "GET", "/api/auth/me", { expected: user.userId })).status).toBe(401);
   });
 });

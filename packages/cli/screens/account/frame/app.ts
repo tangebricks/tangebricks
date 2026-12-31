@@ -2,7 +2,7 @@
 import type { ApiAnswer } from "../../client/api.ts";
 import { settings } from "../settings.ts";
 import { addressOf, pageOfThisApp, screenOf } from "./address.ts";
-import { api, ask, isSignedOut, useWorkspace, words } from "./api.ts";
+import { api, ask, isSignedOut, onlyFor, startAgain, startedAgain, useWorkspace, words } from "./api.ts";
 import { button, h, linkTo, say, text } from "./ui.ts";
 
 export interface Person {
@@ -17,6 +17,8 @@ export interface Page {
   add(...parts: Node[]): void;
   /** Takes everything off but the heading, to show the next step. */
   clear(): void;
+  /** Puts `parts` in place of what was there and moves the focus to the first, so that it is read out. */
+  instead(first: HTMLElement, ...parts: Node[]): void;
   /** Whether this screen is still the one shown; ask after every wait before you do more. */
   shown(): boolean;
   /** The signed-in person. On a screen for everyone it can be null. */
@@ -86,19 +88,28 @@ export function sessionEnded(): void {
   sendTo("sign-in", "You were signed out. Sign in to go on.", here());
 }
 
+/** Signs out the person this page shows; answers false, and says why, when that did not work. */
+async function endSession(): Promise<boolean> {
+  onlyFor(person?.id);
+  const answer = await ask(api.post("/api/auth/logout"));
+  if (!answer.ok && !isSignedOut(answer.status, answer.error)) {
+    say(answer.error.code === "NO_ANSWER" ? "No answer came, so you may still be signed in. Try again." : `You are still signed in. ${words(answer)}`);
+    return false;
+  }
+  person = null;
+  useWorkspace(undefined);
+  return true;
+}
+
 /** For a change that wants a fresh sign-in: signs out, then in again, then back to this screen. */
-export function signInAgain(why: string): Node[] {
+export function signInAgain(why: string): HTMLElement[] {
   return [
     text(why),
     button(
       "Sign in again",
       async () => {
         const back = here();
-        const answer = await ask(api.post("/api/auth/logout"));
-        if (!answer.ok && !isSignedOut(answer.status, answer.error)) return say(words(answer));
-        person = null;
-        useWorkspace(undefined);
-        go("sign-in", "Sign in again to go on.", back);
+        if (await endSession()) go("sign-in", "Sign in again to go on.", back);
       },
       "main",
     ),
@@ -106,27 +117,10 @@ export function signInAgain(why: string): Node[] {
 }
 
 export async function signOut(): Promise<void> {
-  const answer = await ask(api.post("/api/auth/logout"));
-  if (!answer.ok && !isSignedOut(answer.status, answer.error)) return say(`You are still signed in. ${words(answer)}`);
-  person = null;
-  useWorkspace(undefined);
-  go("sign-in", "You are signed out.", null);
+  if (await endSession()) go("sign-in", "You are signed out.", null);
 }
 
-const whoIsIt = () => ask(api.get("/api/auth/me"));
-
-/**
- * Ask before every change: is the person this screen shows still the one signed in? Another tab can have signed in
- * somebody else. When not, the page starts again and the answer is false.
- */
-export async function stillYou(): Promise<boolean> {
-  const answer = await whoIsIt();
-  if (answer.ok && answer.data.user.id === person?.id) return true;
-  if (answer.ok) window.location.reload();
-  else if (isSignedOut(answer.status, answer.error)) sessionEnded();
-  else say(words(answer));
-  return false;
-}
+export const whoIsIt = () => ask(api.get("/api/auth/me"));
 
 /**
  * Loads what a screen shows: says "Loading", then answers the data. When it fails it says why, with a button to try
@@ -195,6 +189,12 @@ async function render(): Promise<void> {
   const page: Page = {
     add: (...parts) => page.shown() && main.append(...parts),
     clear: () => page.shown() && main.replaceChildren(heading),
+    instead(first, ...parts) {
+      if (!page.shown()) return;
+      first.setAttribute("tabindex", "-1");
+      main.replaceChildren(heading, first, ...parts);
+      first.focus();
+    },
     shown: () => mine === turn,
     person: null,
     rest,
@@ -203,6 +203,7 @@ async function render(): Promise<void> {
     say("");
     return page.add(h("p", {}, linkTo("", "Go to your account")));
   }
+  onlyFor(undefined);
   const answer = await whoIsIt();
   if (!page.shown()) return;
   if (answer.ok) person = answer.data.user;
@@ -213,14 +214,21 @@ async function render(): Promise<void> {
   }
   page.person = person;
   const account = document.getElementById("account");
-  if (account) account.hidden = !person || name === "";
+  if (account) {
+    account.hidden = !person || name === "";
+    // Whose page it is, on every screen.
+    account.textContent = `Your account${person?.email ? ` (${person.email})` : ""}`;
+  }
   if (!person && screen.for === "signed-in") return sendTo("sign-in", said, window.location.hash.length > 2 ? here() : next());
+  // A screen for everyone works with a link or a code, whoever is signed in.
+  if (screen.for === "signed-in") onlyFor(person?.id);
   say(said);
   await screen.show(page);
 }
 
 export function start(all: readonly ScreenGroup[]): void {
   groups = all;
+  if (startedAgain()) notice = "Somebody else signed in on this browser. Nothing was changed, and this page is now theirs.";
   const home = document.getElementById("home");
   if (home) {
     home.textContent = settings.name;
@@ -235,7 +243,7 @@ export function start(all: readonly ScreenGroup[]): void {
     const before = turn;
     const answer = await whoIsIt();
     if (turn !== before) return;
-    if (answer.ok && answer.data.user.id !== person?.id) window.location.reload();
+    if (answer.ok && answer.data.user.id !== person?.id) startAgain();
     else if (!answer.ok && isSignedOut(answer.status, answer.error)) sessionEnded();
   });
   void render();

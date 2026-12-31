@@ -1,6 +1,6 @@
 import type { ApiAnswer, ApiError } from "../../client/api.ts";
 import { api, ask, isSignedOut, words } from "../frame/api.ts";
-import { go, load, sessionEnded, signInAgain, stillYou } from "../frame/app.ts";
+import { go, load, sessionEnded, signInAgain } from "../frame/app.ts";
 import type { Page, Screen } from "../frame/app.ts";
 import { button, form, h, linkTo, say, text } from "../frame/ui.ts";
 
@@ -19,16 +19,26 @@ const OWN: Record<string, string> = {
 export function refused(page: Page, status: number, error: ApiError): boolean {
   if (isSignedOut(status, error)) sessionEnded();
   else if (error.code === "SIGN_IN_AGAIN") {
-    page.clear();
-    page.add(...signInAgain("To keep your account safe, this needs a sign-in from the last few minutes."));
+    const [why, again] = signInAgain("To keep your account safe, this needs a sign-in from the last few minutes.");
+    page.instead(why!, again!);
   } else if (error.code === "EMAIL_NOT_VERIFIED") {
-    page.clear();
-    page.add(
-      text("First show that your email address is yours: ask for a link, and choose a new password with it. Then come back here."),
-      h("p", {}, linkTo("forgot-password", "Send me the link")),
-    );
+    void proveEmail(page);
   } else return false;
   return true;
+}
+
+/** An emailed link or code proves the address; which of them there is depends on the app. */
+async function proveEmail(page: Page): Promise<void> {
+  const methods = await ask(api.get("/api/auth/methods"));
+  if (!page.shown()) return;
+  if (methods.ok && !methods.data.passwords) {
+    const [why, again] = signInAgain("First show that your email address is yours: sign in again, with a code by email.");
+    return page.instead(why!, again!);
+  }
+  page.instead(
+    text("First show that your email address is yours: ask for a link, and choose a new password with it. Then come back here."),
+    h("p", {}, linkTo("forgot-password", "Send me the link")),
+  );
 }
 
 /** Shows new recovery codes, once: the app keeps only a trace of them. */
@@ -55,13 +65,20 @@ function showCodes(page: Page, codes: readonly string[]): void {
   list.focus();
 }
 
-/** A form that needs a code. `done` gets the answer. */
-function codeForm<T>(page: Page, label: string, call: (code: string) => Promise<ApiAnswer<T>>, done: (data: T) => void, kind: "main" | "danger" = "main") {
+/** A form that needs a code. `done` gets the answer; `lost` is said when none came, because the app may have done it. */
+function codeForm<T>(
+  page: Page,
+  label: string,
+  call: (code: string) => Promise<ApiAnswer<T>>,
+  done: (data: T) => void,
+  kind: "main" | "danger" = "main",
+  lost = "It may have worked: load this page again to see how it is now.",
+) {
+  let unsure = false;
   return form(
     [{ ...CODE, ...(kind === "danger" ? { hint: "Or one of your recovery codes." } : {}) }],
     label,
     async ({ code }) => {
-      if (!(await stillYou())) return undefined;
       const answer = await ask(call(code!));
       if (!page.shown()) return undefined;
       if (answer.ok) done(answer.data);
@@ -69,7 +86,10 @@ function codeForm<T>(page: Page, label: string, call: (code: string) => Promise<
       else if (["TWO_FACTOR_ON", "TWO_FACTOR_OFF", "TWO_FACTOR_NOT_SET_UP", "CONFLICT"].includes(answer.error.code))
         // Changed in another tab, or by a request whose answer got lost.
         go("two-factor", "This was changed meanwhile. Here is how it is now. If you have no recovery codes, make new ones.");
-      else return words(answer, OWN);
+      else {
+        unsure ||= answer.error.code === "NO_ANSWER";
+        return `${words(answer, { ...OWN, NO_ANSWER: "No answer came." })}${unsure ? ` ${lost}` : ""}`;
+      }
       return undefined;
     },
     kind,
@@ -77,7 +97,6 @@ function codeForm<T>(page: Page, label: string, call: (code: string) => Promise<
 }
 
 async function setUp(page: Page): Promise<void> {
-  if (!(await stillYou())) return;
   const answer = await ask(api.post("/api/auth/two-factor/setup"));
   if (!page.shown()) return;
   if (!answer.ok) {
@@ -140,6 +159,8 @@ export const twoFactor: Screen = {
         "Make new codes",
         (code) => api.post("/api/auth/two-factor/recovery-codes", { body: { code } }),
         (data) => showCodes(page, data.recoveryCodes),
+        "main",
+        "Your old recovery codes may no longer work: make new ones with the next code from your app.",
       ),
       h("h2", {}, "Turn it off"),
       text("Then your account is only as safe as your password or your mailbox."),

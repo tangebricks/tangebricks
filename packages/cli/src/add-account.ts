@@ -31,6 +31,8 @@ const BUILT = "public/account/js/";
 const HOME = "public/index.html";
 /** The app's own code answers its home page, so a file there would never be shown. */
 const HOME_ROUTE = /\.(?:get|all|on)\(\s*(?:"GET",\s*)?["'`]\/["'`]/;
+/** Routes of the owner's at the top: one of them may be the home page. */
+const HOME_ELSEWHERE = /\.route\(\s*["'`]\/["'`]/;
 const GROUPS_FILE = "account/groups.ts";
 /** Beside src/ and beside dist/ alike. */
 const SCREENS = fileURLToPath(new URL("../screens/", import.meta.url));
@@ -91,22 +93,35 @@ function withPages(text: string): { text: string; binding: string; notes: string
   const file = "wrangler.jsonc";
   const notes: string[] = [];
   const config = parseJsonc(file, text);
-  const assets = config.assets as { directory?: unknown; binding?: unknown } | undefined;
-  if (assets && String(assets.directory).replace(/^\.\/|\/$/g, "") !== "public")
-    throw new Error(`${file} serves the folder ${String(assets.directory)}; the screens need \`assets.directory\` to be public`);
+  const envs = Object.entries((config.env ?? {}) as Record<string, Json>);
+  // An env has its own bindings and may have its own build, and wrangler.jsonc of `npm create` repeats them in each.
+  const places: Array<{ path: string[]; at: Json }> = [...envs.map(([name, at]) => ({ path: ["env", name], at })), { path: [], at: config }];
+  const top = config.assets as { binding?: unknown } | undefined;
+  const binding = typeof top?.binding === "string" ? top.binding : ASSETS_BINDING;
   let out = text;
-  if (!assets) {
-    const ours = { directory: "public", binding: ASSETS_BINDING, ...ASSETS_CONFIG };
-    // An env has its own bindings, and wrangler.jsonc of `npm create` repeats this one in each.
-    for (const env of Object.keys((config.env ?? {}) as Json))
-      if ((config.env as Record<string, Json>)[env]!.assets === undefined) out = withEntry(file, out, ["env", env], "assets", ours);
-    out = withEntry(file, out, [], "assets", ours);
+  for (const { path, at } of places) {
+    const where = [...path, "assets"].join(".");
+    const assets = at.assets as { directory?: unknown; binding?: unknown; run_worker_first?: unknown } | undefined;
+    if (!assets) {
+      // An env without assets takes those at the top.
+      if (path.length === 0 || !top) out = withEntry(file, out, path, "assets", { directory: "public", binding, ...ASSETS_CONFIG });
+      continue;
+    }
+    if (String(assets.directory).replace(/^\.\/|\/$/g, "") !== "public")
+      throw new Error(`${file} serves the folder ${String(assets.directory)}; the screens need \`${where}.directory\` to be public`);
+    if (assets.binding === undefined) out = withEntry(file, out, [...path, "assets"], "binding", binding);
+    else if (assets.binding !== binding) notes.push(`${file}: ${where}.binding is not ${binding}, so the pages are not served there`);
+    if (assets.run_worker_first !== true)
+      notes.push(`${file}: set ${where}.run_worker_first to true, or the pages are served without the security headers of ${ASSETS_MODULE}`);
   }
-  const build = config.build as { command?: unknown } | undefined;
   // With a build command wrangler watches only these folders: without src, `npm run dev` would no longer see changes to the app.
-  if (!build) out = withEntry(file, out, [], "build", { command: BUILD, watch_dir: ["src", "account", "client"] });
-  else if (!String(build.command).includes(BUILD)) notes.push(`${file} has a build command of its own: add \`${BUILD}\` to it, or the pages are not built`);
-  return { text: out, binding: typeof assets?.binding === "string" ? assets.binding : ASSETS_BINDING, notes };
+  if (!config.build) out = withEntry(file, out, [], "build", { command: BUILD, watch_dir: ["src", "account", "client"] });
+  for (const { path, at } of places) {
+    const build = at.build as { command?: unknown } | undefined;
+    if (build && !String(build.command).includes(BUILD))
+      notes.push(`${file} has a build command of its own at ${[...path, "build"].join(".")}: add \`${BUILD}\` to it, or the pages are not built`);
+  }
+  return { text: out, binding, notes };
 }
 
 /** package.json with the `account` script, and the screens in `npm run typecheck`. */
@@ -137,10 +152,21 @@ function plan(folder: string): { files: Record<string, string>; kept: string[]; 
   if (missing.length > 0) throw new Error(`no ${missing.join(", no ")} here; run it in the folder of an app made by npm create or eject`);
   if (!has("client/api.ts") || !has("client/api.types.ts")) throw new Error("this app has no typed client yet; run `npx @tangebricks/cli@latest client` first");
 
-  const bricks = new Set(((JSON.parse(read("project.json")) as { bricks?: Array<{ id: string }> }).bricks ?? []).map((brick) => brick.id));
+  // A folder of that name with something else in it is not ours to fill, build and serve.
+  const taken = (path: string) => new Error(`this app has a folder ${path}/ of its own, and the screens need that name; rename yours first`);
+  const ours = ["account/main.ts", "account/frame/app.ts"].some((path) => has(path) && read(path).includes(HEADER));
+  if (has("account") && !ours) throw taken("account");
+  // js/ is built and not in git, so it can be left over from screens that were deleted.
+  const pages = has("public/account") ? readdirSync(join(folder, "public/account")).filter((name) => name !== "js") : [];
+  if (!ours && pages.length > 0 && !(has("public/account/links.js") && read("public/account/links.js").includes("reset-token"))) throw taken("public/account");
+
+  const project = JSON.parse(read("project.json")) as { identity?: unknown; bricks?: Array<{ id: string }> };
+  const bricks = new Set((project.bricks ?? []).map((brick) => brick.id));
   const every = screenGroups();
   const groups = every.filter((group) => bricks.has(group.brick));
   if (groups[0] !== every[0]) throw new Error(`the screens sign people in with ${every[0]!.brick}, and this app does not have that brick`);
+  if (typeof project.identity === "string" && project.identity !== every[0]!.brick)
+    throw new Error(`the screens sign people in with ${every[0]!.brick}, and this app uses ${project.identity} for that`);
   const paths = (JSON.parse(read("openapi.json")) as { paths?: Record<string, Record<string, { responses?: Json }>> }).paths ?? {};
   for (const group of groups)
     for (const need of group.needs) {
@@ -179,10 +205,10 @@ function plan(folder: string): { files: Record<string, string>; kept: string[]; 
         if (files[`account/${name}/group.ts`]) notes.push(`you changed ${GROUPS_FILE}: add the group of ./${name}/group.ts to it to show those screens`);
   }
 
-  const pages = withPages(read("wrangler.jsonc"));
+  const wrangler = withPages(read("wrangler.jsonc"));
   const scripts = withScripts(read("package.json"));
-  notes.push(...pages.notes, ...scripts.notes);
-  files["wrangler.jsonc"] = pages.text;
+  notes.push(...wrangler.notes, ...scripts.notes);
+  files["wrangler.jsonc"] = wrangler.text;
   files["package.json"] = scripts.text;
   files["tsconfig.json"] = withoutAccount(read("tsconfig.json"));
   const ignored = has(".gitignore") ? read(".gitignore") : "";
@@ -190,7 +216,7 @@ function plan(folder: string): { files: Record<string, string>; kept: string[]; 
   const entry = read("src/index.ts");
   if (!has(ASSETS_MODULE)) {
     // Somebody with a not-found handler of their own has put the call in it already, as docs/account-screens.md shows.
-    const wired = entry.includes("serveAsset(") ? entry : wireAssets(entry, pages.binding);
+    const wired = entry.includes("serveAsset(") ? entry : wireAssets(entry, wrangler.binding);
     if (!wired)
       throw new Error(
         "src/index.ts was changed so that this command cannot add the serving of public/ to it (a not-found handler of your own, for example). docs/account-screens.md says what to add, then run this again",
@@ -200,7 +226,7 @@ function plan(folder: string): { files: Record<string, string>; kept: string[]; 
   }
   // The app's emails link to the home page, with the token after the #.
   if (HOME_ROUTE.test(entry)) delete files[HOME];
-  if (has(HOME) || HOME_ROUTE.test(entry)) {
+  if (has(HOME) || HOME_ROUTE.test(entry) || HOME_ELSEWHERE.test(entry)) {
     const pagesText = (has("public") ? readdirSync(join(folder, "public"), { recursive: true, encoding: "utf8" }) : [])
       .filter((path) => /\.(?:html|m?js)$/.test(path) && !path.replaceAll("\\", "/").startsWith("account/"))
       .map((path) => read(join("public", path)));

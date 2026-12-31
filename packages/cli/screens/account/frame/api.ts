@@ -5,6 +5,15 @@ import type { ApiAnswer, ApiError } from "../../client/api.ts";
 const ANSWER_WITHIN_MS = 20_000;
 
 let workspaceId: string | undefined;
+let userId: string | undefined;
+
+/**
+ * Whose page this is. Every later call says it, and the app refuses the call when somebody else is signed in by then: all
+ * tabs of a browser share one session, and another tab can have signed in another person.
+ */
+export function onlyFor(id: string | undefined): void {
+  userId = id;
+}
 
 /** The workspace of every later call. Forgotten when the page is loaded again. */
 export function useWorkspace(id: string | undefined): void {
@@ -13,13 +22,38 @@ export function useWorkspace(id: string | undefined): void {
 
 export const api = createClient({
   workspaceId: () => workspaceId,
-  fetch: (url, init) => fetch(url, { ...init, cache: "no-store", signal: init.signal ?? AbortSignal.timeout(ANSWER_WITHIN_MS) }),
+  fetch: (url, init) => {
+    const headers = new Headers(init.headers);
+    if (userId) headers.set("x-expected-user", userId);
+    return fetch(url, { ...init, headers, cache: "no-store", signal: init.signal ?? AbortSignal.timeout(ANSWER_WITHIN_MS) });
+  },
 });
 
-/** The answer of a call. When none came (no network, too slow) that is an answer too: the code is NO_ANSWER. */
+const OTHER = "somebody-else";
+
+/** Loads the page again, because somebody else is signed in now; what it showed was for another person. */
+export function startAgain(): void {
+  window.history.replaceState(OTHER, "");
+  window.location.reload();
+}
+
+/** Whether the page was started again for that reason; true once. */
+export function startedAgain(): boolean {
+  if (window.history.state !== OTHER) return false;
+  window.history.replaceState(null, "");
+  return true;
+}
+
+/**
+ * The answer of a call. When none came (no network, too slow) that is an answer too: the code is NO_ANSWER, and nobody
+ * knows whether the app did what was asked. When somebody else is signed in now, the page starts again for them.
+ */
 export async function ask<T>(call: Promise<ApiAnswer<T>>): Promise<ApiAnswer<T>> {
   try {
-    return await call;
+    const answer = await call;
+    if (answer.ok || answer.error.code !== "OTHER_USER") return answer;
+    startAgain();
+    return await new Promise<never>(() => {});
   } catch {
     return { ok: false, status: 0, error: { code: "NO_ANSWER", message: "", body: undefined }, headers: new Headers() };
   }

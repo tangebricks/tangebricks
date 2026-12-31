@@ -23,7 +23,8 @@ export function accountScreenProblems(folder: string, run: Run): string[] {
   must("npm run typecheck with the screens", run("npm", ["run", "typecheck"]));
 
   // Deleting them is all it takes to be without them.
-  const aside = (path: string) => join(folder, `${path.replaceAll("/", "-")}.aside`);
+  // In node_modules, where neither tsc nor wrangler looks for the app's own files.
+  const aside = (path: string) => join(folder, "node_modules", `.aside-${path.replaceAll("/", "-")}`);
   for (const path of PLACES) renameSync(join(folder, path), aside(path));
   try {
     must("npm run typecheck without the screens", run("npm", ["run", "typecheck"]));

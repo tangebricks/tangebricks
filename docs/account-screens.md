@@ -25,7 +25,8 @@ The command writes:
 | `wrangler.jsonc`, `package.json`, `tsconfig.json`, `.gitignore`, `src/index.ts` | the few lines that build and serve the pages |
 
 It never replaces a file of yours: run it again and it keeps what is there. When it cannot add the pages, it says why and
-writes nothing. `npx @tangebricks/cli@latest upgrade` does not touch the pages either, so later improvements do not reach
+writes nothing; that is so when the app has a folder `account/` of its own. Read what it prints: it names what your app has
+already and you have to change by hand. `npx @tangebricks/cli@latest upgrade` does not touch the pages either, so later improvements do not reach
 them by themselves.
 
 An older app may be told to run `npx @tangebricks/cli@latest client` or `upgrade --apply` first.
@@ -76,8 +77,10 @@ Worker's code is also in another folder, add that folder.
 
 ## Remove them
 
-Delete `account/` and `public/account/`. The app builds without them. If nothing else is in `public/`, you can leave the
-other lines, or take out what the command added.
+1. Delete `account/` and `public/account/`. The app builds without them.
+2. If the command made `public/index.html`, it uses files of those folders: change it or delete it.
+3. If `public/` is now empty, take `assets` out of `wrangler.jsonc` (also under `env`), because a deploy stops when the
+   folder is missing. You can take out `build` too.
 
 ## What they do not do
 

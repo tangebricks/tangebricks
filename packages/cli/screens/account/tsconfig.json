@@ -12,5 +12,5 @@
     "rootDir": "..",
     "outDir": "../public/account/js"
   },
-  "include": ["**/*.ts"]
+  "files": ["main.ts"]
 }
