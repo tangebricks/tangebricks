@@ -4,7 +4,8 @@ import { addMissingColumns } from "./studio-schema-check.ts";
 
 // Story 16.8: every place where Studio keeps something about a person, an organization or a project, and what becomes of it
 // when that is deleted. test/stored-data.test.ts compares this list with the real database and with wrangler.jsonc, so a new
-// table or Durable Object fails there until somebody decides about it here.
+// table or Durable Object fails there until somebody decides about it here. docs/what-studio-stores.md is the same list for people,
+// and the test compares it too.
 
 export interface StoredTable {
   /** What it holds, in words for people. */
@@ -72,9 +73,14 @@ export const STORED_TABLES: Readonly<Record<string, StoredTable>> = {
   session: notOfOrg("Where a person is signed in: network address, browser, a digest of the session token", "Belongs to the person", PERSON_GOES, {
     person: "userId",
   }),
-  account: notOfOrg("How a person signs in: a password hash, or the tokens of their sign-in with GitHub", "Belongs to the person", PERSON_GOES, {
-    person: "userId",
-  }),
+  account: notOfOrg(
+    "How a person signs in: a password hash, or GitHub's id for them. The tokens GitHub gives are not stored",
+    "Belongs to the person",
+    PERSON_GOES,
+    {
+      person: "userId",
+    },
+  ),
   verification: notOfOrg(
     "A sign-in with GitHub that has begun",
     "Ends by itself within minutes and names no organization",

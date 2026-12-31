@@ -32,6 +32,8 @@ import {
   suspendNewTokenStatement,
   suspendedNote,
 } from "./suspensions.ts";
+import { auditAddressCode } from "./audit-address.ts";
+import { seesPrivateDetails, withoutPrivateDetails } from "./audit-details.ts";
 import { termsNote } from "./terms.ts";
 import { deleteOrganization } from "./organization-deletion.ts";
 import { AUDIT_LOG_NO_UPDATE_DDL, jsonWithoutAddress } from "./stored-data.ts";
@@ -99,7 +101,6 @@ export interface StudioAuditLogInput {
   targetRef?: string | null;
   metadata?: Record<string, unknown> | null;
   details?: Record<string, unknown> | null;
-  ipHash?: string | null;
   request?: Request | null;
 }
 
@@ -116,7 +117,6 @@ export interface StudioAuditLogRecord {
   targetRef: string;
   metadata: Record<string, unknown>;
   details: Record<string, unknown> | null;
-  ipHash: string;
   createdAt: string;
 }
 
@@ -501,15 +501,6 @@ export async function resolveStudioCaller(
   };
 }
 
-async function computeAuditIpHash(request?: Request | null, explicitIpHash?: string | null): Promise<string> {
-  if (explicitIpHash && explicitIpHash.trim().length > 0) {
-    return explicitIpHash.trim();
-  }
-  const rawIp = request?.headers.get("cf-connecting-ip")?.trim() || request?.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "127.0.0.1";
-  const digest = await sha256Hex(`px-audit-ip:${rawIp}`);
-  return `sha256:${digest.slice(0, 16)}`;
-}
-
 /** Refused callers from outside an organization: how many rows a day its log takes from one person, and from all together. */
 const OUTSIDER_AUDIT_ROWS_PER_DAY = { person: 3, all: 20 };
 
@@ -525,7 +516,7 @@ export async function recordStudioAuditLog(db: D1Like, entry: StudioAuditLogInpu
     await db.batch(await studioAuditLogStatements(db, entry));
     return;
   }
-  const { orgId, actorType, actorId, action, status, ipHash, request } = entry;
+  const { orgId, actorType, actorId, action, status, request } = entry;
   const project = entry.projectId
     ? await db.prepare("SELECT project_id FROM projects WHERE project_id = ? AND org_id = ?").bind(entry.projectId, orgId).first<{ project_id: string }>()
     : null;
@@ -537,7 +528,7 @@ export async function recordStudioAuditLog(db: D1Like, entry: StudioAuditLogInpu
   await db.batch([
     ...(await studioAuditLogStatements(
       db,
-      { orgId, projectId: project?.project_id ?? null, targetRef: ownToken, actorType, actorId, action, status, ipHash, request, details },
+      { orgId, projectId: project?.project_id ?? null, targetRef: ownToken, actorType, actorId, action, status, request, details },
       {
         sql: `(?1 = 'unassigned' OR EXISTS (SELECT 1 FROM studio_orgs WHERE id = ?1))
           AND (${outsiders}) < ?3 AND (${outsiders} AND actor_id = ?4) < ?5 AND (${outsiders} AND actor_id = ?4 AND action = ?6) = 0`,
@@ -600,7 +591,7 @@ export async function studioAuditLogStatements(db: D1Like, entry: StudioAuditLog
   const targetRef =
     entry.targetRef?.trim() ||
     (typeof mergedMetadata.targetRef === "string" && mergedMetadata.targetRef.trim() ? mergedMetadata.targetRef.trim() : (entry.projectId ?? entry.orgId));
-  const ipHash = await computeAuditIpHash(entry.request, entry.ipHash);
+  const addressCode = await auditAddressCode(entry.request);
 
   const param = (n: number) => `?${when.binds.length + n + 1}`;
   // Story 16.8: the log of a deleted organization holds no email address, also when this is written after the deletion. Nor does
@@ -642,7 +633,7 @@ export async function studioAuditLogStatements(db: D1Like, entry: StudioAuditLog
         targetRef,
         metadataJson,
         detailsJson,
-        ipHash,
+        addressCode,
         nowIso,
         ...(inviteId !== null ? [inviteId] : (account ?? [])),
       ),
@@ -662,6 +653,8 @@ export async function queryStudioAuditLogs(
     projectId?: string;
     action?: string;
     limit?: number;
+    /** Story 16.9: also addresses and hints of keys (audit-details.ts). Whoever asks for a log has to decide this. */
+    privateDetails: boolean;
   },
 ): Promise<StudioAuditLogRecord[]> {
   await ensureStudioD1Schema(db);
@@ -680,7 +673,7 @@ export async function queryStudioAuditLogs(
 
   const rows = await db
     .prepare(
-      `SELECT id, ts, org_id, project_id, actor_type, actor_id, actor, action, status, target_ref, metadata_json, details_json, ip_hash, created_at
+      `SELECT id, ts, org_id, project_id, actor_type, actor_id, actor, action, status, target_ref, metadata_json, details_json, created_at
        FROM studio_audit_logs
        WHERE ${whereClauses.join(" AND ")}
        ORDER BY ts DESC, created_at DESC
@@ -700,11 +693,10 @@ export async function queryStudioAuditLogs(
       target_ref: string;
       metadata_json: string | null;
       details_json: string | null;
-      ip_hash: string;
       created_at: string;
     }>();
 
-  return (rows.results ?? []).map((row) => {
+  const records = (rows.results ?? []).map((row) => {
     let parsedMeta: Record<string, unknown> = {};
     if (row.metadata_json) {
       try {
@@ -737,10 +729,10 @@ export async function queryStudioAuditLogs(
       targetRef: row.target_ref || row.project_id || row.org_id,
       metadata: parsedMeta,
       details: parsedDetails ?? (Object.keys(parsedMeta).length > 0 ? parsedMeta : null),
-      ipHash: row.ip_hash || "sha256:local",
       createdAt: row.created_at,
     };
   });
+  return filters.privateDetails ? records : withoutPrivateDetails(records);
 }
 
 /**
@@ -1699,12 +1691,15 @@ function userCreatedMs(value: unknown): number | null {
 // Auth's own limiter, so they get the shared SDK limiter with the same buckets and numbers as the core-auth brick.
 // Counters live in STUDIO_DB's px_rate_limits; the schema step runs first so a fresh database has the table. Auth rules
 // fail closed: a limiter that cannot count answers 503. Operators tune the numbers with PX_RATE_LIMITS.
-const STUDIO_AUTH_RATE_LIMITS = {
+export const STUDIO_AUTH_RATE_LIMITS = {
   loginIp: { bucket: "auth-login-ip", limit: 20, windowSeconds: 600, key: "ip", failClosed: true },
   loginAccount: { bucket: "auth-login-account", limit: 10, windowSeconds: 600, key: "field:email", failClosed: true },
   signupIp: { bucket: "auth-signup-ip", limit: 5, windowSeconds: 3600, key: "ip", failClosed: true },
 } satisfies Record<string, RateLimitRule>;
-const studioDb = { db: (env: Record<string, unknown>) => env.STUDIO_DB as D1Like | undefined };
+export const studioDb = {
+  db: (env: Record<string, unknown>) => env.STUDIO_DB as D1Like | undefined,
+  secret: (env: Record<string, unknown>) => env.BETTER_AUTH_SECRET as string | undefined,
+};
 
 type MemberOrgRow = { id: string; slug: string; name: string; role: StudioOrgRole; created_at: string; suspended: number };
 
@@ -3804,6 +3799,7 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
 
     const entries = await queryStudioAuditLogs(db, {
       orgId,
+      privateDetails: seesPrivateDetails(resolved.caller, callerMember.role),
       ...(projectFilter ? { projectId: projectFilter } : {}),
       ...(actionFilter ? { action: actionFilter } : {}),
       ...(limit && Number.isFinite(limit) ? { limit } : {}),

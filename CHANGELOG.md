@@ -483,6 +483,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Studio's activity log shows invited email addresses, hints of keys and names of Cloudflare accounts to owners and admins
+  only**, like the members page. Everybody else in the organization, and agents, see the same entries without them. The code
+  for a network address in the log is made with Studio's own secret. It is in no answer: `ipHash` is gone from the entries.
+- **An invitation to an organization is deleted 30 days after it was answered, was withdrawn or ran out**, when the
+  [daily clean-up](docs/running-a-studio.md#daily-clean-up) is on.
+- **[What Studio stores](docs/what-studio-stores.md)** lists every table, how long it is kept and when it is deleted. The docs also
+  say how to switch off Cloudflare's request logs.
 - **`openapi.json` describes a table's routes as they answer.** A record comes as `{ item }`, a list has `total`, `limit` and
   `offset`, a delete answers `{ deleted: true }`, an optional field can be null, and there is no `workspace_id`. The list's
   `limit` and `offset` and the error answers are described too, and `X-Workspace-Id` is no longer required, because an API

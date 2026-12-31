@@ -697,7 +697,6 @@ describe("the audit log tab", () => {
     action: "project.ops",
     targetRef: null,
     metadata: {},
-    ipHash: "",
   });
 
   it("a Show more that fails keeps the entries already shown, with the failure and Try again under them", async () => {
