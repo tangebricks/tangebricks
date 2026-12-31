@@ -31,7 +31,9 @@ export function runProofCheckCli(argv: string[] = process.argv.slice(2)): number
 
   const proofPath = join(targetRoot, "PROOF.md");
   const verdictsPath = join(targetRoot, "evidence", "verdicts.json");
-  const hypothesesPath = existsSync(join(targetRoot, "hypotheses.json")) ? join(targetRoot, "hypotheses.json") : join(repoRoot, "hypotheses.json");
+  const hypothesesPath = existsSync(join(targetRoot, "proof", "hypotheses.json"))
+    ? join(targetRoot, "proof", "hypotheses.json")
+    : join(repoRoot, "proof", "hypotheses.json");
 
   if (!existsSync(proofPath)) {
     console.error(`PROOF.md does not exist at ${proofPath}`);

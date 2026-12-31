@@ -258,7 +258,7 @@ describe("UC2.3 wireName and identifier/operationId collision detection", () => 
   });
 
   it("AC2: analyzeSpec covers 612/612 Stripe ops and 1254/1254 GitHub ops, every collision member suffixed and reported", () => {
-    const cacheDir = resolve(__dirname, "../../../corpus/real-specs/.cache");
+    const cacheDir = resolve(__dirname, "../../../proof/corpus/real-specs/.cache");
     if (!existsSync(cacheDir)) {
       console.warn("Corpus cache not found, skipping AC2 corpus test");
       return;

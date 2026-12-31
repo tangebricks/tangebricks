@@ -16,7 +16,7 @@ The harness categorizes structural losses (erased types, lost enums/defaults, dr
 ## Commands
 
 ```bash
-# 1. Fetch & verify pinned specs into corpus/real-specs/.cache/
+# 1. Fetch & verify pinned specs into proof/corpus/real-specs/.cache/
 pnpm fidelity:fetch
 
 # 2. Measure current importer fidelity and write evidence/importer-fidelity.json

@@ -133,7 +133,7 @@ describe("H3 known limit: code in the same isolate", () => {
   // This documents what the design does NOT prevent. An executor is ordinary code running in the same
   // isolate as the host, and the Workers runtime lets any module import the global env. So the scoped
   // `ctx.secret()` stops graph authors and well-behaved bricks, not a hostile brick author. If this ever
-  // starts failing, the limit has moved and the H3 caveat in hypotheses.json should be revisited.
+  // starts failing, the limit has moved and the H3 caveat in proof/hypotheses.json should be revisited.
   test("KNOWN LIMIT: a hostile executor can read an undeclared secret by importing env directly", async () => {
     const result = await run("test.hostile", () => ({ out: env[UNDECLARED] }));
     expect(result.ok).toBe(true);

@@ -204,7 +204,7 @@ describe("UC2.2 import report lossy branches and skipped operations", () => {
 
     for (const specDef of corpusSpecs) {
       it(`covers all ${specDef.expectedOps} operations for ${specDef.id}`, () => {
-        const cacheDir = resolve(repoRoot, "corpus/real-specs/.cache");
+        const cacheDir = resolve(repoRoot, "proof/corpus/real-specs/.cache");
         if (!existsSync(cacheDir)) {
           console.warn("Corpus cache directory not found, skipping corpus coverage test");
           return;

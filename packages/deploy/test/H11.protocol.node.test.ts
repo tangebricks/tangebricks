@@ -33,7 +33,7 @@ const names = resourceNames(SUFFIX);
 const URL_BASE = `https://${names.script}.fake-subdomain.workers.dev`;
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
-const h11 = parseHypotheses(JSON.parse(readFileSync(join(root, "hypotheses.json"), "utf8"))).hypotheses.find((h) => h.id === "H11")!;
+const h11 = parseHypotheses(JSON.parse(readFileSync(join(root, "proof", "hypotheses.json"), "utf8"))).hypotheses.find((h) => h.id === "H11")!;
 const NINE = [
   "oneWorkflowClassRanAllGraphs",
   "graphReadFromD1",

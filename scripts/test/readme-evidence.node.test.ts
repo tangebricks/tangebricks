@@ -30,7 +30,7 @@ function tempRoot(): string {
   const root = mkdtempSync(join(tmpdir(), "readme-evidence-"));
   temps.push(root);
   cpSync(join(repoRoot, "evidence"), join(root, "evidence"), { recursive: true });
-  cpSync(join(repoRoot, "hypotheses.json"), join(root, "hypotheses.json"));
+  cpSync(join(repoRoot, "proof", "hypotheses.json"), join(root, "proof", "hypotheses.json"));
   cpSync(join(repoRoot, "README.md"), join(root, "README.md"));
   return root;
 }

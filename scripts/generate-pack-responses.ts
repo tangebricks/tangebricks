@@ -45,7 +45,7 @@ for (const app of packs) {
   CURRENT = app;
   const dir = `${repo}/integrations/${app}`;
   const curation = JSON.parse(readFileSync(`${dir}/curation.config.json`, "utf8"));
-  const upstream = load(`${repo}/corpus/real-specs/.cache/${curation.upstream.corpusSpec}.json`);
+  const upstream = load(`${repo}/proof/corpus/real-specs/.cache/${curation.upstream.corpusSpec}.json`);
   const upOps = extractOpenApi3Operations(upstream as any);
   const fixturePath = `${dir}/openapi.json`;
   const fixture = JSON.parse(readFileSync(fixturePath, "utf8"));
@@ -99,7 +99,7 @@ for (const app of packs) {
 CURRENT = "google";
 const googleDir = `${repo}/integrations/google`;
 const gCuration = JSON.parse(readFileSync(`${googleDir}/curation.config.json`, "utf8"));
-const docs = ["google-calendar", "google-drive", "google-gmail", "google-sheets"].map((n) => load(`${repo}/corpus/real-specs/.cache/${n}.json`));
+const docs = ["google-calendar", "google-drive", "google-gmail", "google-sheets"].map((n) => load(`${repo}/proof/corpus/real-specs/.cache/${n}.json`));
 const upOps = new Map<string, any>();
 const rawRefs = new Map<string, string>();
 for (const doc of docs) {

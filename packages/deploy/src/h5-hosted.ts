@@ -7,7 +7,7 @@ import type { Attempt, ClientLog, UrlEvent } from "./h10.ts";
 import type { CallRecord, Client } from "./provisioner/cloudflare.ts";
 import type { ResourceNames } from "./provisioner/names.ts";
 
-// The wallet's money invariant on Cloudflare's hosted D1 (H5's extra evidence, holdsOnHostedD1). The rule is in hypotheses.json (H5's
+// The wallet's money invariant on Cloudflare's hosted D1 (H5's extra evidence, holdsOnHostedD1). The rule is in proof/hypotheses.json (H5's
 // note) and was committed before this file existed. In short: the same 20 mixed workloads as the local sweep, each on a fresh
 // scratch wallet in the proof's own hosted database; deductions go through the deployed Worker's route; top-ups, which the Worker cannot
 // credit (its payment gateway is the fake one), are confirmed twice at once by this repository's own wallet code running here against the

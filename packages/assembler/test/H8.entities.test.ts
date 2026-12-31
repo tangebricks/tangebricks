@@ -8,7 +8,7 @@ import type { D1Like } from "@tangebricks/sdk";
 //
 // Written and owned by this repository; the assembler does not produce it. It drives the project the setup step wrote
 // to out/invoice-flow/ (bricks: workspaces, wallet, dynamic entities; one declared entity: invoices) through its public
-// routes, as members of two workspaces and as strangers. Titles are fixed in h8-entity-tests.json: renaming, skipping or
+// routes, as members of two workspaces and as strangers. Titles are fixed in proof/h8-entity-tests.json: renaming, skipping or
 // removing one makes H8 fail.
 interface App {
   fetch(request: Request, env: unknown): Response | Promise<Response>;
@@ -518,7 +518,7 @@ describe("the wallet beside the entities still keeps its tenants apart", () => {
 
 test("H8 report", async ({ task }) => {
   // Each boolean is computed from a fresh world and its own scenario; none is a constant. scripts/verify.ts additionally
-  // refuses to believe them unless every test in h8-entity-tests.json ran once and passed.
+  // refuses to believe them unless every test in proof/h8-entity-tests.json ran once and passed.
   const ok: Record<string, boolean[]> = { tenantACrud: [], tenantBDenied: [], bodyWorkspaceIgnored: [], hostileInputsSafe: [], walletStillDenied: [] };
 
   let w = await world();

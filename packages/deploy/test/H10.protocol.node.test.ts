@@ -33,7 +33,7 @@ const KEY = "9f".repeat(32);
 const SUFFIX = "0a1b2c3d";
 const LEAK_CLEAN = { filesScanned: 120, found: [], scannedFor: ["token", "accountId", "accessKey"] };
 
-const h10 = parseHypotheses(JSON.parse(readFileSync(join(root, "hypotheses.json"), "utf8"))).hypotheses.find((h) => h.id === "H10")!;
+const h10 = parseHypotheses(JSON.parse(readFileSync(join(root, "proof", "hypotheses.json"), "utf8"))).hypotheses.find((h) => h.id === "H10")!;
 
 // ---- the project, built once and reused: the bundle is byte-identical on a rebuild (checked in bundle.node.test.ts)
 type Built = Awaited<ReturnType<H10Deps["build"]>>;

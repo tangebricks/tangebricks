@@ -10,7 +10,7 @@ import walletMigration0004 from "../migrations/0004_milli_credits.sql?raw";
 import walletMigration0005 from "../migrations/0005_paid_credits.sql?raw";
 import { createWallet, creditWalletBricks, creditWalletExecutors } from "../src/index.ts";
 
-// Rewritten from cephlow apps/api-worker/src/routes/clientGenerate.test.ts (see ported-tests.json). The originals drive
+// Rewritten from cephlow apps/api-worker/src/routes/clientGenerate.test.ts (see proof/ported-tests.json). The originals drive
 // POST /batches/:id/client-generate, which also needs a KV approvals cache, certificates and batches; those are out of
 // scope. These carry the same three behaviours through the brick's own deduction, and, unlike the originals (which
 // check only a status code, or that one SQL string was not prepared), they check the real balance and ledger.

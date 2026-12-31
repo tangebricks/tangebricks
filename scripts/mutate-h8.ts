@@ -48,7 +48,7 @@ function h8(): string {
     .map((l) => l.trim().replace(/^- (check )?/, ""))
     .join("; ");
   const extra = lines
-    .filter((l) => /^(entity named in code|h8-entity-tests\.json: (?!not found))/.test(l))
+    .filter((l) => /^(entity named in code|proof\/h8-entity-tests\.json: (?!not found))/.test(l))
     .map((l) => l.slice(0, 80))
     .slice(0, 1)
     .join("");

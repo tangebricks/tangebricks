@@ -56,7 +56,7 @@ All notable changes.
 
 /**
  * A throwaway repository: two real bricks, their catalog, a CHANGELOG.md with an Unreleased section, and (withEvidence)
- * the real README, hypotheses.json and evidence the README's generated section and the evidence snapshot read. Tagged
+ * the real README, proof/hypotheses.json and evidence the README's generated section and the evidence snapshot read. Tagged
  * v0.3.0 without a release snapshot, as the real v0.3.0 is.
  */
 function fixtureRepo(withEvidence = false, withVerdicts = true): string {
@@ -76,7 +76,7 @@ function fixtureRepo(withEvidence = false, withVerdicts = true): string {
     cpSync(join(repoRoot, "evidence", "verdicts.json"), join(root, "evidence", "verdicts.json"));
   }
   if (withEvidence) {
-    for (const file of ["README.md", "hypotheses.json", "evidence/brick-tiers.json", "evidence/cross-tenant-fuzz.json"]) {
+    for (const file of ["README.md", "proof/hypotheses.json", "evidence/brick-tiers.json", "evidence/cross-tenant-fuzz.json"]) {
       mkdirSync(join(root, file, ".."), { recursive: true });
       cpSync(join(repoRoot, file), join(root, file));
     }

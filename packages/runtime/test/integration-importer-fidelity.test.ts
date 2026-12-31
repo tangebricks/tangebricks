@@ -4,7 +4,7 @@ import type { IntegrationManifestFile, IntegrationPagination } from "@tangebrick
 import type { ExecutionContext } from "@tangebricks/sdk";
 import { importIntegrationCore } from "@tangebricks/integrations/worker";
 import type { CurationConfig } from "@tangebricks/integrations/worker";
-import cashfreeSpec from "../../../corpus/extra/cashfree-pg-min.openapi.json";
+import cashfreeSpec from "../../../proof/corpus/extra/cashfree-pg-min.openapi.json";
 import { IntegrationCallError, callOperation, createIntegrationOperationExecutor } from "../src/index.ts";
 
 // Story 6.14: every altered name reaches the wire under its original name (header, query, path, cookie, body), and

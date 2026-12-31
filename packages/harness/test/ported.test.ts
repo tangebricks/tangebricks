@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import portListJson from "../../../ported-tests.json";
+import portListJson from "../../../proof/ported-tests.json";
 import { PortListSchema, checkPortedTests } from "../src/ported.ts";
 import type { PortList, TestOutcome } from "../src/ported.ts";
 
@@ -60,7 +60,7 @@ describe("PortListSchema", () => {
   });
 });
 
-describe("the committed ported-tests.json", () => {
+describe("the committed proof/ported-tests.json", () => {
   const committed = PortListSchema.parse(portListJson);
 
   test("lists the 10 workspace-middleware tests, the 9 payment tests and the 3 deduction tests", () => {
