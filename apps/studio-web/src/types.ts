@@ -2270,7 +2270,7 @@ export function computeStudioValidationIssues(
       } else {
         const wf = state.workflows.find((w) => (sr.workflowId ?? w.id) === w.id && w.nodes.some((n) => n.id === sr.targetId));
         pushIssue({
-          id: `secret:status:node:${sr.targetId}:${sr.secretName}`,
+          id: `secret:status:node:${sr.workflowId ? `${sr.workflowId}:` : ""}${sr.targetId}:${sr.secretName}`,
           code: `SECRET_${meta.status.toUpperCase()}`,
           severity: "error",
           category: "secret",

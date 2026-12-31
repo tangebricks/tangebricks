@@ -2,14 +2,12 @@
 import { lockOfFiles, sha256Hex } from "@tangebricks/assembler";
 import { projectSecrets } from "../project-signing.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
-import { openVaultValue, SECRET_UNREADABLE } from "../root-keys.ts";
-import { secretServes } from "../secret-scope.ts";
-import { RESERVED_SECRET_NAMES } from "../reserved-secret-names.ts";
 import { realUploadCompatibilityFlags } from "../generated-secrets.ts";
 import { composeOrRefuse, kitsForDeploy } from "../deploy-kits.ts";
 import type { ComposedUploadFields } from "../deploy-kits.ts";
 import type { DeployContext } from "./context.ts";
 import { StudioDeployRefusal } from "./refusal.ts";
+import { secretsForUpload } from "./upload-secrets.ts";
 import type { createStudioTokenResolver } from "../security/token-vault.ts";
 import { deriveEnvironmentResourceNames } from "../../../../packages/deploy/src/target.ts";
 import type { CloudflareApiClient, DeployEnvName, DeployTarget } from "../../../../packages/deploy/src/target.ts";
@@ -33,6 +31,8 @@ export async function prepareRealWorkerUpload(
     buildHash: string;
     target: DeployTarget;
     configuredSecretValues: Record<string, string>;
+    /** Whether the deploy takes what Preview ran (a promotion, or a rollback to one): only then a secret of Preview serves Production. */
+    promoted: boolean;
     /** Story 3.3: the Worker's own public origin (its workers.dev address), bound as PX_APP_BASE_URL for links in emails. */
     appOrigin?: string;
     kitHash?: string | undefined;
@@ -150,33 +150,7 @@ export async function prepareRealWorkerUpload(
     PX_TELEMETRY_SECRET: signing.controlPlane,
     PX_TELEMETRY_WEBHOOK_SECRET: signing.webhook,
   };
-  // Brick secrets: the vault's plaintext, decrypted here and sent only in the secret's own request body.
-  for (const [name, value] of Object.entries(params.configuredSecretValues)) {
-    if (!value.startsWith("sealed:")) continue;
-    if (RESERVED_SECRET_NAMES.has(name)) continue; // story 14.45: a plan refuses it; a rollback to before that keeps Studio's own
-    const row = await env.STUDIO_DB.prepare(
-      "SELECT ciphertext_b64, iv_b64, env_scope FROM studio_secret_vault WHERE project_id = ? AND ref = ? AND status = 'valid' LIMIT 1",
-    )
-      .bind(project, value.slice("sealed:".length))
-      .first<{ ciphertext_b64: string; iv_b64: string; env_scope: string }>();
-    if (!row) {
-      throw new StudioDeployRefusal(
-        "SECRET_NOT_IN_VAULT",
-        `The secret ${name} is bound to ${value.slice("sealed:".length)}, which has no valid row in this project's vault: store it again before deploying.`,
-        422,
-      );
-    }
-    if (!secretServes(row.env_scope, envName, { promoted: true })) {
-      throw new StudioDeployRefusal("SECRET_NOT_IN_VAULT", `The secret ${name} was saved for ${row.env_scope} only while this deploy ran: plan again.`, 422);
-    }
-    secrets[name] = await openVaultValue(env, row.ciphertext_b64, row.iv_b64).catch(() => {
-      throw new StudioDeployRefusal(
-        SECRET_UNREADABLE,
-        `The secret ${name} is saved, but Studio has no key that opens it. Nothing was uploaded and the value was not changed: the people who run this Studio can set the key it was saved with (docs/running-a-studio.md, "Keys").`,
-        500,
-      );
-    });
-  }
+  Object.assign(secrets, await secretsForUpload(env, project, envName, params.configuredSecretValues, params.promoted));
   return {
     ...composed?.fields,
     bundleCode: composed?.bundleCode ?? built!.code,

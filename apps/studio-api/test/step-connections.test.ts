@@ -229,4 +229,12 @@ describe("the connection an app step uses in Studio", () => {
     await load(edited);
     expect(await refs()).toEqual([]);
   });
+
+  it("Studio's own record of secrets is left out of an answer however the address is written", async () => {
+    const w = await world({ secretHashes: { API_KEY: "h" } });
+    for (const start of ["/api", "/%61pi"]) {
+      const res = await call(`${start}/projects/${w.project}`, w);
+      expect([res.status, res.text.includes("wf_msg"), res.text.includes("secretHashes")]).toEqual([200, true, false]);
+    }
+  });
 });

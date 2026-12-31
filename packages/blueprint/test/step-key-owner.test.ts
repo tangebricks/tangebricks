@@ -10,7 +10,9 @@ import {
   semanticHash,
   stepKey,
   withEndedStepKeys,
+  withKeysOfAddedSteps,
 } from "../src/index.ts";
+import { importedIntegration } from "./support/imported-integration.ts";
 import type { BlueprintState, Op } from "../src/index.ts";
 
 const SEND = "int:discord.createMessage";
@@ -95,6 +97,41 @@ describe("a step of another workflow with the same id", () => {
   });
 });
 
+describe("a key bound without its workflow", () => {
+  const shared = () => commit(start(), [addStep("wf_b", "send")]);
+
+  test("before the second step is added is the first step's", () => {
+    const { state } = commit(start(), [bind("send", "sec_new"), addStep("wf_b", "send")]);
+    expect([keyIn(state, "wf_a"), keyIn(state, "wf_b")]).toEqual(["sec_new", null]);
+  });
+
+  test("never takes the key of one of two steps, and one that was ended does not come back", () => {
+    const { state } = commit(shared().state, [bind("send", "sec_new")]);
+    expect([keyIn(state, "wf_a"), keyIn(state, "wf_b")]).toEqual(["sec_a", null]);
+    const { type: _, ref: __, ...slot } = bind("send", "");
+    const ended = commit(start(), [{ type: "unbind_secret_ref", ...slot }, addStep("wf_b", "send"), bind("send", "sec_b")]).state;
+    expect([keyIn(ended, "wf_a"), keyIn(ended, "wf_b")]).toEqual([null, "sec_b"]);
+  });
+
+  test("an older change can be undone after the id was in two workflows", () => {
+    const first = commit(commit(createEmptyBlueprint("p"), [{ type: "add_workflow", workflow: workflow("wf_a", ["send"]) }]).state, [bind("send", "sec_a")]);
+    const both = commit(first.state, [{ type: "add_workflow", workflow: workflow("wf_b", ["send"]) }]).state;
+    expect(commit(both, first.inverseOps).state.secretRefs).toEqual([]);
+    const changed = commit(start(), [bind("send", "sec_new")]);
+    const later = commit(commit(changed.state, [addStep("wf_b", "send")]).state, [removeStep("wf_b", "send")]).state;
+    expect(keyIn(commit(later, changed.inverseOps).state, "wf_a")).toBe("sec_a");
+  });
+
+  test("in a proposal is for the step added there, also when it is accepted alone", () => {
+    const ops = [addStep("wf_b", "send"), bind("send", "sec_b")] as never[];
+    const [, alone] = withKeysOfAddedSteps(start(), ops);
+    const { state } = commit(start(), [alone!]);
+    expect(keyIn(state, "wf_a")).toBe("sec_a");
+    const all = commit(start(), withKeysOfAddedSteps(start(), ops)).state;
+    expect([keyIn(all, "wf_a"), keyIn(all, "wf_b")]).toEqual(["sec_a", "sec_b"]);
+  });
+});
+
 describe("a step that becomes something else", () => {
   test("asks for a key again as another app or kind of step, and an undo gives the key back", () => {
     for (const type of ["int:slack.chat_postMessage", "core.http_request"]) {
@@ -104,6 +141,22 @@ describe("a step that becomes something else", () => {
     }
   });
 
+  test("asks again when the app it belongs to gets another address, and not when only its actions change", () => {
+    const api = importedIntegration("petstore");
+    const put = (integration: object) => ({ type: "set_integration", app: "petstore", integration });
+    const type = `int:petstore.${api.manifest.operations[0]!.operationId}`;
+    const state = commit(createEmptyBlueprint("p"), [
+      put(api),
+      { type: "add_workflow", workflow: workflow("wf_a", ["send"], type) },
+      bind("send", "sec_a"),
+    ]).state;
+    const moved = { ...api, manifest: { ...api.manifest, baseUrl: "https://other.example.com", allowedHosts: ["other.example.com"] } };
+    const gone = { type: "set_integration", app: "petstore", integration: null };
+    const replaced = (by: object) => commit(state, [removeStep("wf_a", "send"), gone, put(by), { ...addStep("wf_a", "send", type) }]).state;
+    expect(keyIn(replaced({ ...api, acknowledgedBy: "u" }), "wf_a")).toBe("sec_a");
+    expect(replaced(moved).secretRefs).toEqual([]);
+  });
+
   test("keeps the key as another action of the same app, or when the change chooses one", () => {
     expect(keyIn(commit(start(), [become("int:discord.deleteMessage")]).state, "wf_a")).toBe("sec_a");
     expect(keyIn(commit(start(), [become("int:slack.chat_postMessage"), bind("send", "sec_s")]).state, "wf_a")).toBe("sec_s");
@@ -111,8 +164,8 @@ describe("a step that becomes something else", () => {
 });
 
 describe("the keys of an imported project", () => {
-  const kept = (target: BlueprintState, current?: BlueprintState) =>
-    keysKeptByImport(target, current).map((s) => `${s.workflowId ?? ""}/${s.targetId}:${s.ref}`);
+  const kept = (target: BlueprintState, current: BlueprintState, saved = ["sec_a", "sec_other"]) =>
+    keysKeptByImport(target, current, new Set(saved)).map((s) => `${s.workflowId ?? ""}/${s.targetId}:${s.ref}`);
   const file = (ops: object[]) => commit(createEmptyBlueprint("p"), ops).state;
 
   test("are those the same step has here already", () => {
@@ -124,13 +177,22 @@ describe("the keys of an imported project", () => {
     expect(kept({ ...shared, secretRefs: start().secretRefs }, start())).toEqual(["wf_a/send:sec_a"]);
   });
 
+  test("are those of the step in an older file, from before another workflow had the id", () => {
+    expect(kept(start(), commit(start(), [addStep("wf_b", "send")]).state)).toEqual(["/send:sec_a"]);
+  });
+
   test("are none for a new project, a step the file brings, another key, another kind of step, or no step", () => {
     const secretRefs = start().secretRefs;
-    expect(kept(start())).toEqual([]);
     expect(kept(start(), createEmptyBlueprint("p"))).toEqual([]);
     expect(kept({ ...start(), secretRefs: [{ ...secretRefs[0]!, ref: "sec_other" }] }, start())).toEqual([]);
     expect(kept({ ...file([{ type: "add_workflow", workflow: workflow("wf_c", ["send"]) }]), secretRefs }, start())).toEqual([]);
     expect(kept({ ...file([{ type: "add_workflow", workflow: workflow("wf_a", ["send"], "core.http_request") }]), secretRefs }, start())).toEqual([]);
     expect(kept({ ...createEmptyBlueprint("p"), secretRefs }, start())).toEqual([]);
+  });
+
+  test("name a key that is still to be saved, unless the step is not there", () => {
+    const empty = createEmptyBlueprint("p");
+    expect(kept(start(), empty, [])).toEqual(["/send:sec_a"]);
+    expect(kept({ ...empty, secretRefs: start().secretRefs }, empty, [])).toEqual([]);
   });
 });

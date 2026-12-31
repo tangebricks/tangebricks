@@ -2,7 +2,6 @@ import type { Catalog } from "@tangebricks/assembler";
 import { applyOps } from "./apply.ts";
 import type { BindSecretRefOp, Op, UnbindSecretRefOp } from "./ops.ts";
 import { isSameKeySlot, ofWorkflow } from "./key-slot.ts";
-import { canonicalizeValue } from "./schema.ts";
 import { isTriggerStepType } from "./trigger.ts";
 import type { BlueprintState, SecretRef } from "./schema.ts";
 
@@ -25,6 +24,12 @@ type Slot = Pick<SecretRef, "targetKind" | "targetId" | "secretName" | "workflow
 const keyOf = (s: Slot) => JSON.stringify([s.targetKind, s.targetId, s.secretName, s.workflowId ?? null]);
 /** What a step is, as far as its key goes: every action of one app takes the same account, and a start's key only checks who calls it. */
 const kindOf = (type: string) => /^int:([^.]+)\./.exec(type)?.[1] ?? (isTriggerStepType(type) ? "start" : type);
+/** Whether an app's address differs between two states (an imported API can be replaced): a key given for one is not for the other. */
+function hasMoved(before: BlueprintState, after: BlueprintState, app: string): boolean {
+  const [from, to] = [before, after].map((state) => state.integrations?.[app]?.manifest);
+  const address = (m: typeof from) => JSON.stringify(m ? [m.baseUrl, [...m.allowedHosts].sort()] : null);
+  return Boolean(from && to) && address(from) !== address(to);
+}
 /** The steps of an id a key can be for: the one in the workflow it names, or every one. */
 const ownersOf = (steps: StepTypes, s: Slot): ReadonlyMap<string, string> | undefined => {
   const all = steps.get(s.targetId);
@@ -81,8 +86,10 @@ function endedStepKeys(
     const owners = ownersOf(had, s);
     const now = ownersOf(has, s);
     // The key of the same setting that was chosen last, with or without the workflow's name, is the one the step has.
-    if (!chosen.has(keyOf(s)) && now?.size === 1 && chosen.has(keyOf(s.workflowId === undefined ? { ...s, workflowId: [...now.keys()][0]! } : bare(s)))) {
-      return s.workflowId === undefined || has.get(s.targetId)?.size === 1;
+    const other = now?.size === 1 ? (s.workflowId === undefined ? { ...s, workflowId: [...now.keys()][0]! } : bare(s)) : null;
+    if (other && !chosen.has(keyOf(s)) && chosen.has(keyOf(other)) && (s.workflowId === undefined || has.get(s.targetId)?.size === 1)) {
+      // Without the other binding, the op was applied to this one (onItsKey).
+      return after.secretRefs.some((o) => isSameKeySlot(o, other));
     }
     if (chosen.has(keyOf(s)) && now) return false;
     // Nobody had the step: the key was left by one removed earlier. (A key bound to something else than a step is not touched.)
@@ -93,6 +100,7 @@ function endedStepKeys(
       if (current === undefined) return true;
       // Another kind of step now (or removed and made anew as another action): it was given no key.
       if (current !== type && (removed.has(s.targetId) || kindOf(current) !== kindOf(type))) return true;
+      if (hasMoved(before, after, kindOf(type))) return true;
     }
     return false;
   };
@@ -102,7 +110,7 @@ function endedStepKeys(
   const isTaken = (s: SecretRef, workflowId: string) => after.secretRefs.some((o) => isSameKeySlot(o, { ...bare(s), workflowId }));
 
   // An id that a second workflow gets with this batch: the key of the step that had it names that step's workflow from now on,
-  // and a key the batch binds to the id is for the step it adds.
+  // and a key the batch binds to the id after adding the step is for the step it adds.
   const settled = new Set<string>();
   for (const s of [...before.secretRefs, ...after.secretRefs].filter((k) => isStepKey(k) && k.workflowId === undefined)) {
     const [owners, now] = [had.get(s.targetId), has.get(s.targetId)];
@@ -112,15 +120,37 @@ function endedStepKeys(
     const [[workflowId, type]] = [...owners] as [[string, string]];
     const [old, current] = [before.secretRefs, after.secretRefs].map((refs) => refs.find((k) => isSameKeySlot(k, s)));
     const added = [...now.keys()].filter((id) => id !== workflowId);
-    if (current) unbind(current);
-    const stays = now.get(workflowId) !== undefined && kindOf(now.get(workflowId)!) === kindOf(type) && !removed.has(s.targetId);
-    const kept = old && (current || !unbound.has(key)) && stays;
-    if (kept && !isTaken(s, workflowId)) bind(old, workflowId);
-    if (current && chosen.has(key) && added.length === 1 && !isTaken(s, added[0]!)) bind(current, added[0]!);
+    const there = now.get(workflowId);
+    const stays = there !== undefined && kindOf(there) === kindOf(type) && !removed.has(s.targetId) && !hasMoved(before, after, kindOf(type));
+    // Bound before the second step was there: chosen for the first one. An undo of a removal binds first and then adds.
+    const isLater = (at: number) => at > ops.findIndex((op) => stepsPutBackBy([op]).includes(s.targetId));
+    const isForAdded = chosen.has(key) && (isLater(ops.findLastIndex((op) => op.type === "bind_secret_ref" && keyOf(op) === key)) || isBack(s.targetId));
+    // For which of several added steps it was chosen can't be told: it stays as it is, used by none, and Studio asks.
+    if (current && (!isForAdded || added.length === 1)) unbind(current);
+    if (current && chosen.has(key) && !isForAdded && there !== undefined && !isTaken(s, workflowId)) bind(current, workflowId);
+    else if (old && !unbound.has(key) && stays && !isTaken(s, workflowId)) bind(old, workflowId);
+    if (current && isForAdded && added.length === 1 && !isTaken(s, added[0]!)) bind(current, added[0]!);
   }
 
   for (const s of after.secretRefs) if (isStepKey(s) && !settled.has(keyOf(s)) && ends(s)) unbind(s);
   return made.map((op, i) => ({ opId: `${idPrefix}-${i + 1}`, ...op }));
+}
+
+/**
+ * A proposal's ops, where a key bound after a step is added with an id that the project has already names that step's workflow:
+ * each op can be accepted without the others.
+ */
+export function withKeysOfAddedSteps(state: Pick<BlueprintState, "workflows">, ops: readonly Op[]): Op[] {
+  const [had, added] = [stepTypes(state), new Map<string, Set<string>>()];
+  return ops.map((op) => {
+    if (op.type === "add_node" || op.type === "add_workflow" || (op.type === "set_workflow_trigger" && op.step)) {
+      const workflowId = op.type === "add_workflow" ? op.workflow.id : op.workflowId;
+      for (const id of stepsPutBackBy([op])) if (!had.get(id)?.has(workflowId)) added.set(id, (added.get(id) ?? new Set<string>()).add(workflowId));
+    }
+    if (op.type !== "bind_secret_ref" || op.targetKind !== "connection" || op.workflowId !== undefined || !had.has(op.targetId)) return op;
+    const to = [...(added.get(op.targetId) ?? [])];
+    return to.length === 1 ? { ...op, workflowId: to[0]! } : op;
+  });
 }
 
 /** The batch with the ops that end the keys of its removed and changed steps, and that say whose key it is once two have the id; the batch as it is when it can't be applied. */
@@ -136,30 +166,34 @@ export function withEndedStepKeys(
 }
 
 /**
- * The keys an imported project gets: those the project already has for the same brick, or for the same step of the same
- * workflow. A key the file brings for anything else is left out, so its owner is asked to choose one.
+ * The keys an imported project gets. A name the file brings that no key is `saved` under here stays, as what is still to be
+ * saved. A saved key stays only where the project already has it: for the same brick, or the same step of the same workflow. For
+ * anything else it is left out, so somebody is asked to choose; and so is a key for a step that the file does not have.
  */
-export function keysKeptByImport(target: BlueprintState, current: BlueprintState | undefined): SecretRef[] {
-  if (!current) return [];
+export function keysKeptByImport(target: BlueprintState, current: BlueprintState, saved: ReadonlySet<string>): SecretRef[] {
   const [had, has] = [stepTypes(current), stepTypes(target)];
   return target.secretRefs.flatMap((s): SecretRef[] => {
+    if (isStepKey(s) && !ownersOf(has, s)) return [];
+    if (!saved.has(s.ref)) return [s];
     if (!isStepKey(s)) {
       const isThere = [current, target].every((state) => state.bricks.some((b) => b.id === s.targetId));
       return isThere && current.secretRefs.some((k) => k.ref === s.ref && isSameKeySlot(k, s)) ? [s] : [];
     }
-    const [owners, now] = [ownersOf(had, s), ownersOf(has, s)];
-    if (owners?.size !== 1 || !now) return [];
-    const [[workflowId, type]] = [...owners] as [[string, string]];
+    // Whose it is, as the file says: by the workflow's name, or as the one step that has the id there.
+    const now = ownersOf(has, s);
+    if (now?.size !== 1 && s.workflowId === undefined && had.get(s.targetId)?.size !== 1) return [];
+    const workflowId = now?.size === 1 ? [...now.keys()][0]! : [...had.get(s.targetId)!.keys()][0]!;
+    const type = had.get(s.targetId)?.get(workflowId);
+    if (type === undefined) return [];
     const [isShared, wasShared] = [has, had].map((steps) => steps.get(s.targetId)!.size > 1);
     const isHeld = current.secretRefs.some(
       (k) => k.ref === s.ref && isSameKeySlot(bare(k), bare(s)) && (k.workflowId === workflowId || (k.workflowId === undefined && !wasShared)),
     );
-    const kind = now.get(workflowId);
+    const kind = now?.get(workflowId);
     if (!isHeld || kind === undefined || kindOf(kind) !== kindOf(type)) return [];
-    // The app itself can come with the file: another definition of it is another app.
+    // The app itself can come with the file: one with another address is another app.
     const app = kindOf(type);
-    if (JSON.stringify(canonicalizeValue(current.integrations?.[app] ?? null)) !== JSON.stringify(canonicalizeValue(target.integrations?.[app] ?? null)))
-      return [];
+    if (Boolean(current.integrations?.[app]) !== Boolean(target.integrations?.[app]) || hasMoved(current, target, app)) return [];
     return [isShared ? { ...s, workflowId } : s];
   });
 }

@@ -51,6 +51,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A saved key belongs to one step of one workflow.** When another workflow gets a step with the same id, the first step keeps
+  its key and the new one asks for its own; until now neither used it. Keys that are bound today go on working as they are.
+  `bind_secret_ref` and `unbind_secret_ref` take an optional `workflowId`, which says whose key is meant when two workflows have
+  the id. An exported project with such a key can be imported from this version on.
+- A step that is changed into a step of another app, or into another kind of step, asks for its key again. Undoing the change
+  gives the key back. So do the steps of an imported API that is replaced by one with another address.
+- Importing a project keeps the saved keys that its bricks and steps already have in this project. For anything else that the
+  file binds to a saved key, Studio asks you to choose one. Names under which nothing is saved yet come with the file as before.
+- A direct deploy to Production stops when one of its secrets was saved again for Preview only while the deploy ran.
+- Studio's record of a deploy's secrets is left out of an answer however the request's address is written.
 - **Studio: pages to download your data and to delete an account or an organization.** The account menu has **Your account**, also
   for somebody without a project or with an unconfirmed address. Each organization has its own page there with its members, its
   file, and its deletion. The pages say what goes, what stays and what keeps running before anything is sent. When an answer

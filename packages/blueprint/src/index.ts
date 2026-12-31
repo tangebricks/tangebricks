@@ -167,7 +167,7 @@ export {
 } from "./hash.ts";
 
 export { ofWorkflow } from "./key-slot.ts";
-export { keysKeptByImport, stepsPutBackBy, withEndedStepKeys } from "./step-keys.ts";
+export { keysKeptByImport, stepsPutBackBy, withEndedStepKeys, withKeysOfAddedSteps } from "./step-keys.ts";
 export { boundStepConnection, isSharedStepId, stepBinding, stepConnectionName, stepKey } from "./step-connection.ts";
 export { computeSemanticDiff } from "./diff.ts";
 export type {

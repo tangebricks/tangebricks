@@ -14,6 +14,7 @@ import {
   summarizeProposalOps,
   stepsPutBackBy,
   withEndedStepKeys,
+  withKeysOfAddedSteps,
 } from "@tangebricks/blueprint";
 import type { BlueprintState, BlueprintValidationError, Op, ProposalRecord, ProposalStatus, ReadinessResult, SemanticDiff } from "@tangebricks/blueprint";
 import type { D1Like } from "@tangebricks/sdk";
@@ -864,7 +865,7 @@ export function createInMemoryBlueprintClient(catalog: Catalog, maxProjects = MA
       const rec = projects.get(input.project);
       const currentRevision = rec ? rec.currentRevision : 0;
       const currentState = rec ? rec.currentState : createEmptyBlueprint(input.project);
-      const evaluated = evaluateProposalSelection(currentState, proposal.ops, input.opIds, catalog);
+      const evaluated = evaluateProposalSelection(currentState, withKeysOfAddedSteps(currentState, proposal.ops as Op[]), input.opIds, catalog);
       if (!evaluated.ok) {
         return { ok: false, status: 422, error: evaluated.error };
       }

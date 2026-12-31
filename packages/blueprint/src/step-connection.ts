@@ -71,6 +71,7 @@ export function stepBinding<S extends { ref: string; targetKind: string; targetI
 ): S | undefined {
   const having = (workflows ?? []).filter((wf) => wf.nodes?.some((n) => n.id === step.id)).map((wf) => wf.id);
   const workflowId = step.workflowId ?? (having.length === 1 ? having[0] : undefined);
+  if (workflows && step.workflowId !== undefined && !having.includes(step.workflowId)) return undefined;
   const own = (secretRefs ?? []).filter((s) => (s.targetKind === "connection" || s.targetKind === "node") && s.targetId === step.id);
   const named = own.filter((s) => s.workflowId !== undefined && s.workflowId === workflowId);
   const unnamed = having.length > 1 ? [] : own.filter((s) => s.workflowId === undefined);

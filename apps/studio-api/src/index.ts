@@ -4423,6 +4423,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
               // Exactly the vault refs the last deploy resolved each brick secret from (recorded as secretRefs), never a guess by
               // name; a ref no longer in the vault leaves that secret on the Worker untouched (a rollback never deletes a secret).
               configuredSecretValues: (await secretsOfRollback(db, project, envName, b.previous.secretRefs)).given,
+              promoted: true,
               ...(b.state.kitHash ? { kitHash: b.state.kitHash } : {}), // story 11.2: compose with exactly the recorded kit
               appOrigin: await workersDevOriginFor({
                 controlPlane,

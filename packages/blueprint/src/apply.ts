@@ -13,7 +13,7 @@ import {
 import type { BrickManifest, Registry } from "@tangebricks/sdk";
 import { OpSchema } from "./ops.ts";
 import type { Op } from "./ops.ts";
-import { isSameKeySlot, ofWorkflow } from "./key-slot.ts";
+import { isSameKeySlot, ofWorkflow, onItsKey } from "./key-slot.ts";
 import {
   BRICK_ID_PATTERN,
   EDGE_ID_PATTERN,
@@ -423,7 +423,8 @@ export function applyOp(state: BlueprintState, rawOp: unknown, baseCatalog: Cata
     };
   }
 
-  const op = parsedOp.data as Op;
+  const given = parsedOp.data as Op;
+  const op = given.type === "bind_secret_ref" || given.type === "unbind_secret_ref" ? onItsKey(state, given) : given;
   const availableBricks = Object.keys(catalog.bricks).sort();
 
   switch (op.type) {
