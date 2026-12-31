@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- **checkout-gateway 2.0.0: who can read invoices is now a permission.** Owners and admins have it; members no longer read the
+  workspace's invoices, or payment sessions that somebody else started. A person still reads the sessions they started, and
+  every member can still start a payment.
+  - **To keep it for members**, give their custom role in rbac-policy the permission `checkout-gateway/invoices.read` (and
+    `checkout-gateway/sessions.read`). An API key follows its own role: a `member` key no longer reads invoices.
+  - The answers no longer hold `metadata_json`, `billing_details_json` and an invoice's `line_items_json`; use `metadata`,
+    `billing_details` and `line_items`, which were always there.
+- **multi-workspace 3.0.0: an invite's token is for people at or above its role.** In `GET /workspaces/:id/invites` an admin
+  still sees that an `owner` invite is open, now with `token: null`. Each invite has an `id`, and
+  `DELETE /workspaces/:id/invites/<id>` revokes it; revoking by token works as before. If your app shows an invite link from
+  this list, leave it out when `token` is `null`. An `owner` invite that is open when you upgrade stays valid; an owner can
+  revoke it and make a new one.
+
 - **A workflow step that names a connection uses that one or fails.** Until now a step whose `connectionRef` (or
   `connection`) named a connection that did not exist was sent through another account of the same app. It now fails with
   `INTEGRATION_CONNECTION_MISSING`, which names the step and the connection, before anything is sent. This holds for Test
@@ -352,6 +365,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A Studio you run for other people can ask them to accept your terms.** Set the address and the version of your terms, and
+  if you want the address of your privacy policy and a least age. The sign-in page links both, whoever makes an account ticks
+  one box, and Studio writes down who accepted which version and when. Somebody who signs in with GitHub for the first time,
+  and everybody after a new version, is asked before they can change anything; reading, downloading, deleting and signing out
+  work without it, and agents and apps go on. Studio brings no text of its own, and without the settings nothing changes. See
+  [Terms and privacy policy](docs/sign-up-controls.md#terms-and-privacy-policy).
 - **Connect Cloudflare by signing in, instead of pasting a token.** A person signs in at Cloudflare, comes back to the page
   they were on and chooses the account to deploy to. Studio checks the account's rights before it connects anything, renews
   the access by itself, and tells Cloudflare when the account is disconnected. When a deploy, a rollback or a drift check
@@ -477,6 +496,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Studio's activity log shows invited email addresses, hints of keys and names of Cloudflare accounts to owners and admins
+  only**, like the members page. Everybody else in the organization, and agents, see the same entries without them. The code
+  for a network address in the log is made with Studio's own secret. It is in no answer: `ipHash` is gone from the entries.
+- **An invitation to an organization is deleted 30 days after it was answered, was withdrawn or ran out**, when the
+  [daily clean-up](docs/running-a-studio.md#daily-clean-up) is on.
+- **[What Studio stores](docs/what-studio-stores.md)** lists every table, how long it is kept and when it is deleted. The docs also
+  say how to switch off Cloudflare's request logs.
 - **`openapi.json` describes a table's routes as they answer.** A record comes as `{ item }`, a list has `total`, `limit` and
   `offset`, a delete answers `{ deleted: true }`, an optional field can be null, and there is no `workspace_id`. The list's
   `limit` and `offset` and the error answers are described too, and `X-Workspace-Id` is no longer required, because an API

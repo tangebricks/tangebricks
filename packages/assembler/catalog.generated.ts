@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "64ff0f9c4f2019e44814e13c0d75ba3324ec53683a54be07801b0476f2abf2b0",
+  "catalogVersion": "72393faaa50a57e578604b790012507e452d0187e42f137fba5c06baac06d27e",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -314,7 +314,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "checkout-gateway",
-        "version": "1.3.0",
+        "version": "2.0.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -443,20 +443,40 @@ export const catalog: Catalog = {
             }
           ]
         },
+        "permissions": [
+          {
+            "id": "sessions.create",
+            "description": "Start a payment",
+            "defaultRoles": [
+              "owner",
+              "admin",
+              "member"
+            ]
+          },
+          {
+            "id": "sessions.read",
+            "description": "Read every checkout session of the workspace",
+            "defaultRoles": [
+              "owner",
+              "admin"
+            ]
+          },
+          {
+            "id": "invoices.read",
+            "description": "Read the workspace's invoices",
+            "defaultRoles": [
+              "owner",
+              "admin"
+            ]
+          }
+        ],
         "permissionExempt": [
           {
             "method": "POST",
             "path": "/checkout/webhook",
-            "reason": "the payment provider calls it; its signature over the raw body is the authentication",
-            "guard": "paymentGateway.verifyWebhook(",
+            "reason": "payment provider webhook: no caller and no workspace; authenticated by the provider's signature over the raw body (verifyWebhook)",
+            "guard": "verifyWebhook",
             "kind": "webhook"
-          },
-          {
-            "method": "POST",
-            "path": "/checkout/sessions",
-            "reason": "any member of the workspace may start a payment; it is paid by whoever completes it, and nothing is marked paid here",
-            "guard": "c.get(\"ctx\")",
-            "kind": "self"
           }
         ],
         "httpRoutes": [
@@ -472,7 +492,8 @@ export const catalog: Catalog = {
             "path": "/checkout/sessions",
             "operationId": "create_checkout_session",
             "summary": "Start a payment for a list of items",
-            "exempt": "self",
+            "permission": "sessions.create",
+            "tool": false,
             "body": {
               "from": "CreateSessionSchema",
               "required": true,
@@ -669,7 +690,7 @@ export const catalog: Catalog = {
             "method": "GET",
             "path": "/checkout/sessions/:id",
             "operationId": "get_checkout_session",
-            "summary": "One payment of the workspace",
+            "summary": "One payment: any with sessions.read, else one the caller started",
             "tool": false,
             "answers": {
               "200": {
@@ -752,6 +773,20 @@ export const catalog: Catalog = {
                             "string",
                             "null"
                           ]
+                        },
+                        "provider_ref": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "The provider's own reference of the order. Only for a caller with the permission sessions.read; null without a payment provider"
+                        },
+                        "line_items_json": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "The line items as JSON text. Only for a caller with the permission sessions.read; null without a payment provider"
                         }
                       },
                       "required": [
@@ -785,6 +820,7 @@ export const catalog: Catalog = {
             "path": "/checkout/invoices",
             "operationId": "list_invoices",
             "summary": "The workspace's invoices, newest first",
+            "permission": "invoices.read",
             "tool": false,
             "answers": {
               "200": {
@@ -896,6 +932,7 @@ export const catalog: Catalog = {
             "path": "/checkout/invoices/:id",
             "operationId": "get_invoice",
             "summary": "One invoice of the workspace",
+            "permission": "invoices.read",
             "tool": false,
             "answers": {
               "200": {
@@ -5424,7 +5461,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "multi-workspace",
-        "version": "2.2.0",
+        "version": "3.0.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6239,9 +6276,16 @@ export const catalog: Catalog = {
                       "items": {
                         "type": "object",
                         "properties": {
-                          "token": {
+                          "id": {
                             "type": "string",
-                            "description": "Accepts the invite"
+                            "description": "Names the invite, to revoke it. It cannot be used to join"
+                          },
+                          "token": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "Accepts the invite. Null when the invite's role is above the caller's own"
                           },
                           "workspaceId": {
                             "type": "string"
@@ -6285,6 +6329,7 @@ export const catalog: Catalog = {
                           }
                         },
                         "required": [
+                          "id",
                           "token",
                           "workspaceId",
                           "role",
@@ -6309,23 +6354,44 @@ export const catalog: Catalog = {
             "method": "DELETE",
             "path": "/workspaces/:id/invites/:token",
             "operationId": "revoke_invite",
-            "summary": "Delete an unused invite",
+            "summary": "Delete an unused invite, named by its token or its id",
             "permission": "invites.revoke",
             "answers": {
               "200": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "revoked": {
-                      "const": true
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "revoked": {
+                          "const": true
+                        },
+                        "token": {
+                          "type": "string",
+                          "description": "When the path named the invite by its token"
+                        }
+                      },
+                      "required": [
+                        "revoked",
+                        "token"
+                      ]
                     },
-                    "token": {
-                      "type": "string"
+                    {
+                      "type": "object",
+                      "properties": {
+                        "revoked": {
+                          "const": true
+                        },
+                        "id": {
+                          "type": "string",
+                          "description": "When the path named the invite by its id"
+                        }
+                      },
+                      "required": [
+                        "revoked",
+                        "id"
+                      ]
                     }
-                  },
-                  "required": [
-                    "revoked",
-                    "token"
                   ]
                 }
               }

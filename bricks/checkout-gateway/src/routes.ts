@@ -6,12 +6,14 @@ import {
   isPaymentCurrency,
   paymentNotifyUrl,
   readBoundedText,
+  requirePermission,
   type GatewayOrder,
   type PaymentGateway,
   type WebhookVerification,
 } from "@tangebricks/sdk";
 import { CheckoutService, calculateTax, type GatewayType } from "./checkout.ts";
 import { checkoutMiddleware, type CheckoutEnv } from "./middleware.ts";
+import { CHECKOUT_PERMISSIONS } from "./permissions.ts";
 
 export interface CheckoutRoutesOptions {
   /**
@@ -193,10 +195,12 @@ export function createCheckoutRoutes(options: CheckoutRoutesOptions = {}): Hono<
     return c.json({ received: true, status: recorded.status }, 200);
   });
 
-  // POST /checkout/sessions
+  // POST /checkout/sessions. Story 14.46: `sessions.create`, every member by default; checked before the body is read.
   app.post("/checkout/sessions", async (c) => {
     const ctx = c.get("ctx");
     if (!ctx) return c.json({ error: "Missing workspace context" }, 400);
+    const denied = await requirePermission(c, CHECKOUT_PERMISSIONS, "sessions.create");
+    if (denied) return denied;
     let body: unknown;
     try {
       body = await c.req.json();
@@ -272,30 +276,39 @@ export function createCheckoutRoutes(options: CheckoutRoutesOptions = {}): Hono<
     return c.json({ session }, 201);
   });
 
-  // GET /checkout/sessions/:id
+  // GET /checkout/sessions/:id. Story 14.46: `sessions.read`, owner or admin by default; without it the caller reads a
+  // session they started, and any other id, existing or not, is the same 403.
   app.get("/checkout/sessions/:id", async (c) => {
     const ctx = c.get("ctx");
     if (!ctx) return c.json({ error: "Missing workspace context" }, 400);
     const sessionId = c.req.param("id");
     const service = c.get("checkoutService") || new CheckoutService(c.env.DB);
     // Another workspace's session id is "not found", the same as an id that does not exist.
-    const session = await service.getSession(ctx.workspaceId, sessionId);
+    const stored = await service.getSession(ctx.workspaceId, sessionId);
+    const denied = await requirePermission(c, CHECKOUT_PERMISSIONS, "sessions.read");
+    if (denied) {
+      if (!stored || stored.customer_id === null || stored.customer_id !== ctx.userId) return denied;
+      const { provider_ref: _ref, line_items_json: _items, ...own } = stored;
+      return c.json({ session: own }, 200);
+    }
 
-    if (!session) {
+    if (!stored) {
       return c.json({ error: "Session not found" }, 404);
     }
 
-    return c.json({ session }, 200);
+    return c.json({ session: stored }, 200);
   });
 
   // Story 0.9 (audit risk 7): there is no "complete" route. A session id is not proof of payment, so a
   // session changes state, and an invoice is issued, only from a verified payment-provider webhook
   // (`POST /checkout/webhook`, story 2.3, which needs a configured gateway).
 
-  // GET /checkout/invoices
+  // GET /checkout/invoices. Story 14.46: `invoices.read`, owner or admin by default.
   app.get("/checkout/invoices", async (c) => {
     const ctx = c.get("ctx");
     if (!ctx) return c.json({ error: "Missing workspace context" }, 400);
+    const denied = await requirePermission(c, CHECKOUT_PERMISSIONS, "invoices.read");
+    if (denied) return denied;
     const workspaceId = ctx.workspaceId;
 
     const service = c.get("checkoutService") || new CheckoutService(c.env.DB);
@@ -304,10 +317,12 @@ export function createCheckoutRoutes(options: CheckoutRoutesOptions = {}): Hono<
     return c.json({ invoices }, 200);
   });
 
-  // GET /checkout/invoices/:id
+  // GET /checkout/invoices/:id: `invoices.read`, as the list.
   app.get("/checkout/invoices/:id", async (c) => {
     const ctx = c.get("ctx");
     if (!ctx) return c.json({ error: "Missing workspace context" }, 400);
+    const denied = await requirePermission(c, CHECKOUT_PERMISSIONS, "invoices.read");
+    if (denied) return denied;
     const invoiceId = c.req.param("id");
     const service = c.get("checkoutService") || new CheckoutService(c.env.DB);
     const invoice = await service.getInvoice(ctx.workspaceId, invoiceId);

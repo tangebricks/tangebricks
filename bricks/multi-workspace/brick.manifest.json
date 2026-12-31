@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "multi-workspace",
-  "version": "2.2.0",
+  "version": "3.0.0",
   "trust": "first-party",
   "provides": [
     "workspace-context",
@@ -806,9 +806,16 @@
                 "items": {
                   "type": "object",
                   "properties": {
-                    "token": {
+                    "id": {
                       "type": "string",
-                      "description": "Accepts the invite"
+                      "description": "Names the invite, to revoke it. It cannot be used to join"
+                    },
+                    "token": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Accepts the invite. Null when the invite's role is above the caller's own"
                     },
                     "workspaceId": {
                       "type": "string"
@@ -852,6 +859,7 @@
                     }
                   },
                   "required": [
+                    "id",
                     "token",
                     "workspaceId",
                     "role",
@@ -876,23 +884,44 @@
       "method": "DELETE",
       "path": "/workspaces/:id/invites/:token",
       "operationId": "revoke_invite",
-      "summary": "Delete an unused invite",
+      "summary": "Delete an unused invite, named by its token or its id",
       "permission": "invites.revoke",
       "answers": {
         "200": {
           "schema": {
-            "type": "object",
-            "properties": {
-              "revoked": {
-                "const": true
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "revoked": {
+                    "const": true
+                  },
+                  "token": {
+                    "type": "string",
+                    "description": "When the path named the invite by its token"
+                  }
+                },
+                "required": [
+                  "revoked",
+                  "token"
+                ]
               },
-              "token": {
-                "type": "string"
+              {
+                "type": "object",
+                "properties": {
+                  "revoked": {
+                    "const": true
+                  },
+                  "id": {
+                    "type": "string",
+                    "description": "When the path named the invite by its id"
+                  }
+                },
+                "required": [
+                  "revoked",
+                  "id"
+                ]
               }
-            },
-            "required": [
-              "revoked",
-              "token"
             ]
           }
         }

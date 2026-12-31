@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "checkout-gateway",
-  "version": "1.3.0",
+  "version": "2.0.0",
   "trust": "first-party",
   "provides": [
     "checkout-engine"
@@ -115,20 +115,40 @@
       }
     ]
   },
+  "permissions": [
+    {
+      "id": "sessions.create",
+      "description": "Start a payment",
+      "defaultRoles": [
+        "owner",
+        "admin",
+        "member"
+      ]
+    },
+    {
+      "id": "sessions.read",
+      "description": "Read every checkout session of the workspace",
+      "defaultRoles": [
+        "owner",
+        "admin"
+      ]
+    },
+    {
+      "id": "invoices.read",
+      "description": "Read the workspace's invoices",
+      "defaultRoles": [
+        "owner",
+        "admin"
+      ]
+    }
+  ],
   "permissionExempt": [
     {
       "method": "POST",
       "path": "/checkout/webhook",
-      "reason": "the payment provider calls it; its signature over the raw body is the authentication",
-      "guard": "paymentGateway.verifyWebhook(",
+      "reason": "payment provider webhook: no caller and no workspace; authenticated by the provider's signature over the raw body (verifyWebhook)",
+      "guard": "verifyWebhook",
       "kind": "webhook"
-    },
-    {
-      "method": "POST",
-      "path": "/checkout/sessions",
-      "reason": "any member of the workspace may start a payment; it is paid by whoever completes it, and nothing is marked paid here",
-      "guard": "c.get(\"ctx\")",
-      "kind": "self"
     }
   ],
   "httpRoutes": [
@@ -144,7 +164,8 @@
       "path": "/checkout/sessions",
       "operationId": "create_checkout_session",
       "summary": "Start a payment for a list of items",
-      "exempt": "self",
+      "permission": "sessions.create",
+      "tool": false,
       "body": {
         "from": "CreateSessionSchema",
         "required": true,
@@ -341,7 +362,7 @@
       "method": "GET",
       "path": "/checkout/sessions/:id",
       "operationId": "get_checkout_session",
-      "summary": "One payment of the workspace",
+      "summary": "One payment: any with sessions.read, else one the caller started",
       "tool": false,
       "answers": {
         "200": {
@@ -424,6 +445,20 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "provider_ref": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The provider's own reference of the order. Only for a caller with the permission sessions.read; null without a payment provider"
+                  },
+                  "line_items_json": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The line items as JSON text. Only for a caller with the permission sessions.read; null without a payment provider"
                   }
                 },
                 "required": [
@@ -457,6 +492,7 @@
       "path": "/checkout/invoices",
       "operationId": "list_invoices",
       "summary": "The workspace's invoices, newest first",
+      "permission": "invoices.read",
       "tool": false,
       "answers": {
         "200": {
@@ -568,6 +604,7 @@
       "path": "/checkout/invoices/:id",
       "operationId": "get_invoice",
       "summary": "One invoice of the workspace",
+      "permission": "invoices.read",
       "tool": false,
       "answers": {
         "200": {

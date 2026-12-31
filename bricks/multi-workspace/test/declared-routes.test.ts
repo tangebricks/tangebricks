@@ -58,10 +58,18 @@ it("every route takes and answers what the manifest declares", async () => {
   await call("ann", "POST /workspaces/:id/invites", { id }, { role: "admin", email: "bob@test.io", expiresInSeconds: 3600 });
   await call("ann", "POST /workspaces/:id/invites", { id }, { email: "bob@test.io" });
   await call("ann", "GET /workspaces/:id/invites", { id });
-  const mine = await call("bob", "GET /workspaces/invites/mine");
-  expect(mine.invites).toHaveLength(2);
-  await call("bob", "POST /workspaces/invites/:token/accept", { token: mine.invites[0].token });
+  const { invites: mine } = await call("bob", "GET /workspaces/invites/mine");
+  expect(mine).toHaveLength(2);
+  const asAdmin = mine.find((invite: { role: string }) => invite.role === "admin");
+  await call("bob", "POST /workspaces/invites/:token/accept", { token: asAdmin.token });
   await call("ann", "DELETE /workspaces/:id/invites/:token", { id, token: open.token });
+
+  // An admin sees that an owner's invite is open, without its token, and revokes it by its id.
+  await call("ann", "POST /workspaces/:id/invites", { id }, { role: "owner" });
+  const seen = await call("bob", "GET /workspaces/:id/invites", { id });
+  const above = seen.invites.find((invite: { role: string }) => invite.role === "owner");
+  expect(above.token).toBeNull();
+  await call("bob", "DELETE /workspaces/:id/invites/:token", { id, token: above.id });
 
   await call("ann", "GET /workspaces/:id/members", { id });
   await call("ann", "PATCH /workspaces/:id/members/:userId", { id, userId: "bob" }, { role: "member" });

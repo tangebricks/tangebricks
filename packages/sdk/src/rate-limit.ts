@@ -76,6 +76,11 @@ export interface RateLimitRule {
 export interface RateLimitOptions {
   /** Where the counters live. Default: `env.DB`. */
   db?: (env: Record<string, unknown>) => D1Like | undefined;
+  /**
+   * A secret of the app. With it the stored key is made with that secret, so it can only be compared with others of the same
+   * app. Default: none, the key is the plain digest `rateLimitStorageKey` gives. Changing it starts the counters again.
+   */
+  secret?: (env: Record<string, unknown>) => string | undefined;
   /** Called before the 429 is returned (for example to record an incident). Its errors are logged, not thrown. */
   onLimited?: (c: Parameters<MiddlewareHandler>[0], info: RateLimitResult & { bucket: string; ip: string }) => unknown;
   /** The clock, in milliseconds. Tests only. */
@@ -286,7 +291,9 @@ export function rateLimit(rule: RateLimitRule, options: RateLimitOptions = {}): 
       const db = options.db ? options.db(env) : (env.DB as D1Like | undefined);
       if (!db || typeof db.prepare !== "function") throw new Error("RATE_LIMIT_STORAGE: no database binding");
       const { limit, windowSeconds } = effectiveRateLimit(rule, env[RATE_LIMITS_ENV]);
-      const storageKey = await rateLimitStorageKey(rule.bucket, await keyValueFor(c, rule.key, ip));
+      const keyValue = await keyValueFor(c, rule.key, ip);
+      const secret = options.secret?.(env);
+      const storageKey = await rateLimitStorageKey(rule.bucket, secret ? JSON.stringify(["rate-limit", secret, keyValue]) : keyValue);
       const sweep = sweepProbability > 0 && Math.random() < sweepProbability;
       result = await hitRateLimit(db, storageKey, limit, windowSeconds, options.now ? options.now() : Date.now(), { sweep });
     } catch (error) {

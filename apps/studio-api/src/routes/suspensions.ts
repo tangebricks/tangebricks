@@ -46,7 +46,9 @@ export function createSuspensionRoutes(): Hono<{ Bindings: StudioApiEnv }> {
            WHERE s.kind <> 'token' ORDER BY s.suspended_at DESC LIMIT 1000`,
         )
         .all();
-      const log = await Promise.all([SUSPEND, UNDO].map((action) => queryStudioAuditLogs(db, { orgId: OPERATOR_LOG, action, limit: 100 })));
+      const log = await Promise.all(
+        [SUSPEND, UNDO].map((action) => queryStudioAuditLogs(db, { orgId: OPERATOR_LOG, action, limit: 100, privateDetails: true })),
+      );
       return c.json({
         suspended: results ?? [],
         log: log

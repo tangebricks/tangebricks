@@ -18,6 +18,7 @@ import type {
   StudioSecretKind,
   StudioSecretMetadata,
   StudioSecretStatus,
+  StudioTerms,
   StudioUser,
   WorkflowDefinition,
 } from "./types.ts";
@@ -83,7 +84,7 @@ export async function fetchAuthMe(): Promise<SessionCheck> {
   if (!res.ok) return { status: "unreachable", detail: `GET /api/auth/me answered ${res.status}` };
   try {
     const data = (await res.json()) as {
-      user?: { id: string; email?: string; name?: string; displayName?: string; confirmEmail?: boolean; suspended?: StudioUser["suspended"] };
+      user?: { id: string; email?: string; name?: string; displayName?: string; confirmEmail?: boolean } & Pick<StudioUser, "suspended" | "acceptTerms">;
       orgs?: StudioOrg[];
       suspendedOrgs?: StudioUser["suspendedOrgs"];
       contact?: string | null;
@@ -96,6 +97,7 @@ export async function fetchAuthMe(): Promise<SessionCheck> {
         email: data.user.email ?? "",
         name: data.user.name ?? data.user.displayName ?? data.user.email ?? "User",
         ...(data.user.confirmEmail ? { confirmEmail: true } : {}),
+        ...(data.user.acceptTerms ? { acceptTerms: data.user.acceptTerms } : {}),
         ...(data.user.suspended ? { suspended: data.user.suspended } : {}),
         ...(data.suspendedOrgs?.length ? { suspendedOrgs: data.suspendedOrgs, suspendedOrgsContact: data.contact ?? null } : {}),
       },
@@ -135,6 +137,9 @@ export interface SignInMethods {
   /** Set when an emailed code comes before the account: "invite-only" also has a waiting list. */
   signUp?: "invite-only" | "code";
   botCheck?: { siteKey: string; action: string };
+  /** What somebody who signs up has to accept, and the privacy policy, where this Studio has them. */
+  terms?: StudioTerms;
+  privacyUrl?: string;
 }
 
 /** What this Studio's sign-in page offers and asks for. No answer counts as nothing special: the email form works without it. */
@@ -142,7 +147,13 @@ export async function fetchSignInMethods(): Promise<SignInMethods> {
   try {
     const res = await studioFetch("/api/auth/methods");
     const body = res.ok ? ((await res.json()) as Partial<SignInMethods> & { social?: unknown }) : null;
-    return { github: Array.isArray(body?.social) && body.social.includes("github"), signUp: body?.signUp, botCheck: body?.botCheck };
+    return {
+      github: Array.isArray(body?.social) && body.social.includes("github"),
+      signUp: body?.signUp,
+      botCheck: body?.botCheck,
+      terms: body?.terms,
+      privacyUrl: body?.privacyUrl,
+    };
   } catch {
     return { github: false };
   }
@@ -168,6 +179,8 @@ export const startSignUp = (email: string, botToken: string | null) => postOrThr
 /** False when there is nothing to confirm any more, so no code was sent. */
 export const sendConfirmCode = async () => ((await postOrThrow("/api/me/email/start", {})) as { needed?: boolean } | null)?.needed !== false;
 export const confirmEmail = (code: string) => postOrThrow("/api/me/email/confirm", { code });
+/** `version`: the one this page showed. */
+export const acceptTerms = (version: string) => postOrThrow("/api/me/terms", { version });
 
 /**
  * Starts the sign-in with GitHub and answers GitHub's address for it. GitHub sends the browser back to `redirect`, a path
@@ -191,11 +204,16 @@ export async function startGitHubSignIn(origin: string, redirect: string | undef
 
 export async function signUpWithEmail(
   input: { name: string; email: string; password: string },
-  proof: { code?: string; botToken?: string | null } = {},
+  proof: { code?: string; botToken?: string | null; terms?: string } = {},
 ): Promise<{ user: StudioUser }> {
   const res = await studioFetch("/api/auth/sign-up/email", {
     method: "POST",
-    headers: { "content-type": "application/json", ...botHeader(proof.botToken), ...(proof.code ? { "x-sign-up-code": proof.code.trim() } : {}) },
+    headers: {
+      "content-type": "application/json",
+      ...botHeader(proof.botToken),
+      ...(proof.code ? { "x-sign-up-code": proof.code.trim() } : {}),
+      ...(proof.terms ? { "x-terms-accepted": proof.terms } : {}),
+    },
     credentials: "include",
     body: JSON.stringify(input),
   });
@@ -3059,7 +3077,6 @@ export interface StudioAuditLogEntry {
   action: string;
   targetRef: string | null;
   metadata: Record<string, unknown>;
-  ipHash: string;
 }
 
 interface StudioAuditLogsResponse {

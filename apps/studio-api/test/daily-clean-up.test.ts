@@ -322,26 +322,38 @@ describe("daily clean-up", () => {
     expect(await left("studio_sign_up_codes", "address_hash")).toEqual(["valid"]);
   });
 
-  it("leaves what is kept on purpose", async () => {
+  it("deletes an invitation to an organization 30 days after its end, however it ended", async () => {
+    const invite = (id: string, status: string, expires: number, answered: number | null) => ({
+      id,
+      org_id: "o",
+      email: `${id}@example.com`,
+      role: "viewer",
+      invited_by: "u",
+      status,
+      created_at: at(-90 * DAY),
+      expires_at: at(expires),
+      responded_at: answered === null ? null : at(answered),
+      issued_at: at(-90 * DAY),
+    });
+    const over = -30 * DAY - 1;
+    const notYet = -30 * DAY + HOUR;
     await put("studio_org_invites", [
-      {
-        id: "i",
-        org_id: "o",
-        email: "i@example.com",
-        role: "viewer",
-        invited_by: "u",
-        created_at: at(-90 * DAY),
-        expires_at: at(-80 * DAY),
-        issued_at: at(-90 * DAY),
-      },
+      ...["accepted", "declined", "cancelled"].flatMap((status) => [invite(`a-${status}`, status, notYet, over), invite(`k-${status}`, status, over, notYet)]),
+      invite("a-ran-out", "pending", over, null),
+      invite("k-ran-out", "pending", notYet, null),
+      invite("k-open", "pending", DAY, null),
     ]);
+    expect((await dailyCleanUp(env, NOW)).deleted.invitations).toBe(4);
+    expect(await left("studio_org_invites", "id")).toEqual(["k-accepted", "k-cancelled", "k-declined", "k-open", "k-ran-out"]);
+  });
+
+  it("leaves what is kept on purpose", async () => {
     await put("studio_audit_logs", [
       { id: "l", ts: at(-900 * DAY), org_id: "o", actor_type: "user", actor_id: "u", actor: "u", action: "x", created_at: at(-900 * DAY) },
     ]);
     await put("studio_suspensions", [{ kind: "person", id: "clean-up-s", reason: "x", suspended_at: at(-900 * DAY), suspended_by: "op" }]);
     await dailyCleanUp(env, NOW);
     expect(await left("studio_suspensions", "id")).toContain("clean-up-s");
-    expect(await left("studio_org_invites", "id")).toEqual(["i"]);
     expect(await left("studio_audit_logs", "id")).toContain("l");
   });
 

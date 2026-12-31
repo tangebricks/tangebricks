@@ -5,19 +5,21 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
 import { effectiveRateLimit, hitRateLimit, rateLimit, rateLimitStorageKey } from "@tangebricks/sdk";
-import type { D1Like, RateLimitRule } from "@tangebricks/sdk";
-import { queryStudioAuditLogs, resolveStudioCaller } from "../auth.ts";
+import type { RateLimitRule } from "@tangebricks/sdk";
+import { queryStudioAuditLogs, resolveStudioCaller, studioDb } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { OPERATOR_LOG, asOperator, recorded } from "../operator-log.ts";
 import { finishOpenDeletions, openDeletions } from "../organization-deletion.ts";
 import * as controls from "../sign-up-controls.ts";
 import { studioSandboxPlatformFor } from "../studio-sandbox-platform.ts";
+import { TERMS_REFUSALS, WITHOUT_TERMS, mustAcceptTerms, termsSettings } from "../terms.ts";
 import { usageOverview } from "../usage-limits.ts";
 import { createAccountDeletionRoutes } from "./account-deletion.ts";
 import { createKeyRoutes } from "./root-keys.ts";
 import { createRestoreRoutes } from "./restore.ts";
 import { createDataExportRoutes } from "./data-export.ts";
+import { createTermsRoutes } from "./terms.ts";
 import { createSuspensionRoutes } from "./suspensions.ts";
 
 type Ctx = Context<{ Bindings: StudioApiEnv }>;
@@ -30,7 +32,6 @@ const SIGN_UP_RATE_LIMITS = {
   confirm: { bucket: "confirm-email-ip", limit: 10, windowSeconds: 3600, key: "ip", failClosed: true },
 } satisfies Record<string, RateLimitRule>;
 const PER_ACCOUNT = { bucket: "confirm-email-account", limit: 5, windowSeconds: 3600, key: "user" } satisfies RateLimitRule;
-const studioDb = { db: (env: Record<string, unknown>) => env.STUDIO_DB as D1Like | undefined };
 
 /** What makes a new sandbox or deploys an app, for people and (through the same routes) for agents. */
 const DEPLOY_PATH = /^\/api\/projects\/[^/]+\/(sandbox\/(deploy|promote-to-byoc)|environments\/[^/]+\/(deploy|promote|rollback))\/?$/;
@@ -39,7 +40,7 @@ const DEPLOY_PATH = /^\/api\/projects\/[^/]+\/(sandbox\/(deploy|promote-to-byoc)
  * below, which check for an operator themselves: a Studio whose email fails must not keep its operator from the switches.
  */
 const WITHOUT_CONFIRMED_EMAIL =
-  /^\/api\/(auth\/|me\/email\/|sign-up\/|admin\/sign-up(\/|$)|admin\/switches\/|admin\/suspensions(\/|$)|admin\/keys(\/|$)|admin\/deletions\/|admin\/restore\/|me\/delete\/?$)/;
+  /^\/api\/(auth\/|me\/email\/|me\/terms\/?$|sign-up\/|admin\/sign-up(\/|$)|admin\/switches\/|admin\/suspensions(\/|$)|admin\/keys(\/|$)|admin\/deletions\/|admin\/restore\/|me\/delete\/?$)/;
 /** Signing in to an app saves a credential, and it does so on GET too. */
 const CHANGES_ON_GET = /^\/api\/(projects\/[^/]+\/)?connections\/oauth\//;
 
@@ -84,14 +85,20 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
     await next();
   };
 
-  // In front of every route that changes something. Both checks are off (no query) for a Studio without the settings, except
+  // In front of every route that changes something. All checks are off (no query) for a Studio without the settings, except
   // the one read of the deploy switch when something is deployed.
   router.use("*", async (c, next) => {
     if (["GET", "HEAD", "OPTIONS"].includes(c.req.method) && !CHANGES_ON_GET.test(c.req.path)) return next();
-    if (controls.verifiedEmailRequired(c.env) && !WITHOUT_CONFIRMED_EMAIL.test(c.req.path)) {
+    const needsConfirmed = controls.verifiedEmailRequired(c.env) && !WITHOUT_CONFIRMED_EMAIL.test(c.req.path);
+    const needsAccepted = termsSettings(c.env).state === "on" && !WITHOUT_TERMS.test(`${c.req.method} ${c.req.path}`);
+    if (needsConfirmed || needsAccepted) {
       const resolved = await resolveStudioCaller(c.env, c.req.raw);
-      if (resolved.ok && !(await controls.hasVerifiedEmail(c.env.STUDIO_DB, resolved.caller.userId))) {
+      if (needsConfirmed && resolved.ok && !(await controls.hasVerifiedEmail(c.env.STUDIO_DB, resolved.caller.userId))) {
         return c.json({ error: controls.REFUSALS.unverified }, 403);
+      }
+      // Story 16.9: people only. The agents and apps of somebody who has not accepted a new version go on.
+      if (needsAccepted && resolved.ok && resolved.caller.kind === "session" && (await mustAcceptTerms(c.env, resolved.caller.userId))) {
+        return c.json({ error: TERMS_REFUSALS.notAccepted }, 403);
       }
     }
     if (DEPLOY_PATH.test(c.req.path)) {
@@ -169,7 +176,7 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
         db.prepare("SELECT email, state, created_at AS createdAt, expires_at AS expiresAt FROM studio_sign_up_list ORDER BY created_at LIMIT 1000"),
         db.prepare("SELECT name, stopped_at AS stoppedAt, stopped_by AS stoppedBy FROM studio_switches"),
       ]);
-      const log = await queryStudioAuditLogs(db, { orgId: OPERATOR_LOG, limit: 100 });
+      const log = await queryStudioAuditLogs(db, { orgId: OPERATOR_LOG, limit: 100, privateDetails: false });
       const people = (list?.results ?? []) as Array<{ email: string; state: string }>;
       return c.json({
         settings: {
@@ -177,6 +184,7 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
           verifiedEmail: controls.verifiedEmailRequired(c.env),
           botCheck: controls.botCheckOn(c.env),
           canSendEmail: controls.canSendEmail(c.env),
+          terms: termsSettings(c.env).state,
         },
         stopped: switches?.results ?? [],
         waiting: people.filter((p) => p.state === "waiting"),
@@ -236,6 +244,7 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
   router.route("/", createAccountDeletionRoutes());
   router.route("/", createKeyRoutes());
   router.route("/", createDataExportRoutes());
+  router.route("/", createTermsRoutes());
 
   // Story 16.8: goes on with deletions that could not be finished at once, whoever began them.
   router.post("/api/admin/deletions/finish", (c) =>

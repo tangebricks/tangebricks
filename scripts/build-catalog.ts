@@ -190,6 +190,8 @@ export function renderStudioWebCatalogJson(catalog: Catalog): string {
   const bricks = Object.fromEntries(
     Object.entries(normalized.bricks).map(([id, entry]) => {
       const manifest = JSON.parse(JSON.stringify(entry.manifest));
+      // Story 15.12: every visitor downloads this file and no page reads a brick's declared routes, so they are left out.
+      delete manifest.httpRoutes;
       const tierInfo = brickTiersMap.get(id);
       if (tierInfo && manifest.ui) {
         if (tierInfo.derivedTier) manifest.ui.derivedTier = tierInfo.derivedTier;

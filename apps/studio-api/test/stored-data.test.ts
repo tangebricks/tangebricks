@@ -7,6 +7,7 @@ import { splitStatements } from "@tangebricks/sdk";
 import { STORED_OBJECTS, STORED_TABLES } from "../src/stored-data.ts";
 import type { StoredTable } from "../src/stored-data.ts";
 import wranglerConfig from "../wrangler.jsonc?raw";
+import listForPeople from "../../../docs/what-studio-stores.md?raw";
 
 const studioEnv = env as unknown as StudioApiEnv;
 const db = studioEnv.STUDIO_DB;
@@ -85,6 +86,16 @@ describe("the list of what Studio stores", () => {
       if ((stored.orgDelete === "kept" || stored.orgDelete === "none") && !stored.why) missing.push(`${table} says no reason`);
     }
     expect(missing).toEqual([]);
+  });
+
+  test("is also in the docs, whole: docs/what-studio-stores.md names every table and Durable Object once and leaves no cell empty", () => {
+    const rows = listForPeople
+      .split("\n")
+      .filter((line) => line.startsWith("| ") && !line.startsWith("| **") && !/^\| (What|---) \| /.test(line))
+      .map((line) => line.slice(1, -1).split(" | "));
+    const named = rows.flatMap(([, where]) => [...(where ?? "").matchAll(/`([^`]+)`/g)].map((match) => match[1]!));
+    expect(named.sort()).toEqual([...Object.keys(STORED_TABLES), ...Object.keys(STORED_OBJECTS)].sort());
+    expect(rows.filter((cells) => cells.length !== 4 || cells.some((cell) => cell.trim() === ""))).toEqual([]);
   });
 
   test("has every Durable Object", () => {
