@@ -416,6 +416,23 @@ describe("a new value while re-authorizing follows the rules of saving", () => {
     expect((await at(w, w.owner, "connections/sec_pay/reauthorize", { value: test.replace("01", "99") })).status).toBe(200);
   });
 
+  it("takes one that a sign-in for production only brings, and keeps it there", async () => {
+    const w = await world();
+    await sandbox(w);
+    provider.answer = () => tokens({ access_token: LIVE_KEY });
+    const started = await at(w, w.owner, "connections/oauth/stripe/start", { ref: "sec_pay", envScope: "production" });
+    const signedIn = await back(started.body.state as string, w.owner, { app: "stripe" });
+    expect(signedIn.status, signedIn.text).toBe(200);
+    const kept = () => db.prepare("SELECT env_name, iv_b64 FROM px_connections WHERE project_id = ?").bind(w.project).first<Record<string, string>>();
+    const before = await kept();
+    expect(before!.env_name).toBe("production");
+    // The same sign-in for every environment would take it along.
+    const wider = await at(w, w.owner, "connections/oauth/stripe/start", { ref: "sec_pay", envScope: "all" });
+    const refused = await back(wider.body.state as string, w.owner, { app: "stripe" });
+    expect([refused.status, refused.body.error?.code]).toEqual([403, "SANDBOX_LIVE_PAYMENTS_BLOCKED"]);
+    expect(await kept()).toEqual(before);
+  });
+
   it("refuses a live payment key for a connection saved for the sandbox, with no sandbox active", async () => {
     const w = await world();
     const sandboxed = { ref: "sec_pay", app: "stripe", authType: "apiKey", envScope: "sandbox", value: LIVE_KEY.replace("live", "test") };

@@ -371,7 +371,7 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   TEST_STORE_ID_TAKEN: { sentence: "An older sandbox of this project uses the name kept for test data.", fix: "End that sandbox, then run the test again." },
   SEED_ROWS_INVALID: { sentence: "Some of these rows can't be added, so none were.", fix: "Correct the row the message names, then send them again." },
   PROJECT_STATE_UNAVAILABLE: { sentence: "Studio couldn't read the project just now.", fix: "Try again in a moment." },
-  SANDBOX_LIVE_PAYMENTS_BLOCKED: { sentence: "The sandbox can't take real payments.", fix: "Use test keys, or move to your Cloudflare account." },
+  SANDBOX_LIVE_PAYMENTS_BLOCKED: { sentence: "The sandbox can't take real payments.", fix: "Use test keys, or save the live key for production only." },
   SANDBOX_QUOTA_EXCEEDED: SANDBOX_LIMIT,
   SANDBOX_STORAGE_CAP_EXCEEDED: SANDBOX_LIMIT,
   SANDBOX_OUTBOUND_RATE_LIMITED: SANDBOX_LIMIT,

@@ -10,9 +10,11 @@ import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } fro
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import { projectDataStoreNotConfigured, resolveProjectDataStore, resolveRunDataDb } from "../project-data-store.ts";
 import type { ProjectDataSchemas } from "../project-data-store.ts";
-import type { PinnedNodeOutput, ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
+import type { PinnedNodeOutput, StudioApiEnv } from "../blueprint-do.ts";
 import { openVaultValue } from "../root-keys.ts";
-import { runPlace, secretServes, secretsLeftOutOfRun } from "../secret-scope.ts";
+import { liveKeyInRequest, liveKeyInRun } from "../live-payment-check.ts";
+import { secretsForRun } from "../run-secrets.ts";
+import { readHeadState } from "../head-state.ts";
 import { secretInFieldName, storedConnectionsFor } from "../run-connections.ts";
 import { stepsForRun } from "../step-connections.ts";
 import { recordStudioOnboardingEvent } from "../security/token-vault.ts";
@@ -95,8 +97,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
     const held = await heldProject(db, project, authz.orgId); // story 14.42: the step keeps to it
 
     const stub = getBlueprintStub(c.env, project);
-    const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-    const projectState = (await stateRes.json()) as ProjectStatePayload;
+    const projectState = await readHeadState(stub, project);
 
     const workflow = (projectState.state?.workflows ?? []).find((wf) => wf.id === workflowId);
     const bpNode = (workflow?.nodes ?? []).find((n) => n.id === nodeId);
@@ -121,26 +122,9 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
       ...(typeof rawBody.config === "object" && rawBody.config !== null && !Array.isArray(rawBody.config) ? (rawBody.config as Record<string, unknown>) : {}),
     };
 
-    // Load and unseal project secrets for preview execution while tracking them for strict redaction
-    const vaultRows = await db
-      .prepare("SELECT ref, ciphertext_b64, iv_b64, env_scope FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'")
-      .bind(project)
-      .all<{ ref: string; ciphertext_b64: string; iv_b64: string; env_scope: string }>();
-
-    const unsealedByRef = new Map<string, string>();
-    const secretValues = new Set<string>();
-
-    for (const row of vaultRows.results ?? []) {
-      try {
-        const plaintext = await openVaultValue(c.env, row.ciphertext_b64, row.iv_b64);
-        if (secretServes(row.env_scope, runPlace(targetEnv), { promoted: true })) unsealedByRef.set(row.ref, plaintext); // story 14.27
-        if (plaintext.trim().length >= 3) {
-          secretValues.add(plaintext);
-        }
-      } catch {
-        // Ignore unseal failures for unrelated keys
-      }
-    }
+    // The secrets this run is given, and every saved value, which its telemetry redacts
+    const saved = await secretsForRun(c.env, db, project, targetEnv);
+    const secretValues = saved.values;
 
     if (Array.isArray(rawBody.secretValues)) {
       for (const sv of rawBody.secretValues) {
@@ -151,6 +135,8 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
     }
 
     const stored = await storedConnectionsFor(c.env, held, targetEnv, secretValues); // story 14.29
+    const live = liveKeyInRequest(targetEnv, rawBody) ?? saved.live ?? stored.live;
+    if (live) return held.check().then(() => liveKeyInRun(live));
 
     // Story 17: brick executors write the app's tables; never into STUDIO_DB. Story 11.25: Test Step is always a test,
     // so it writes to the project's test store, never to the preview sandbox.
@@ -182,16 +168,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
         }
       }
     }
-    for (const [ref, plaintext] of unsealedByRef.entries()) {
-      rehearsalEnv[ref] = plaintext;
-    }
-    Object.assign(rehearsalEnv, secretsLeftOutOfRun(vaultRows.results ?? [], projectState.state?.secretRefs ?? [], targetEnv));
-    for (const binding of projectState.state?.secretRefs ?? []) {
-      const val = unsealedByRef.get(binding.ref);
-      if (val !== undefined) {
-        rehearsalEnv[binding.secretName] = val;
-      }
-    }
+    Object.assign(rehearsalEnv, saved.bindings(projectState.state?.secretRefs ?? []));
     // Story 1.17: the project's own bindings, as its deployed worker holds them (derived secrets only, never the root),
     // applied last so nothing the client sends replaces them.
     Object.assign(rehearsalEnv, stored.bindings, signing.bindings);

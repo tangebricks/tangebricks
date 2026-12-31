@@ -272,7 +272,7 @@ describe("Story 7.1 — Evolved MCP Tool Surface & Dual-Surface Contract (AC 1, 
 
   it("never accepts raw secret values in any MCP tool and scrubs planted credentials from list_connections, test_workflow, get_run_trace, and query_logs (AC 3)", async () => {
     const project = "cp7-secret-guard";
-    const plantedStripeKey = "sk_" + "live_51PlantedSecretCredential999999999";
+    const plantedStripeKey = "sk_" + "test_51PlantedSecretCredential999999999";
     const plantedWebhookSecret = "whs" + "ec_PlantedWebhookSecretValue888888888";
 
     const { headers: authHeaders, orgId, userId } = await ensureTestProjectToken(studioEnv, project);

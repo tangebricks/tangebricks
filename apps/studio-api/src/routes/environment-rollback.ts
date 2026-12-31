@@ -14,7 +14,8 @@ import { recordedAfter } from "../recorded-after.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import { claimEnvironment, heldBy, isOfAnother, withLiveMigrations, withMigrations } from "../deploy/environment-claim.ts";
-import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
+import { readHeadState } from "../head-state.ts";
+import type { StudioApiEnv } from "../blueprint-do.ts";
 import { secretsLeftNote, secretsOfRollback } from "../secret-scope.ts";
 import { changedUploadSecrets } from "../deploy-secrets.ts";
 import { composedBundleParts, kitRecordOf } from "../deploy-kits.ts";
@@ -1315,8 +1316,7 @@ export function createEnvironmentRollbackRoutes(deployContext: DeployContext) {
     // The rollback is done and recorded: a failure to read it back is not one of the rollback.
     const readBack = async () => {
       const updatedEnvs = await listProjectDeployEnvironments(db, { orgId: authz.orgId, projectId: project });
-      const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-      const currentHashes = await computeCurrentBlueprintArtifactHashes(db, project, (await stateRes.json()) as ProjectStatePayload, deployContext);
+      const currentHashes = await computeCurrentBlueprintArtifactHashes(db, project, await readHeadState(stub, project), deployContext);
       const updatedEnvRecord = updatedEnvs.find((e) => e.envName === envName) ?? envRecord;
       return enrichEnvironmentWithDriftAndHistory(db, project, updatedEnvRecord, currentHashes, c.env, deployContext);
     };

@@ -81,7 +81,7 @@ describe("Story 6.5 — CP6 Backend Visibility End-to-End Gate", () => {
   it("verifies all 6 CP6 Done-when criteria end-to-end across preview and production", async () => {
     const suffix = Date.now();
     const project = `cp6-gate-${suffix}`;
-    const CANARY_SECRET = `sk_live_cp6_gate_canary_secret_${suffix}`;
+    const CANARY_SECRET = `sk_test_cp6_gate_canary_secret_${suffix}`;
     const baseNow = "2026-06-25T15:00:00.000Z";
     const min10Ago = new Date(Date.parse(baseNow) - 10 * 60_000).toISOString();
 

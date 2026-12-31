@@ -368,6 +368,7 @@ export async function resolveRunDataDb(
     if (!store) return null;
     if (store.kind === "preview") {
       const description = await describeProjectEnvironmentData(env, project, dataSchemas);
+      if (!description.stateRead) throw projectStateUnavailable(); // not an app without tables
       await applyPreviewDataSchema(env, project, store.sandboxId, description, store.platform);
     }
     return { kind: store.kind, d1: store.d1 };

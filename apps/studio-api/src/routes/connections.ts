@@ -19,13 +19,14 @@ import { OAUTH_CLIENT_MISSING, oauthClientId, signInNote } from "../oauth-client
 import { resolveConnectionRequests } from "../connection-requests.ts";
 import { livePaymentRefusal } from "../live-payment-check.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
+import { readHeadState } from "../head-state.ts";
 import { claimProject, projectRemoved } from "../project-claim.ts";
 import { resolveConnectionWorkspace } from "../project-workspace.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import { resolveProjectDataStore } from "../project-data-store.ts";
 import type { ProjectDataSchemas } from "../project-data-store.ts";
-import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
+import type { StudioApiEnv } from "../blueprint-do.ts";
 import { SecretScopeSchema } from "../secret-scope.ts";
 import { secretUsesOf } from "../secret-uses.ts";
 import { auditOfWrite, changedMeanwhile, credentialsForConnection, readHeldSecret, signInRefusal, writeSecret, writeSecretRefs } from "../secret-writes.ts";
@@ -108,8 +109,7 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
     }
 
     const stub = getBlueprintStub(c.env, project);
-    const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-    const current = (await stateRes.json()) as ProjectStatePayload;
+    const current = await readHeadState(stub, project);
     const usedByMap = secretUsesOf(current.state);
 
     const envDb = db;

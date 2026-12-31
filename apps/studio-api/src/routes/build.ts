@@ -4,9 +4,10 @@ import { assemble, computeBuildHash } from "@tangebricks/assembler";
 import type { Catalog } from "@tangebricks/assembler";
 import { catalogForState, PROJECT_SLUG_PATTERN, toAssemblerBlueprint } from "@tangebricks/blueprint";
 import { getBlueprintStub } from "../blueprint-stub.ts";
+import { readHeadState } from "../head-state.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
-import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
+import type { StudioApiEnv } from "../blueprint-do.ts";
 import { saveBuild } from "../studio-builds.ts";
 
 export interface BuildRoutesOptions {
@@ -50,8 +51,7 @@ export function createBuildRoutes({ catalog }: BuildRoutesOptions) {
     }
 
     const stub = getBlueprintStub(c.env, project);
-    const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-    const current = (await stateRes.json()) as ProjectStatePayload;
+    const current = await readHeadState(stub, project);
 
     const buildBlockingNeeds = current.readiness.needs.filter((n) => n.code !== "UNBOUND_BRICK_SECRET" && n.code !== "UNBOUND_CONNECTION");
 

@@ -1927,8 +1927,8 @@ generateApprovedDeploySecrets
     calls buildEnvironmentPlanContext
     calls asShown
 guardSandboxUpload
-    body 150d0ac3
-    calls orgStoppedSql [when step.stepName === "worker_bundle" || step.stepName === "worker_secrets"]
+    body 177cddcf
+    calls orgStoppedSql [when check]
 handleApprovalDecision
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with { status: 401 }
     refuses { status: 401 } if !resolved.ok
@@ -2082,7 +2082,7 @@ isOrgActor
 kitRefusal
     body 8ace9b3d
 livePaymentRefusal
-    body 183accf2
+    body 7bb5b64b
 logged
     calls studioAuditLogStatements
 longList
