@@ -2,6 +2,10 @@
 
 ## 1.0.2 — hono 4.13.28
 
+### Changed
+
+- The README says that a deployed app sets no `CRON_WORKFLOW_TARGETS`, so a schedule does not start its workflows yet.
+
 ### Security
 
 - hono 4.13.28 (from 4.13.20), with Hono's security fixes up to that version (AWS Lambda adapters, `app.mount()`,

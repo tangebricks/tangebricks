@@ -418,7 +418,7 @@ export function DisplayGallery() {
         <State component="page-header" state="default" label="Title, description and actions" wide>
           <PageHeader
             title="Workflows"
-            description="A workflow runs steps when something happens, such as a webhook or a schedule."
+            description="A workflow runs steps in order, beginning with a trigger."
             actions={
               <>
                 <Button icon={TableIcon}>Import</Button>
@@ -555,7 +555,7 @@ export function DisplayGallery() {
         </State>
         <State component="empty-state" state="disabled" label="Action disabled, with reason">
           <EmptyState
-            title="Workflows run steps when something happens."
+            title="A workflow runs steps in order."
             body="Ask an owner or builder to create the first one."
             action={{ label: "New workflow", icon: PlusIcon, onClick: () => undefined, disabledReason: "Viewers can't create workflows." }}
           />

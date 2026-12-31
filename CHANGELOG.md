@@ -78,6 +78,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio, the MCP tools and the docs say what a trigger does in a deployed app.** They said that a webhook, a schedule or a
+  new record starts a workflow. In a deployed app it doesn't yet; you can test the workflow in Studio. The trigger picker,
+  the Workflows page of a deployed project, the deploy plan, `apply_ops` and `get_node` now say so.
+- **An app's `openapi.json` lists the inbound webhook route only when the webhook-gateway brick is on.** A workflow with a
+  webhook trigger listed it too, although the app had no such route.
+- **The workflows of the templates work.** Those of `ai-credits-saas`, `reference-ai-saas`, `b2b-workspace-app`, `marketplace`
+  and the payment alert of `stripe-discord-ops` could not succeed. Existing projects are not changed; a new one gets:
+  - `usage_entry_flow` in the two AI templates (it was `credit_grant_flow`): a webhook's title and status become a usage entry.
+    No workflow of a template grants credits.
+  - in `b2b-workspace-app`, a new project notifies its lead. `projects` has a new required field for that, `lead_user_id`.
+  - in `marketplace`, a new listing gets a payout record in the new table `seller_payouts`. No credits move.
 - **The workflow steps Create Entity Record and Send In-App Notification do what they say** (dynamic-entities 1.2.0,
   in-app-notifications 3.2.0). In a deployed app they failed with `NOT_CONFIGURED`; the executors of the packages answered
   "created" and "delivered" and stored nothing. Now they store the record or the notification as the brick's route does: with

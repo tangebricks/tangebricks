@@ -55,62 +55,44 @@
     ],
     "workflows": [
       {
-        "id": "credit_grant_flow",
-        "name": "Credit Grant & Usage Meter Flow",
-        "trigger": {
-          "kind": "webhook",
-          "path": "/webhooks/credit-grant"
-        },
+        "id": "usage_entry_flow",
+        "name": "Usage Entry Flow",
+        "trigger": { "kind": "webhook", "path": "/webhooks/usage-entry" },
         "nodes": [
           {
-            "id": "n_trigger",
-            "type": "core.webhook",
-            "label": "Credit Grant Webhook",
-            "data": {
-              "method": "post"
-            },
-            "position": {
-              "x": 120,
-              "y": 180
-            }
-          },
-          {
-            "id": "n_credit",
-            "type": "credit-wallet.credit",
-            "label": "Grant Workspace Credits",
-            "data": {
-              "amount": 100
-            },
-            "position": {
-              "x": 420,
-              "y": 180
-            }
+            "id": "n_entry",
+            "type": "core.field_map",
+            "label": "Pick the Entry's Fields",
+            "data": { "mappings": { "title": "body.title", "status": "body.status" } },
+            "position": { "x": 420, "y": 180 }
           },
           {
             "id": "n_record",
             "type": "dynamic-entities.create_record",
             "label": "Log Sample Usage Entry",
-            "data": {
-              "entity": "sample_usage_entries"
-            },
-            "position": {
-              "x": 720,
-              "y": 180
-            }
+            "data": { "entity": "sample_usage_entries" },
+            "position": { "x": 720, "y": 180 }
+          },
+          {
+            "id": "n_trigger",
+            "type": "core.webhook",
+            "label": "Usage Entry Webhook",
+            "data": { "method": "post" },
+            "position": { "x": 120, "y": 180 }
           }
         ],
         "edges": [
           {
-            "id": "e_trig_credit",
-            "source": "n_trigger",
-            "target": "n_credit",
+            "id": "e_entry_record",
+            "source": "n_entry",
+            "target": "n_record",
             "sourceHandle": "out",
             "targetHandle": "in"
           },
           {
-            "id": "e_credit_record",
-            "source": "n_credit",
-            "target": "n_record",
+            "id": "e_trig_entry",
+            "source": "n_trigger",
+            "target": "n_entry",
             "sourceHandle": "out",
             "targetHandle": "in"
           }
@@ -120,20 +102,7 @@
     "metadata": {
       "displayName": "AI Credits SaaS",
       "description": "Multi-tenant AI SaaS with credit wallet, subscription plans, metered usage, vector memory, API keys, and usage ledger.",
-      "layout": {
-        "n_trigger": {
-          "x": 120,
-          "y": 180
-        },
-        "n_credit": {
-          "x": 420,
-          "y": 180
-        },
-        "n_record": {
-          "x": 720,
-          "y": 180
-        }
-      }
+      "layout": { "n_entry": { "x": 420, "y": 180 }, "n_record": { "x": 720, "y": 180 }, "n_trigger": { "x": 120, "y": 180 } }
     }
   },
   "b2b-workspace-app": {
@@ -155,19 +124,9 @@
       {
         "name": "projects",
         "fields": [
-          {
-            "name": "title",
-            "type": "text",
-            "required": true
-          },
-          {
-            "name": "status",
-            "type": "enum",
-            "values": [
-              "active",
-              "archived"
-            ]
-          }
+          { "name": "title", "type": "text", "required": true },
+          { "name": "lead_user_id", "type": "text", "required": true },
+          { "name": "status", "type": "enum", "values": ["active", "archived"] }
         ]
       }
     ],
@@ -194,43 +153,43 @@
     "workflows": [
       {
         "id": "rbac_audit_workflow",
-        "name": "RBAC Project Audit & Notification Flow",
-        "trigger": {
-          "kind": "event",
-          "event": "dynamic-entities.record_created"
-        },
+        "name": "Project Notification Flow",
+        "trigger": { "kind": "event", "event": "dynamic-entities.record_created" },
         "nodes": [
           {
-            "id": "n_record_created",
-            "type": "dynamic-entities.record_created",
-            "label": "Project Created Trigger",
-            "data": {
-              "entity": "projects"
-            },
-            "position": {
-              "x": 120,
-              "y": 180
-            }
+            "id": "n_notice",
+            "type": "core.field_map",
+            "label": "Write the Notification",
+            "data": { "mappings": { "userId": "record.lead_user_id", "title": "record.title", "body": "entity" } },
+            "position": { "x": 420, "y": 180 }
           },
           {
             "id": "n_notify_team",
             "type": "in-app-notifications.send",
-            "label": "Notify Workspace Members",
-            "data": {
-              "channel": "audit-trail",
-              "entity": "projects"
-            },
-            "position": {
-              "x": 440,
-              "y": 180
-            }
+            "label": "Notify the Project Lead",
+            "data": {},
+            "position": { "x": 720, "y": 180 }
+          },
+          {
+            "id": "n_record_created",
+            "type": "dynamic-entities.record_created",
+            "label": "Project Created Trigger",
+            "data": { "entity": "projects" },
+            "position": { "x": 120, "y": 180 }
           }
         ],
         "edges": [
           {
-            "id": "e_rec_notify",
-            "source": "n_record_created",
+            "id": "e_notice_send",
+            "source": "n_notice",
             "target": "n_notify_team",
+            "sourceHandle": "out",
+            "targetHandle": "in"
+          },
+          {
+            "id": "e_rec_notice",
+            "source": "n_record_created",
+            "target": "n_notice",
             "sourceHandle": "out",
             "targetHandle": "in"
           }
@@ -240,16 +199,7 @@
     "metadata": {
       "displayName": "B2B Workspace App",
       "description": "Multi-workspace B2B SaaS with Better Auth, RBAC policy, audit trail, API keys for agents (MCP), dynamic entities, outbound webhooks, notifications, and feature flags.",
-      "layout": {
-        "n_record_created": {
-          "x": 120,
-          "y": 180
-        },
-        "n_notify_team": {
-          "x": 440,
-          "y": 180
-        }
-      }
+      "layout": { "n_notice": { "x": 420, "y": 180 }, "n_notify_team": { "x": 720, "y": 180 }, "n_record_created": { "x": 120, "y": 180 } }
     }
   },
   "marketplace": {
@@ -269,16 +219,16 @@
       {
         "name": "listings",
         "fields": [
-          {
-            "name": "title",
-            "type": "text",
-            "required": true
-          },
-          {
-            "name": "price_cents",
-            "type": "number",
-            "required": true
-          }
+          { "name": "title", "type": "text", "required": true },
+          { "name": "price_cents", "type": "number", "required": true }
+        ]
+      },
+      {
+        "name": "seller_payouts",
+        "fields": [
+          { "name": "title", "type": "text", "required": true },
+          { "name": "amount_cents", "type": "number", "required": true },
+          { "name": "status", "type": "enum", "values": ["due", "paid"] }
         ]
       }
     ],
@@ -305,41 +255,42 @@
     "workflows": [
       {
         "id": "order_payout_workflow",
-        "name": "Marketplace Order & Seller Payout Flow",
-        "trigger": {
-          "kind": "event",
-          "event": "dynamic-entities.record_created"
-        },
+        "name": "Listing & Seller Payout Flow",
+        "trigger": { "kind": "event", "event": "dynamic-entities.record_created" },
         "nodes": [
           {
             "id": "n_listing_order",
             "type": "dynamic-entities.record_created",
-            "label": "Listing Order Created",
-            "data": {
-              "entity": "listings"
-            },
-            "position": {
-              "x": 120,
-              "y": 180
-            }
+            "label": "Listing Created",
+            "data": { "entity": "listings" },
+            "position": { "x": 120, "y": 180 }
+          },
+          {
+            "id": "n_payout",
+            "type": "core.field_map",
+            "label": "Fill In the Payout",
+            "data": { "mappings": { "title": "record.title", "amount_cents": "record.price_cents" } },
+            "position": { "x": 420, "y": 180 }
           },
           {
             "id": "n_seller_payout",
-            "type": "credit-wallet.credit",
-            "label": "Credit Seller Wallet",
-            "data": {
-              "amount": 500
-            },
-            "position": {
-              "x": 440,
-              "y": 180
-            }
+            "type": "dynamic-entities.create_record",
+            "label": "Record the Seller Payout",
+            "data": { "entity": "seller_payouts" },
+            "position": { "x": 720, "y": 180 }
           }
         ],
         "edges": [
           {
-            "id": "e_order_payout",
+            "id": "e_listing_payout",
             "source": "n_listing_order",
+            "target": "n_payout",
+            "sourceHandle": "out",
+            "targetHandle": "in"
+          },
+          {
+            "id": "e_payout_record",
+            "source": "n_payout",
             "target": "n_seller_payout",
             "sourceHandle": "out",
             "targetHandle": "in"
@@ -349,17 +300,8 @@
     ],
     "metadata": {
       "displayName": "Multi-Vendor Marketplace",
-      "description": "Two-sided marketplace with listings, seller payouts to a credit wallet, binary assets, faceted search, and threaded discussions. Payout splits (marketplace-splits) are experimental and not included.",
-      "layout": {
-        "n_listing_order": {
-          "x": 120,
-          "y": 180
-        },
-        "n_seller_payout": {
-          "x": 440,
-          "y": 180
-        }
-      }
+      "description": "Two-sided marketplace with listings, seller payout records, a credit wallet, binary assets, faceted search, and threaded discussions. Payout splits (marketplace-splits) are experimental and not included.",
+      "layout": { "n_listing_order": { "x": 120, "y": 180 }, "n_payout": { "x": 420, "y": 180 }, "n_seller_payout": { "x": 720, "y": 180 } }
     }
   },
   "stripe-discord-ops": {
@@ -458,7 +400,7 @@
             "data": {
               "connectionRef": "sec_discord_bot",
               "channelId": "1234567890",
-              "content": "Payment succeeded: {{steps.n_stripe_webhook.output.id}}"
+              "content": "Payment succeeded: {{steps.n_stripe_webhook.output.event.id}}"
             },
             "position": {
               "x": 460,
@@ -601,62 +543,44 @@
     ],
     "workflows": [
       {
-        "id": "credit_grant_flow",
-        "name": "Credit Grant & Usage Meter Flow",
-        "trigger": {
-          "kind": "webhook",
-          "path": "/webhooks/credit-grant"
-        },
+        "id": "usage_entry_flow",
+        "name": "Usage Entry Flow",
+        "trigger": { "kind": "webhook", "path": "/webhooks/usage-entry" },
         "nodes": [
           {
-            "id": "n_credit",
-            "type": "credit-wallet.credit",
-            "label": "Grant Workspace Credits",
-            "data": {
-              "amount": 100
-            },
-            "position": {
-              "x": 420,
-              "y": 180
-            }
+            "id": "n_entry",
+            "type": "core.field_map",
+            "label": "Pick the Entry's Fields",
+            "data": { "mappings": { "title": "body.title", "status": "body.status" } },
+            "position": { "x": 420, "y": 180 }
           },
           {
             "id": "n_record",
             "type": "dynamic-entities.create_record",
             "label": "Log Sample Usage Entry",
-            "data": {
-              "entity": "sample_usage_entries"
-            },
-            "position": {
-              "x": 720,
-              "y": 180
-            }
+            "data": { "entity": "sample_usage_entries" },
+            "position": { "x": 720, "y": 180 }
           },
           {
             "id": "n_trigger",
             "type": "core.webhook",
-            "label": "Credit Grant Webhook",
-            "data": {
-              "method": "post"
-            },
-            "position": {
-              "x": 120,
-              "y": 180
-            }
+            "label": "Usage Entry Webhook",
+            "data": { "method": "post" },
+            "position": { "x": 120, "y": 180 }
           }
         ],
         "edges": [
           {
-            "id": "e_credit_record",
-            "source": "n_credit",
+            "id": "e_entry_record",
+            "source": "n_entry",
             "target": "n_record",
             "sourceHandle": "out",
             "targetHandle": "in"
           },
           {
-            "id": "e_trig_credit",
+            "id": "e_trig_entry",
             "source": "n_trigger",
-            "target": "n_credit",
+            "target": "n_entry",
             "sourceHandle": "out",
             "targetHandle": "in"
           }
@@ -666,20 +590,7 @@
     "metadata": {
       "displayName": "Reference AI SaaS",
       "description": "A live AI SaaS starter: real email sign-up and sign-in (core-auth), workspaces, credits, plans, metered usage, vector memory, API keys and a public landing page.",
-      "layout": {
-        "n_trigger": {
-          "x": 120,
-          "y": 180
-        },
-        "n_credit": {
-          "x": 420,
-          "y": 180
-        },
-        "n_record": {
-          "x": 720,
-          "y": 180
-        }
-      }
+      "layout": { "n_entry": { "x": 420, "y": 180 }, "n_record": { "x": 720, "y": 180 }, "n_trigger": { "x": 120, "y": 180 } }
     },
     "assets": {
       "app.js": "// The reference app's landing page: talks only to its own origin. Sign-up and sign-in go to core-auth\n// (/api/auth/*), which sets an HttpOnly session cookie; every later call sends that cookie (same origin) and\n// core-auth's guard reads it. core-auth also returns the session token in the JSON body (for bearer clients): this\n// page drops it as soon as the answer is parsed and never keeps or stores it; the cookie is all it relies on.\nconst $ = (id) => document.getElementById(id);\nconst status = (text) => {\n  $(\"status\").textContent = text;\n};\n\nasync function api(method, path, body) {\n  const res = await fetch(path, {\n    method,\n    credentials: \"same-origin\",\n    headers: body === undefined ? {} : { \"content-type\": \"application/json\" },\n    body: body === undefined ? undefined : JSON.stringify(body),\n  });\n  let data = null;\n  try {\n    data = await res.json();\n  } catch {\n    data = null;\n  }\n  // Never keep the bearer token core-auth puts in the body: the HttpOnly cookie carries the session.\n  if (data && typeof data === \"object\") delete data.token;\n  return { ok: res.ok, status: res.status, data };\n}\n\nconst fields = (form) => Object.fromEntries(new FormData(form).entries());\nconst reason = (res) => (res.data && (res.data.message || (res.data.error && (res.data.error.message || res.data.error)))) || `HTTP ${res.status}`;\n\nasync function showWorkspaces() {\n  const res = await api(\"GET\", \"/api/workspaces\");\n  const list = $(\"workspaces\");\n  list.replaceChildren();\n  for (const ws of (res.ok && res.data && res.data.workspaces) || []) {\n    const item = document.createElement(\"li\");\n    item.textContent = `${ws.name} (${ws.role})`;\n    list.append(item);\n  }\n}\n\nasync function refresh() {\n  const me = await api(\"GET\", \"/api/auth/me\");\n  const signedIn = me.ok && me.data && me.data.user;\n  $(\"signed-out\").hidden = Boolean(signedIn);\n  $(\"signed-in\").hidden = !signedIn;\n  if (signedIn) {\n    $(\"who\").textContent = me.data.user.email || me.data.user.displayName || me.data.user.id;\n    await showWorkspaces();\n  }\n}\n\n$(\"sign-up\").addEventListener(\"submit\", async (event) => {\n  event.preventDefault();\n  const res = await api(\"POST\", \"/api/auth/sign-up/email\", fields(event.target));\n  status(res.ok ? \"Account created.\" : `Sign-up failed: ${reason(res)}`);\n  if (res.ok) await refresh();\n});\n\n$(\"sign-in\").addEventListener(\"submit\", async (event) => {\n  event.preventDefault();\n  const res = await api(\"POST\", \"/api/auth/sign-in/email\", fields(event.target));\n  status(res.ok ? \"Signed in.\" : `Sign-in failed: ${reason(res)}`);\n  if (res.ok) await refresh();\n});\n\n$(\"create-workspace\").addEventListener(\"submit\", async (event) => {\n  event.preventDefault();\n  const res = await api(\"POST\", \"/api/workspaces\", fields(event.target));\n  status(res.ok ? `Workspace \"${res.data.workspace.name}\" created.` : `Could not create the workspace: ${reason(res)}`);\n  if (res.ok) {\n    event.target.reset();\n    await showWorkspaces();\n  }\n});\n\n$(\"sign-out\").addEventListener(\"click\", async () => {\n  await api(\"POST\", \"/api/auth/sign-out\", {});\n  status(\"Signed out.\");\n  await refresh();\n});\n\nrefresh().catch(() => status(\"Could not reach the API.\"));\n",

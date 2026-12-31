@@ -1,9 +1,13 @@
 // Story 13.3 (audit P0-6; EXPERIENCE.md Voice and Tone): the Workflows page's own words: its header, the canvas tools
 // (find, the outline toggle, clearing a test run's marks) and the outline, which lists the steps by name.
 
+import { TRIGGERS_WHEN_DEPLOYED } from "@tangebricks/blueprint";
+
 export const WORKFLOW_PAGE_COPY = {
   title: "Workflows",
-  description: "Each workflow runs its steps, in order, when its trigger fires.",
+  description: "Each workflow runs its steps in order, beginning with its trigger.",
+  /** Story 14.52: the same line once the project is deployed somewhere. */
+  descriptionDeployed: `Each workflow runs its steps in order, beginning with its trigger. ${TRIGGERS_WHEN_DEPLOYED}`,
 } as const;
 
 export const CANVAS_TOOLS_COPY = {

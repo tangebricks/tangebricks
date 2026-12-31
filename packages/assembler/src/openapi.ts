@@ -152,31 +152,6 @@ function normalizeEntities(blueprint: Pick<Blueprint, "entities">, explicitEntit
   return fallback.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
-function hasWebhookTriggerInWorkflows(workflows: unknown[] | undefined): boolean {
-  if (!Array.isArray(workflows)) return false;
-  for (const wf of workflows) {
-    if (typeof wf !== "object" || wf === null) continue;
-    const record = wf as {
-      trigger?: unknown;
-      nodes?: Array<{ type?: unknown; role?: unknown; data?: Record<string, unknown> }>;
-    };
-    if (record.trigger === "webhook") return true;
-    if (typeof record.trigger === "object" && record.trigger !== null) {
-      const kind = (record.trigger as { kind?: unknown }).kind;
-      if (kind === "webhook" || kind === "integration") return true;
-    }
-    if (Array.isArray(record.nodes)) {
-      for (const node of record.nodes) {
-        const nodeType = typeof node?.type === "string" ? node.type : "";
-        if (nodeType.includes("webhook") || (node?.role === "trigger" && (nodeType.startsWith("int:") || nodeType.includes("trigger")))) {
-          return true;
-        }
-      }
-    }
-  }
-  return false;
-}
-
 /**
  * Story 6.11: the OpenAPI operation of one declared brick route. Its security follows its guard: behind a workspace guard,
  * bearer or session plus the workspace header (like the entity routes); exempt as a webhook, public or auth route
@@ -429,17 +404,18 @@ export function generateOpenApiSpec(
       Object.assign(paths, generated.paths);
     }
   }
-  // 3. Emit inbound webhook endpoint when a webhook brick is enabled or a workflow has a webhook trigger
+  // 3. Emit the inbound webhook endpoint when the brick that serves it is enabled. A workflow with a webhook trigger adds
+  //    no route of its own (story 14.52).
   const webhookBrick = ordered.find((b) => b.manifest.routePrefixes.some((p) => p === "webhooks" || p.startsWith("webhooks/")));
-  if (webhookBrick || hasWebhookTriggerInWorkflows(blueprint.workflows)) {
-    const webhookTag = webhookBrick?.id ?? "webhooks";
+  if (webhookBrick) {
+    const webhookTag = webhookBrick.id;
     paths["/api/webhooks/in/{subscriptionId}"] = {
-      ...(webhookBrick ? { "x-px-brick": webhookBrick.id } : {}),
+      "x-px-brick": webhookBrick.id,
       post: {
         operationId: "receive_inbound_webhook",
         summary: "Receive signed inbound webhook delivery",
         tags: [webhookTag],
-        ...(webhookBrick ? { "x-px-brick": webhookBrick.id } : {}),
+        "x-px-brick": webhookBrick.id,
         parameters: [
           {
             name: "subscriptionId",

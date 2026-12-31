@@ -152,6 +152,34 @@ function deployedBody(overrides: Record<string, unknown> = {}) {
 }
 const isDisabled = (el: HTMLElement) => el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true";
 
+/** Story 14.52: the plan says what the triggers of the project's workflows do, once deployed. */
+describe("the plan of a project with workflows", () => {
+  const withWorkflows = (count: number) => {
+    const workflow = { id: "wf-1", name: "Billing", trigger: { kind: "manual" as const }, nodes: [], edges: [] };
+    useStudioStore.setState({
+      projectState: {
+        schemaVersion: 2,
+        project: "acme",
+        identity: "core-auth",
+        bricks: [],
+        entities: [],
+        workflows: Array(count).fill(workflow),
+        secretRefs: [],
+      },
+    });
+    renderSheet();
+  };
+
+  it("says it once, and not for a project without any", async () => {
+    withWorkflows(2);
+    expect((await screen.findByTestId("deploy-plan-workflows")).textContent).toBe(PLAN_SHEET_COPY.workflowsNote);
+    cleanup();
+    withWorkflows(0);
+    await waitFor(() => expect(screen.getByTestId("deploy-plan-reason").textContent).not.toBe(PLAN_SHEET_COPY.loadingReason));
+    expect(screen.queryByTestId("deploy-plan-workflows")).toBeNull();
+  });
+});
+
 describe("Deploy plan sheet (story 11.3)", () => {
   it("shows the counts, the checks from the plan, the token's last real check, what changes and the SQL", async () => {
     signIn("owner");

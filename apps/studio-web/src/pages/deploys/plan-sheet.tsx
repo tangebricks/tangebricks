@@ -717,6 +717,11 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
                   </Callout>
                 </div>
               ) : null}
+              {data.action !== "noop" && (projectState?.workflows.length ?? 0) > 0 ? (
+                <p data-testid="deploy-plan-workflows" className="type-body text-text-secondary">
+                  {PLAN_SHEET_COPY.workflowsNote}
+                </p>
+              ) : null}
               {envName === "production" && data.promotedFromEnv === "preview" ? (
                 <p data-testid="deploy-plan-reused-build" className="type-body text-text-secondary">
                   {PLAN_SHEET_COPY.reusedBuild(data.worker.nextBuildHash.slice(0, 12))}

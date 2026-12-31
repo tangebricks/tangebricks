@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "6a3770cc279b2f35fb9e31c731450f2eec946c337b53a3c6d8cba212b681ef62",
+  "catalogVersion": "8e5b39354cfec103b83040b74cf2f6156b0d2147072609017bcdbb42ca967319",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -3685,7 +3685,7 @@ export const catalog: Catalog = {
           {
             "type": "dynamic-entities.record_created",
             "label": "Entity Record Created",
-            "summary": "Triggers when a new tenant entity record is created.",
+            "summary": "The first step of a workflow for a new entity record; outputs the record.",
             "role": "trigger",
             "inputs": [],
             "outputs": [
@@ -11204,7 +11204,7 @@ export const catalog: Catalog = {
           {
             "type": "webhook-gateway.inbound_webhook",
             "label": "Inbound Webhook Trigger",
-            "summary": "Triggers when a verified HMAC webhook arrives at the gateway.",
+            "summary": "The first step of a workflow for a verified webhook; outputs its event.",
             "role": "trigger",
             "inputs": [],
             "outputs": [
@@ -11469,7 +11469,7 @@ export const catalog: Catalog = {
           {
             "type": "core.webhook",
             "label": "Webhook Trigger",
-            "summary": "Starts a workflow from a verified inbound HTTP webhook payload.",
+            "summary": "The first step of a workflow for an inbound HTTP webhook; outputs its payload.",
             "role": "trigger",
             "inputs": [],
             "outputs": [
@@ -11498,7 +11498,7 @@ export const catalog: Catalog = {
           {
             "type": "core.schedule",
             "label": "Schedule Trigger",
-            "summary": "Starts a workflow on a recurring cron schedule.",
+            "summary": "The first step of a workflow for a recurring schedule; outputs the scheduled time.",
             "role": "trigger",
             "inputs": [],
             "outputs": [
@@ -11523,7 +11523,7 @@ export const catalog: Catalog = {
           {
             "type": "core.brick_event",
             "label": "Brick Event Trigger",
-            "summary": "Starts a workflow when an enabled brick emits a domain event.",
+            "summary": "The first step of a workflow for an event of an enabled brick; outputs the event.",
             "role": "trigger",
             "inputs": [],
             "outputs": [

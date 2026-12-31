@@ -78,7 +78,7 @@ export function llmsTxt(root: string): string {
     "",
     "> Build a multi-tenant SaaS backend from bricks (sign-in, workspaces, credits, plans, API keys, an audit trail and more) on Cloudflare Workers and D1, deployed to your own Cloudflare account.",
     "",
-    "Pre-1.0 beta; payments run in test mode only. An app is made with `npm create @tangebricks@latest` and is an ordinary Workers project with its own MCP server.",
+    "Pre-1.0 beta; payments run in test mode only. An app is made with `npm create @tangebricks@latest` and is an ordinary Workers project with its own MCP server. In a deployed app, a trigger doesn't start its workflow yet; a workflow can be tested in Studio.",
   ];
   for (const { section, docs } of GUIDES) {
     L.push("", `## ${section}`, "");

@@ -149,7 +149,8 @@ deploy waits for your approval. Every change lands in History, where you can und
   <img src="docs/readme/studio.gif" alt="Studio: a person turns on the feature-flags brick; Claude Code suggests adding an invoices table; the suggestion opens in the Inbox with its risk and revision, the person accepts it, and History shows who suggested and who accepted the change." width="900" />
 </p>
 
-There is no hosted Studio yet. It runs from a checkout of this repository.
+There is no hosted Studio yet. It runs from a checkout of this repository. Workflows are tested in Studio: in a deployed
+app, a trigger doesn't start its workflow yet.
 [How changes go live](docs/how-changes-go-live.md#an-app-built-in-studio-or-over-mcp) follows an edit in Studio or over
 MCP to your deployed app.
 

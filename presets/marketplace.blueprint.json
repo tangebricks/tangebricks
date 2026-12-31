@@ -18,6 +18,14 @@
         { "name": "title", "type": "text", "required": true },
         { "name": "price_cents", "type": "number", "required": true }
       ]
+    },
+    {
+      "name": "seller_payouts",
+      "fields": [
+        { "name": "title", "type": "text", "required": true },
+        { "name": "amount_cents", "type": "number", "required": true },
+        { "name": "status", "type": "enum", "values": ["due", "paid"] }
+      ]
     }
   ],
   "secretRefs": [
@@ -43,28 +51,42 @@
   "workflows": [
     {
       "id": "order_payout_workflow",
-      "name": "Marketplace Order & Seller Payout Flow",
+      "name": "Listing & Seller Payout Flow",
       "trigger": { "kind": "event", "event": "dynamic-entities.record_created" },
       "nodes": [
         {
           "id": "n_listing_order",
           "type": "dynamic-entities.record_created",
-          "label": "Listing Order Created",
+          "label": "Listing Created",
           "data": { "entity": "listings" },
           "position": { "x": 120, "y": 180 }
         },
         {
+          "id": "n_payout",
+          "type": "core.field_map",
+          "label": "Fill In the Payout",
+          "data": { "mappings": { "title": "record.title", "amount_cents": "record.price_cents" } },
+          "position": { "x": 420, "y": 180 }
+        },
+        {
           "id": "n_seller_payout",
-          "type": "credit-wallet.credit",
-          "label": "Credit Seller Wallet",
-          "data": { "amount": 500 },
-          "position": { "x": 440, "y": 180 }
+          "type": "dynamic-entities.create_record",
+          "label": "Record the Seller Payout",
+          "data": { "entity": "seller_payouts" },
+          "position": { "x": 720, "y": 180 }
         }
       ],
       "edges": [
         {
-          "id": "e_order_payout",
+          "id": "e_listing_payout",
           "source": "n_listing_order",
+          "target": "n_payout",
+          "sourceHandle": "out",
+          "targetHandle": "in"
+        },
+        {
+          "id": "e_payout_record",
+          "source": "n_payout",
           "target": "n_seller_payout",
           "sourceHandle": "out",
           "targetHandle": "in"
@@ -74,10 +96,7 @@
   ],
   "metadata": {
     "displayName": "Multi-Vendor Marketplace",
-    "description": "Two-sided marketplace with listings, seller payouts to a credit wallet, binary assets, faceted search, and threaded discussions. Payout splits (marketplace-splits) are experimental and not included.",
-    "layout": {
-      "n_listing_order": { "x": 120, "y": 180 },
-      "n_seller_payout": { "x": 440, "y": 180 }
-    }
+    "description": "Two-sided marketplace with listings, seller payout records, a credit wallet, binary assets, faceted search, and threaded discussions. Payout splits (marketplace-splits) are experimental and not included.",
+    "layout": { "n_listing_order": { "x": 120, "y": 180 }, "n_payout": { "x": 420, "y": 180 }, "n_seller_payout": { "x": 720, "y": 180 } }
   }
 }

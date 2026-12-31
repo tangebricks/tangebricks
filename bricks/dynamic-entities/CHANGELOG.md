@@ -2,6 +2,11 @@
 
 ## 1.2.0 — the create_record step writes the record (story 14.50); hono 4.13.28
 
+### Changed
+
+- The summary of the Entity Record Created step says what the step is. It no longer says that a new record starts a
+  workflow, which it does not do in a deployed app yet.
+
 ### Fixed
 
 - **`dynamic-entities.create_record` writes a record.** The step answered `created: true` and stored nothing; in a deployed
