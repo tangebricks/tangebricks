@@ -21,6 +21,11 @@
 // writes nothing. Migrations that never ran stay pending for `wrangler d1 migrations apply`. It never changes or deletes
 // anything else, and it never touches the app's own tables.
 //
+// The tables of src/entities.json are the exception to the sha256 rule. A field change in Studio gives their CREATE TABLE
+// another text and runs ALTERs instead, recorded under names of their own (9004_add_column__notes_body.sql) that have no
+// file here. Such a table is judged by its columns, as /readyz does: with every column src/entities.json names, and no
+// other one that has to be given, its migration counts as run and the ALTERs need no row in wrangler's table.
+//
 // It runs wrangler from this folder's node_modules (`npm ci` first). Wrangler reads the Cloudflare credentials as it
 // always does (`wrangler login`, or CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID). Nothing here imports anything but
 // Node itself.
@@ -57,6 +62,18 @@ export interface AppliedMigration {
   appliedAt: string;
 }
 
+/** An entity of src/entities.json, as far as its columns go. */
+interface EntityDeclaration {
+  name: string;
+  fields: Array<{ name: string; type: string }>;
+}
+/** A column of an entity's table: `needed` when an insert that does not name it fails. */
+interface EntityColumn {
+  tbl: string;
+  col: string;
+  needed: number;
+}
+
 export interface AdoptionPlan {
   /** Why nothing may be written. Empty when the hand-over may go ahead. */
   problems: string[];
@@ -87,8 +104,37 @@ export function migrationFiles(dir: string): MigrationFile[] {
     .map((name) => ({ name, sha256: sha256(readFileSync(join(dir, name))) }));
 }
 
-/** Decides the hand-over from the files and what both tables hold. Pure: it reads and writes nothing. */
-export function planAdoption(files: MigrationFile[], applied: AppliedMigration[], adopted: string[]): AdoptionPlan {
+/** The columns of every table an entity can have, in one statement. */
+const ENTITY_COLUMNS_SQL =
+  "SELECT lower(m.name) AS tbl, lower(c.name) AS col, (c.[notnull] = 1 AND c.dflt_value IS NULL AND c.pk = 0) AS needed " +
+  "FROM sqlite_master AS m JOIN pragma_table_info(m.name) AS c WHERE m.type = 'table' AND lower(substr(m.name, 1, 4)) = 'ent_'";
+
+/** The entities whose table has every declared column, and no other one that has to be given. */
+function completeEntities(entities: readonly EntityDeclaration[], columns: readonly EntityColumn[]): Set<string> {
+  const complete = entities.filter((e) => {
+    const has = new Map(columns.filter((c) => c.tbl === `ent_${e.name}`).map((c) => [c.col, Boolean(c.needed)]));
+    const fields = e.fields.flatMap((f) => (f.type === "money" ? [f.name, `${f.name}__currency`] : [f.name]));
+    const needs = new Set(["id", "workspace_id", "created_at", "updated_at", ...fields]);
+    return [...needs].every((c) => has.has(c)) && [...has].every(([c, needed]) => !needed || needs.has(c));
+  });
+  return new Set(complete.map((e) => e.name));
+}
+
+/** The names a deploy gives the change of an entity's table: what it does, the entity (with the column), which time it is. */
+const TABLE_CHANGE = /^(?:(?:drop_table|create_table)__([a-z][a-z0-9_]*)|(?:add_column|drop_column)__([a-z][a-z0-9_]*_[a-z0-9_]+))(?:\.\d+)?\.sql$/;
+
+/** Whether `key` names a field change of one of these entities. */
+function changesOneOf(entities: ReadonlySet<string>, key: string): boolean {
+  const [, table, column] = TABLE_CHANGE.exec(key) ?? [];
+  if (table !== undefined) return entities.has(table);
+  return column !== undefined && [...entities].some((name) => column.startsWith(`${name}_`));
+}
+
+/**
+ * Decides the hand-over from the files and what both tables hold. `complete` are the entities whose table has the columns
+ * it needs (completeEntities). Pure: it reads and writes nothing.
+ */
+export function planAdoption(files: MigrationFile[], applied: AppliedMigration[], adopted: string[], complete: ReadonlySet<string> = new Set()): AdoptionPlan {
   const problems: string[] = [];
   const byKey = new Map<string, MigrationFile>();
   for (const file of files) {
@@ -99,12 +145,14 @@ export function planAdoption(files: MigrationFile[], applied: AppliedMigration[]
   }
   const appliedFiles = new Map<string, AppliedMigration>();
   for (const row of applied) {
-    const file = byKey.get(migrationKey(row.name));
+    const key = migrationKey(row.name);
+    const file = byKey.get(key);
+    if (!file && changesOneOf(complete, key)) continue;
     if (!file) {
       problems.push(
         `${row.name} ran on this database but is not in migrations/: this folder is older than the database (eject again from the release the app was deployed with, or a newer one)`,
       );
-    } else if (file.sha256 !== row.sha256) {
+    } else if (file.sha256 !== row.sha256 && ![...complete].some((name) => key === `entity__${name}.sql`)) {
       problems.push(
         `${row.name} ran with sha256 ${row.sha256}, but migrations/${file.name} has ${file.sha256}: the SQL that ran is not the SQL in this folder (restore the file as it was; a migration that has run must not change)`,
       );
@@ -153,6 +201,8 @@ const rowsOf = (results: StatementResult[], index: number) => results[index]?.re
 export interface AdoptOptions {
   execute: Execute;
   files: MigrationFile[];
+  /** The app's tables (src/entities.json). */
+  entities?: readonly EntityDeclaration[];
   /** Wrangler's migrations table (wrangler.jsonc `migrations_table`, default d1_migrations). */
   table?: string;
   dryRun?: boolean;
@@ -204,7 +254,11 @@ export async function adoptDatabase(options: AdoptOptions): Promise<AdoptResult>
     sha256: String(r.sha256),
     appliedAt: String(r.applied_at ?? ""),
   }));
-  const plan = planAdoption(options.files, applied, before);
+  let plan = planAdoption(options.files, applied, before);
+  if (plan.problems.length > 0 && options.entities && options.entities.length > 0) {
+    const columns = rowsOf(await options.execute(ENTITY_COLUMNS_SQL), 0).map((r) => ({ tbl: String(r.tbl), col: String(r.col), needed: Number(r.needed) }));
+    plan = planAdoption(options.files, applied, before, completeEntities(options.entities, columns));
+  }
   if (plan.problems.length > 0) {
     log(`refused, nothing written:\n  ${plan.problems.join("\n  ")}`);
     return { ok: false, plan, written: 0 };
@@ -245,6 +299,12 @@ export interface WranglerDatabase {
   databaseId: string;
   migrationsDir: string;
   table: string;
+}
+
+/** The tables src/entities.json declares; none when the app has no such file. */
+function readEntities(folder: string): EntityDeclaration[] {
+  const path = join(folder, "src", "entities.json");
+  return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as EntityDeclaration[]) : [];
 }
 
 /** The first D1 database a wrangler.jsonc declares (or the one named by `database`: its name or binding). */
@@ -343,6 +403,7 @@ export async function main(
     const result = await adoptDatabase({
       execute: options.execute ?? wranglerExecute(folder, db.database, where),
       files: migrationFiles(join(folder, db.migrationsDir)),
+      entities: readEntities(folder),
       table: db.table,
       dryRun: argv.includes("--dry-run"),
       check: argv.includes("--check"),

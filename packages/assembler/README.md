@@ -35,5 +35,6 @@ Every assembled Worker exposes `/healthz` and `/readyz` before any authenticatio
 - **Checks**:
   - `d1`: Probes D1 connectivity with `SELECT 1` (2-second timeout).
   - `bindings`: Checks presence of all required bindings (D1 `DB` plus any brick bindings/queues). Reports `missing: <name>` if absent.
-  - `migrations`: Queries `_projectx_migrations` and verifies all expected migrations for the build are applied. Reports `pending: <name>` or `mismatched: <name>` if incomplete.
+  - `migrations`: Queries `_projectx_migrations` and verifies all expected migrations for the build are applied. Reports `pending: <name>` when one has not run, or `mismatched: <name>` when another text ran than the build has (by sha256).
+    The migration of an entity in `src/entities.json` (`entity__<name>.sql`) is judged by its table instead: a field change gives it another text, while the deploy runs `ALTER TABLE` migrations of its own. It is fine when `ent_<name>` has every declared column. It is `pending` when one is missing, or when the table has a required column the app does not know, because then every insert fails. Without a table it is `mismatched` if the sha256 differs, else `pending`.
 - **Safety**: Never exposes table rows, environment secrets, or stack traces.
