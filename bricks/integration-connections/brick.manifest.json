@@ -96,7 +96,13 @@
       "int_connections": {
         "subject": "workspace",
         "erase": "delete",
-        "export": true
+        "export": true,
+        "exportOmit": [
+          {
+            "column": "sealed_credentials",
+            "reason": "The key of the connection, encrypted: only the app can open it"
+          }
+        ]
       },
       "int_oauth_states": {
         "subject": "user",

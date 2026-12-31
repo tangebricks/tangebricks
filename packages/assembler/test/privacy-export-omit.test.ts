@@ -28,6 +28,16 @@ const OMITTED = [
 ];
 // Story 14.47: an export of the whole workspace lists its invites, without their token. One person's export has none.
 const INVITES = { table: "mw_invites", column: "token", reason: expect.stringContaining("only for the person it was sent to") };
+/** Story 14.15: what a workspace's rows keep encrypted or as a hash. */
+const KEPT = [
+  ["key_api_keys", "key_hash"],
+  ["msg_channels", "credentials_ciphertext"],
+  ["msg_channels", "verify_code_hash"],
+  ["int_connections", "sealed_credentials"],
+  ["px_connections", "ciphertext_b64"],
+  ["px_connections", "iv_b64"],
+].map(([table, column]) => ({ table, column, reason: expect.any(String) }));
+const SEALED = "sealed-value-of-the-connection";
 
 let ws = "";
 beforeEach(async () => {
@@ -47,7 +57,7 @@ beforeEach(async () => {
       .run();
 });
 
-function expectLogs(data: Record<string, unknown>, ids: string[], omitted: unknown[] = OMITTED): void {
+function expectLogs(data: Record<string, unknown>, ids: string[], omitted: unknown = OMITTED): void {
   const rows = data.ai_generation_logs as Row[];
   expect(rows.map((r) => r.id).sort()).toEqual(ids);
   // Everything else about the call is still there.
@@ -71,7 +81,12 @@ describe("columns left out of a privacy export (story 14.17)", () => {
   });
 
   test("a whole workspace's export has every AI call without it, and the stored rows keep it", async () => {
-    expectLogs(await privacy!.exportTenant(db, { workspaceId: ws }), ["log-a", "log-b"], [...OMITTED, INVITES]);
+    await db.prepare("INSERT INTO int_connections (id, workspace_id, provider, sealed_credentials) VALUES ('c1', ?, 'github', ?)").bind(ws, SEALED).run();
+    const data = await privacy!.exportTenant(db, { workspaceId: ws });
+    expectLogs(data, ["log-a", "log-b"], expect.arrayContaining([...OMITTED, ...KEPT, INVITES]));
+    expect(data.$omitted_columns).toHaveLength(OMITTED.length + KEPT.length + 1);
+    expect(data.int_connections).toMatchObject([{ id: "c1", provider: "github" }]);
+    expect(JSON.stringify(data)).not.toContain(SEALED);
     const stored = await db.prepare("SELECT cost_micro FROM ai_generation_logs").all<{ cost_micro: number }>();
     expect(stored.results.map((r) => r.cost_micro)).toEqual([COST, COST]);
   });

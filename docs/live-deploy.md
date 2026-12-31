@@ -488,7 +488,8 @@ run it, and so may an MCP token with any scope, including `read`.
   - a `CREATE TABLE` with a new name;
   - a `CREATE INDEX` that is not `UNIQUE`;
   - an `ADD COLUMN` that is nullable or has a `DEFAULT`, with no `CHECK`, `REFERENCES`, `UNIQUE`, `PRIMARY KEY` or
-    generated clause;
+    generated clause. A date, long text, relation or money field that Studio itself added counts as well: its `CHECK` holds
+    while the column is empty, and older code never writes it;
   - a plain `INSERT INTO` a table the same migration created.
 
   Anything else is "not recognised as additive". That includes renames, drops of anything, unique indexes, triggers,

@@ -366,7 +366,8 @@ Every brick manifest defining tenant migrations must declare `privacy: { tables:
 - `erase`: `"delete" | "anonymize" | "retain"`
 - `retainReason`: string (required when `erase: "retain"`)
 - `export`: boolean (included in Article 20 export archives)
-- `exportOmit`: `[{ column, reason }]`, optional: columns the export leaves out because they are the app owner's data, listed
+- `exportOmit`: `[{ column, reason }]`, optional: columns the export leaves out because they are the app owner's data or a
+  value kept encrypted or as a hash, listed
   with their reasons under `$omitted_columns` in the export. The assembler and `pnpm catalog:conformance` refuse a column the
   brick's migrations do not create; the schema refuses `workspace_id`, `userColumn` and `anonymize` columns. A reviewer
   checks that none of them is personal data

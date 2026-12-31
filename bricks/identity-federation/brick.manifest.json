@@ -63,7 +63,13 @@
       "sso_connections": {
         "subject": "workspace",
         "erase": "delete",
-        "export": true
+        "export": true,
+        "exportOmit": [
+          {
+            "column": "scim_token",
+            "reason": "The value the app checks the token of your directory with. The token itself is not kept"
+          }
+        ]
       },
       "sso_federated_identities": {
         "subject": "user",

@@ -246,7 +246,8 @@ describe("a rollback next to a failed deploy", { timeout: 120_000 }, () => {
   test("its review counts the migrations a failed deploy ran, and a failed deploy after the review stops it", async () => {
     const s = await changedApp();
     await s.ok(s.deploy());
-    const migrations = [{ name: "0900_extra.sql", sql: "CREATE TABLE extra (id TEXT PRIMARY KEY);" }];
+    // Not only additive: its SQL is on record since story 14.15, and one that only adds lets the rollback run.
+    const migrations = [{ name: "0900_extra.sql", sql: "CREATE TABLE extra (id TEXT PRIMARY KEY);\nCREATE UNIQUE INDEX extra_idx ON extra(id);" }];
     s.control.code = "v3";
     s.control.healthy = false;
     expect((await s.deploy("preview", { migrations })).status).toBe(502);

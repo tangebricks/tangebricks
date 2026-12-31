@@ -9,7 +9,7 @@
 // back to the bookmark taken before the migrations of the deployment being undone, and every write made since that
 // bookmark is lost. The loss window is stated in plain words before anything runs.
 import { splitStatements } from "@tangebricks/sdk";
-import { AppliedMigrationSet } from "./migration-key.ts";
+import { AppliedMigrationSet, migrationKey } from "./migration-key.ts";
 import { cleanSqlIdentifier } from "./migration-lint.ts";
 
 /** One migration the live database holds that the rollback target's deployment did not. */
@@ -67,7 +67,7 @@ function stripComments(stmt: string): string {
 /**
  * Story 6.4: the additive allowlist. A statement is additive only when it is one of: a CREATE TABLE with a new name; a
  * CREATE INDEX that is not UNIQUE; an ADD COLUMN that is nullable or has a DEFAULT, with no CHECK, REFERENCES, UNIQUE,
- * PRIMARY KEY or GENERATED clause; a plain INSERT INTO a table this same migration created. Everything else (RENAME,
+ * PRIMARY KEY or GENERATED clause (Studio's own fields apart: addsOwnField); a plain INSERT INTO a table this same migration created. Everything else (RENAME,
  * DROP of anything, UNIQUE indexes, triggers, views, REPLACE, INSERT OR ..., UPDATE, DELETE) is not. Returns the reason, or
  * null when additive. `known` holds the tables that exist before the statement; `createdHere` those this migration made.
  */
@@ -98,6 +98,29 @@ function additiveStatement(raw: string, known: Set<string>, createdHere: Set<str
   return refused;
 }
 
+// The two forms in which Studio adds a field whose column has a CHECK (columnDefinitions in the SDK): one that reads only the
+// new column, for a date, a long text, a relation and the amount of money; and the currency of money, which reads both.
+const OWN_FIELD =
+  /^ALTER TABLE "ent_(\w+)" ADD COLUMN "(\w+)" (?:TEXT CHECK \((?:"\2" IS date\("\2"\)|length\("\2"\) (?:<= \d+|= 36))\)|INTEGER CHECK \(typeof\("\2"\) IN \('integer', 'null'\)\));?$/;
+const OWN_CURRENCY =
+  /^ALTER TABLE "ent_(\w+)" ADD COLUMN "(\w+)__currency" TEXT CHECK \("\2__currency" IN \('[A-Z]{3}'(?:, '[A-Z]{3}')*\) AND \(\("\2" IS NULL\) = \("\2__currency" IS NULL\)\)\);?$/;
+
+/**
+ * Story 14.15: true for a field that Studio itself added, by the migration's name and its exact SQL. Older code never writes
+ * the new column, so it stays NULL and its CHECK holds. That of a currency reads the amount as well, which older code may write
+ * if it was there before: `added` holds the fields that are new since the target, and only with one of those it is safe.
+ */
+function addsOwnField(name: string, raw: string, added: Set<string>): boolean {
+  const stmt = raw.trim();
+  const field = stmt.match(OWN_FIELD);
+  const [, entity, column] = field ?? stmt.match(OWN_CURRENCY) ?? [];
+  if (entity === undefined || column === undefined) return false;
+  const base = `add_column__${entity}_${column}${field ? "" : "__currency"}`;
+  if (!migrationKey(name).startsWith(base) || !/^(?:\.\d+)?\.sql$/.test(migrationKey(name).slice(base.length))) return false;
+  if (field) added.add(`${entity}.${column}`);
+  return added.has(`${entity}.${column}`);
+}
+
 /**
  * Compares what the live database holds (`current`) with what the target deployment's database held (`target`). Keyed:
  * a migration renumbered by a later brick migration is the same migration, not a newer one.
@@ -109,6 +132,7 @@ export function reviewRollbackSchema(current: RollbackSchemaSide, target: Rollba
   // the tables that existed at the target: those its migrations created
   const known = tablesCreatedBy(target.appliedMigrations.map(sqlOf).filter((s): s is string => typeof s === "string"));
   const migrationsSinceTarget: RollbackSchemaMigration[] = [];
+  const fieldsAdded = new Set<string>();
   for (const name of current.appliedMigrations) {
     if (targetSet.has(name)) continue;
     const sql = current.appliedMigrationSql?.[name];
@@ -119,14 +143,20 @@ export function reviewRollbackSchema(current: RollbackSchemaSide, target: Rollba
     const createdHere = new Set<string>();
     let reason: string | null = null;
     for (const stmt of splitStatements(sql)) {
-      reason = additiveStatement(stmt, known, createdHere);
+      reason = addsOwnField(name, stmt, fieldsAdded) ? null : additiveStatement(stmt, known, createdHere);
       if (reason) break;
     }
     // later migrations see this one's tables even when it was refused
     for (const t of tablesCreatedBy([sql])) known.add(t);
     migrationsSinceTarget.push(reason ? { name, additive: false, reason } : { name, additive: true });
   }
-  const targetMigrationsMissing = target.appliedMigrations.filter((name) => !currentSet.has(name));
+  // The same name can stand for other SQL in another account: then the target's own did not run here.
+  const ranHere = new Map(current.appliedMigrations.map((name) => [migrationKey(name), current.appliedMigrationSql?.[name]]));
+  const ranOther = (name: string) => {
+    const sql = target.appliedMigrationSql?.[name];
+    return sql !== undefined && ranHere.get(migrationKey(name)) !== sql;
+  };
+  const targetMigrationsMissing = target.appliedMigrations.filter((name) => !currentSet.has(name) || ranOther(name));
   const blocking = migrationsSinceTarget.filter((m) => !m.additive);
   const names = (list: RollbackSchemaMigration[]) => list.map((m) => m.name).join(", ");
   const note =

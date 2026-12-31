@@ -33,6 +33,8 @@
 
 - A request with a key asks the database one query instead of two to check it, and two in a workspace whose rule covers the
   creator. An app whose own views lack the rule or `joined_at` sends up to three more.
+- A privacy export lists a workspace's API keys without `key_hash`, and says so under `$omitted_columns` with the reason. An
+  erasure still deletes the whole row.
 
 ## 3.2.2 — hono 4.13.26
 
