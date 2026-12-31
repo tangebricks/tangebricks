@@ -2038,6 +2038,8 @@ export interface DeployPlanPayload {
     pendingMigrations: string[];
     pendingMigrationSql?: Record<string, string>;
     destructiveWarnings: DestructiveMigrationWarningPayload[];
+    /** What to know about the rows that are there; nothing to confirm. */
+    notes?: string[];
   };
   queues: Array<{
     queueName: string;

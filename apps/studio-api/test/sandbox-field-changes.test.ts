@@ -27,6 +27,23 @@ it("a redeployed sandbox has the fields that were added, keeps its rows, and los
   expect(await columns()).toEqual(expect.arrayContaining(["title", "order", "more"]));
   expect(await db.prepare("SELECT title FROM ent_notes").first()).toEqual({ title: "kept" });
 
+  // Story 14.51: a wider rule arrives as well.
+  const mood = (...values: string[]) => ({
+    type: "update_entity",
+    entity: {
+      ...notes("order"),
+      fields: [...notes("order").fields, { name: "mood", type: "text", required: false }, { name: "state", type: "enum", required: false, values }],
+    },
+  });
+  await db.prepare(`ALTER TABLE ent_notes ADD COLUMN "state" TEXT CHECK ("state" IN ('a'))`).run();
+  await db.prepare("UPDATE ent_notes SET state = 'a'").run();
+  await p.edit(mood("a", "b"));
+  await deploy();
+  expect(await db.prepare("SELECT title, state FROM ent_notes").first()).toEqual({ title: "kept", state: "a" });
+  await db.prepare("UPDATE ent_notes SET state = 'b'").run();
+  await deploy();
+  expect(await db.prepare("SELECT title, state FROM ent_notes").first()).toEqual({ title: "kept", state: "b" });
+
   // A type the table can't follow leaves that field alone, and the others still arrive.
   await p.edit({ type: "update_entity", entity: { ...notes("late"), fields: [...notes("late").fields, { name: "amount", type: "number", required: false }] } });
   await deploy();

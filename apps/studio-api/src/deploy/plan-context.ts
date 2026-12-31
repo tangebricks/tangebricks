@@ -540,6 +540,7 @@ export async function buildEnvironmentPlanContext(
     planWithPreviewSecrets(planWithSecretScopes(computedPlan, envName, elsewhere), envName, matched),
     current.state.secretRefs ?? [],
   );
+  if (evolved.notes.length > 0) plan.d1 = { ...plan.d1, notes: evolved.notes };
 
   const preflight = {
     tokenPermissions: {

@@ -130,6 +130,25 @@ describe("a move and the secrets Studio makes", () => {
   });
 });
 
+describe("a move of an app with the stub identity, which trusts a request header", () => {
+  it("to Production is refused as a promotion refuses it, with nothing written; to Preview it goes", async () => {
+    const t = await withDatabase("move-stub");
+    await t.p.edit({ type: "set_identity", identity: "stub" });
+    await t.p.ok(`/api/projects/${t.p.project}/sandbox/deploy`, {});
+    const from = t.fake.mutatingCalls.length;
+    const move = (body: object) => t.p.call(`/api/projects/${t.p.project}/sandbox/promote-to-byoc`, body);
+    const refused = await move({ deployProduction: true });
+    expect(refused.status).toBe(422);
+    expect(t.fake.mutatingCalls).toHaveLength(from);
+    for (const envName of ["preview", "production"]) expect((await t.p.recorded(envName)).rev).toBeNull();
+
+    expect((await move({})).status).toBe(200);
+    const promotion = await t.p.send("production", "promote");
+    expect(promotion.body.error.code).toBe("PRODUCTION_IDENTITY_STUB_FORBIDDEN");
+    expect(refused.body.error).toEqual(promotion.body.error);
+  });
+});
+
 describe("a move and the secrets Studio can't make", () => {
   it.each([
     ["preview", {}],

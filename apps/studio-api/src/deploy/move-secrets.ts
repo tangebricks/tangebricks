@@ -52,9 +52,12 @@ const planFor = (
 
 const toMake = (ctx: Ready) => ctx.plan.secrets.filter((s) => s.status === "will_generate");
 
-/** A deploy's answer when a secret is missing. The plan's other blockers do not stop a move. */
-async function refuseMissing(p: Mover, envName: DeployEnvName, ctx: Ready): Promise<Response | null> {
-  const blocked = planBlocked({ ...ctx.plan, blockers: ctx.plan.blockers.filter((b) => b.code === "MISSING_REQUIRED_SECRETS") }, envName);
+/** What stops a move as it stops a deploy: a missing secret, and on Production the stub identity, which trusts a request header. */
+const STOPS_A_MOVE = ["MISSING_REQUIRED_SECRETS", "PRODUCTION_IDENTITY_STUB_FORBIDDEN"];
+
+/** A deploy's answer when one of those is there. The plan's other blockers do not stop a move. */
+async function refuseBlocked(p: Mover, envName: DeployEnvName, ctx: Ready): Promise<Response | null> {
+  const blocked = planBlocked({ ...ctx.plan, blockers: ctx.plan.blockers.filter((b) => STOPS_A_MOVE.includes(b.code)) }, envName);
   if (!blocked) return null;
   await recordStudioAuditLog(p.env.STUDIO_DB, {
     orgId: p.orgId,
@@ -82,7 +85,7 @@ export async function planMove(
     // Production comes after the preview, so what is made for the preview is there by then.
     const ctx = await planFor(p, envName, deployContext, { ...to, generated: Object.fromEntries(names.map((n) => [n, generatedSecretRef(n)])) });
     if (!ctx.ok) return Response.json({ error: ctx.error }, { status: ctx.status });
-    const refused = await refuseMissing(p, envName, ctx);
+    const refused = await refuseBlocked(p, envName, ctx);
     if (refused) return refused;
     plans.set(envName, ctx);
     if (envName === "preview") names = toMake(ctx).map((s) => s.name).sort(); // prettier-ignore
@@ -109,7 +112,7 @@ const notApproved = (p: Mover, names: string[], approved: readonly string[] = []
 export async function readyToMove(p: Mover, approved: MoveSecrets, deployContext: DeployContext): Promise<{ ctx: Ready; generated: Generated } | Response> {
   const first = await planFor(p, "preview", deployContext);
   if (!first.ok) return Response.json({ error: first.error }, { status: first.status });
-  const refused = await refuseMissing(p, "preview", first);
+  const refused = await refuseBlocked(p, "preview", first);
   if (refused) return refused;
   const secrets = toMake(first);
   if (secrets.length === 0) return { ctx: first, generated: {} };
@@ -129,7 +132,7 @@ export async function readyToMove(p: Mover, approved: MoveSecrets, deployContext
   const generated = Object.fromEntries(made.stored.map((s) => [s.name, s.ref]));
   const ctx = await planFor(p, "preview", deployContext, { generated });
   if (!ctx.ok) return Response.json({ error: ctx.error }, { status: ctx.status });
-  const blocked = await refuseMissing(p, "preview", ctx);
+  const blocked = await refuseBlocked(p, "preview", ctx);
   return blocked ?? missingNow(ctx, generated) ?? { ctx, generated };
 }
 
@@ -149,7 +152,7 @@ function missingNow(ctx: Ready, generated: Generated): Response | null {
 export async function readyForProduction(p: Mover, approved: MoveSecrets, generated: Generated, deployContext: DeployContext) {
   const ctx = await planFor(p, "production", deployContext, { generated });
   if (!ctx.ok) return ctx;
-  const refused = (await refuseMissing(p, "production", ctx)) ?? missingNow(ctx, generated);
+  const refused = (await refuseBlocked(p, "production", ctx)) ?? missingNow(ctx, generated);
   if (refused) return { ok: false as const, error: refused };
   const changed = notApproved(p, secretsFromPreview(ctx.plan).secretsFromPreview ?? [], approved.secretsFromPreview);
   return changed ? { ok: false as const, error: changed } : ctx;

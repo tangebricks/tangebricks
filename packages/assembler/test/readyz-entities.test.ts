@@ -5,6 +5,7 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, test } from "vitest";
 import { applyMigration, columnDefinitions, entityDdl, parseEntities } from "@tangebricks/sdk";
 import type { D1Like, Entity } from "@tangebricks/sdk";
+import { columnRule, widenSql } from "../../deploy/src/field-rules.ts";
 import { sha256Sync } from "../src/index.ts";
 import { resetAndMigrate } from "./support/assembled-app.ts";
 import type { App } from "./support/assembled-app.ts";
@@ -93,6 +94,13 @@ describe("/readyz after a field change (story 14.15)", () => {
     await deployedWith({ ...application, fields: [...application.fields, text("old_code", true)] });
     expect(await status()).toBe(`pending: ${MIGRATION}`);
     await deploy("9002_drop_column__application_old_code.sql", 'ALTER TABLE "ent_application" DROP COLUMN "old_code";');
+    expect(await status()).toBe("ok");
+  });
+
+  test("a field got a wider rule: ready, its new column has the name", async () => {
+    await deployedWith(application);
+    const rule = columnRule(`"due_on" TEXT CHECK (length("due_on") <= 500)`);
+    await deploy("9003_widen_column__application_due_on.sql", widenSql("ent_application", "due_on", [{ column: "due_on", rule }], []));
     expect(await status()).toBe("ok");
   });
 

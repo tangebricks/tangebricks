@@ -10,11 +10,13 @@ import type { D1Like } from "@tangebricks/sdk";
 import { AppliedMigrationSet, migrationKey } from "../../../../packages/deploy/src/migration-key.ts";
 import { runOnTables, tablesOf } from "../../../../packages/deploy/src/table-columns.ts";
 import type { TableColumn, TableColumns } from "../../../../packages/deploy/src/table-columns.ts";
+import { temporary } from "../../../../packages/deploy/src/field-rules.ts";
 import type { ProvisionerMigrationItem } from "../../../../packages/deploy/src/target.ts";
 import { entityAddColumnStatements } from "../entity-evolution.ts";
 import type { PersistedDeployedState } from "./deployed-state.ts";
+import { ruleChanges } from "./field-rule-changes.ts";
 
-type Field = { name: string; type: string };
+type Field = { name: string; type: string; required?: boolean };
 type EntityShape = { name: string; fields: Field[] };
 type NamedMigration = ProvisionerMigrationItem & { sha256: string };
 
@@ -25,7 +27,7 @@ export interface EntityMigrationInput {
   next: EntityShape[];
   /** The migrations of the build that ships. */
   assembled: readonly ProvisionerMigrationItem[];
-  /** Only what is missing: nothing is dropped, and a field whose type changed is left as it is. */
+  /** Only what is missing, and wider rules: no field is dropped, and a field whose type changed is left as it is. */
   onlyAdd?: boolean;
 }
 
@@ -36,7 +38,7 @@ export interface EntityRefusal {
 }
 
 /** The names this module gives, without counter: kind, table and column, and which time it is. */
-const GENERATED = /^((?:drop_table|drop_column|add_column|create_table)__.+?)(?:\.(\d+))?\.sql$/;
+const GENERATED = /^((?:drop_table|drop_column|widen_column|add_column|create_table)__.+?)(?:\.(\d+))?\.sql$/;
 /** The columns every entity's table has besides its fields. */
 const SYSTEM_COLUMNS = ["id", "workspace_id", "created_at", "updated_at"];
 const columnsOf = (field: Field) => [field.name, ...(field.type === "money" ? [`${field.name}__currency`] : [])];
@@ -114,7 +116,9 @@ const storedAs = (type: string) => (type === "money" ? "money" : ["number", "int
  */
 function otherType(field: Field, recorded: Field | undefined, columns: ReadonlyMap<string, TableColumn>): string | null {
   const stores = columns.get(field.name.toLowerCase())?.stores;
-  const there = stores === "number" && columns.has(`${field.name}__currency`.toLowerCase()) ? "money" : (stores ?? recorded?.type);
+  const currency = `${field.name}__currency`.toLowerCase();
+  // A change of its rule that stopped half-way: the currency is in the column that takes its place.
+  const there = stores === "number" && (columns.has(currency) || columns.has(temporary(currency))) ? "money" : (stores ?? recorded?.type);
   const wanted = storedAs(field.type);
   // An amount without its currency: the missing column can't be added once a row has an amount.
   if (wanted === "money" && stores && there !== "money") return stores;
@@ -136,7 +140,9 @@ const unreadable = (entity: string): EntityRefusal => ({
   remediation: `Make "${tableOf(entity)}" again in the database with a CREATE TABLE that lists its columns, then plan again.`,
 });
 
-export async function entityMigrations(input: EntityMigrationInput): Promise<{ ok: true; migrations: NamedMigration[] } | { ok: false; error: EntityRefusal }> {
+export async function entityMigrations(
+  input: EntityMigrationInput,
+): Promise<{ ok: true; migrations: NamedMigration[]; notes: string[] } | { ok: false; error: EntityRefusal }> {
   const { record, next, assembled, onlyAdd = false } = input;
   const tables = tablesNow(input);
   const names = record.appliedMigrations ?? [];
@@ -144,6 +150,12 @@ export async function entityMigrations(input: EntityMigrationInput): Promise<{ o
   const applied = new AppliedMigrationSet(names);
   const recorded = new Map((record.entities ?? []).map((e) => [e.name, e]));
   const changes: Array<{ name: string; sql: string }> = [];
+  const notes: string[] = [];
+  const onRecord = () => {
+    const made: TableColumns = new Map();
+    for (const name of names) runOnTables(made, record.appliedMigrationSql?.[name] ?? "");
+    return made;
+  };
   const dropColumns = (entity: string, field: string, columns: string[]) =>
     changes.push({
       name: nameOf("9002", `drop_column__${entity}_${field}`),
@@ -194,19 +206,23 @@ export async function entityMigrations(input: EntityMigrationInput): Promise<{ o
       dropColumns(entity.name, column, [column]);
     for (const field of entity.fields) {
       if (changed.has(field.name)) continue;
+      const rules = ruleChanges({ tables, onRecord, entity: entity.name, field, recorded: before.find((f) => f.name === field.name) });
+      for (const sql of rules.sql) changes.push({ name: nameOf("9003", `widen_column__${entity.name}_${field.name}`), sql });
+      if (rules.note) notes.push(rules.note);
       for (const { column, sql } of entityAddColumnStatements(tableOf(entity.name), field)) {
         if (!has(column)) changes.push({ name: nameOf("9004", `add_column__${entity.name}_${column}`), sql });
       }
     }
   }
-  return { ok: true, migrations: await Promise.all(changes.map(async (change) => ({ ...change, sha256: await sha256Hex(change.sql) }))) };
+  return { ok: true, notes, migrations: await Promise.all(changes.map(async (change) => ({ ...change, sha256: await sha256Hex(change.sql) }))) };
 }
 
-/** For a preview sandbox, whose tables Studio can read: the fields and tables its entities lack. Nothing is dropped. */
+/** For a preview sandbox, whose tables Studio can read: the fields, tables and wider rules its entities lack. Nothing is dropped. */
 export async function missingFields(db: D1Like, p: { migrations: string[]; assembled: readonly ProvisionerMigrationItem[]; next: EntityShape[] }) {
   const { results: rows = [] } = await db
-    .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name GLOB 'ent_*'")
-    .all<{ name: string; sql?: string }>();
+    .prepare("SELECT type, name, sql FROM sqlite_master WHERE (type = 'table' AND name GLOB 'ent_*') OR (type <> 'table' AND sql IS NOT NULL)")
+    .all<{ type?: string; name: string; sql?: string }>();
+  rows.sort((a, b) => Number(a.type === "table") - Number(b.type === "table")); // a table wins over a trigger of the same name
   // The in-memory sandbox of a local setup keeps no CREATE statements, and accepts any column.
   if (rows.some((r) => typeof r.sql !== "string")) return [];
   const tablesRead = { migrations: p.migrations, tables: Object.fromEntries(rows.map((r) => [r.name, r.sql!])) };

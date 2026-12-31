@@ -337,6 +337,13 @@ describe("Story 9.3 — Zero-credential sandbox preview (<= 2 min) & one-click M
     expect(
       (await req("/api/projects", { method: "POST", headers: json, body: JSON.stringify({ project, orgId, templateId: "ai-credits-saas" }) })).status,
     ).toBe(201);
+    // Story 14.51: Production takes an app with a real sign-in only.
+    const signIn = [
+      { opId: "op_auth", type: "enable_brick", brickId: "core-auth", config: {} },
+      { opId: "op_identity", type: "set_identity", identity: "core-auth" },
+    ];
+    const real = await req(`/api/projects/${project}/ops`, { method: "POST", headers: json, body: JSON.stringify({ orgId, summary: "Sign-in", ops: signIn }) });
+    expect(real.status).toBe(200);
     const sbx = await req(`/api/projects/${project}/sandbox/deploy`, { method: "POST", headers: json, body: JSON.stringify({ orgId }) });
     expect(sbx.status).toBe(200);
     const sandboxBuild = ((await sbx.json()) as { buildHash: string }).buildHash;
