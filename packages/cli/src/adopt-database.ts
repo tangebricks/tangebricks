@@ -26,6 +26,9 @@
 // file here. Such a table is judged by its columns, as /readyz does: with every column src/entities.json names, and no
 // other one that has to be given, its migration counts as run and the ALTERs need no row in wrangler's table.
 //
+// A table of an entity that src/entities.json no longer has (removed in Studio) is left as it is, with its rows. Its
+// migrations need no file here when what ran explains it: its CREATE TABLE ran, and it is there unless a drop ran since.
+//
 // It runs wrangler from this folder's node_modules (`npm ci` first). Wrangler reads the Cloudflare credentials as it
 // always does (`wrangler login`, or CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID). Nothing here imports anything but
 // Node itself.
@@ -85,6 +88,8 @@ export interface AdoptionPlan {
   pending: string[];
   /** Rows in wrangler's table that name no file here (left as they are). */
   strays: string[];
+  /** Tables of entities this folder no longer has (left as they are). */
+  leftTables: string[];
 }
 
 /** A migration's name without its leading counter: a migration a later brick renumbered has still run. */
@@ -132,10 +137,33 @@ function changesOneOf(entities: ReadonlySet<string>, key: string): boolean {
 }
 
 /**
- * Decides the hand-over from the files and what both tables hold. `complete` are the entities whose table has the columns
- * it needs (completeEntities). Pure: it reads and writes nothing.
+ * The entities that have no file here and whose table is as the migrations that ran leave it: made once more than dropped
+ * when it is there, as often when it is not. `tables` are the entity tables the database has.
  */
-export function planAdoption(files: MigrationFile[], applied: AppliedMigration[], adopted: string[], complete: ReadonlySet<string> = new Set()): AdoptionPlan {
+function removedEntities(fileKeys: ReadonlySet<string>, applied: readonly AppliedMigration[], tables: ReadonlySet<string>): Set<string> {
+  const ran = applied.map((row) => migrationKey(row.name));
+  const times = (change: string, name: string) => ran.filter((key) => key.startsWith(`${change}__${name}.`) && TABLE_CHANGE.test(key)).length;
+  const removed = new Set<string>();
+  for (const key of ran) {
+    const name = /^entity__([a-z][a-z0-9_]*)\.sql$/.exec(key)?.[1];
+    if (name === undefined || fileKeys.has(key)) continue;
+    if (1 + times("create_table", name) - times("drop_table", name) === Number(tables.has(`ent_${name}`))) removed.add(name);
+  }
+  return removed;
+}
+
+/**
+ * Decides the hand-over from the files and what both tables hold. `complete` are the entities whose table has the columns
+ * it needs (completeEntities), `tables` the entity tables the database has; without them only the files explain what ran.
+ * Pure: it reads and writes nothing.
+ */
+export function planAdoption(
+  files: MigrationFile[],
+  applied: AppliedMigration[],
+  adopted: string[],
+  complete: ReadonlySet<string> = new Set(),
+  tables?: ReadonlySet<string>,
+): AdoptionPlan {
   const problems: string[] = [];
   const byKey = new Map<string, MigrationFile>();
   for (const file of files) {
@@ -144,11 +172,12 @@ export function planAdoption(files: MigrationFile[], applied: AppliedMigration[]
     if (byKey.has(key)) problems.push(`migrations/${file.name} and migrations/${byKey.get(key)!.name} are the same migration with two counters`);
     else byKey.set(key, file);
   }
+  const removed = tables ? removedEntities(new Set(byKey.keys()), applied, tables) : new Set<string>();
   const appliedFiles = new Map<string, AppliedMigration>();
   for (const row of applied) {
     const key = migrationKey(row.name);
     const file = byKey.get(key);
-    if (!file && changesOneOf(complete, key)) continue;
+    if (!file && (changesOneOf(complete, key) || changesOneOf(removed, key) || [...removed].some((name) => key === `entity__${name}.sql`))) continue;
     if (!file) {
       problems.push(
         `${row.name} ran on this database but is not in migrations/: this folder is older than the database (eject again from the release the app was deployed with, or a newer one)`,
@@ -164,7 +193,11 @@ export function planAdoption(files: MigrationFile[], applied: AppliedMigration[]
   const wranglerByKey = new Map<string, string>();
   for (const name of adopted) if (!wranglerByKey.has(migrationKey(name))) wranglerByKey.set(migrationKey(name), name);
   const renamed = new Set<string>();
-  const plan: AdoptionPlan = { problems, adopt: [], already: [], pending: [], strays: [] };
+  const plan: AdoptionPlan = { problems, adopt: [], already: [], pending: [], strays: [], leftTables: [] };
+  plan.leftTables = [...removed]
+    .map((name) => `ent_${name}`)
+    .filter((table) => tables?.has(table))
+    .sort();
   for (const file of files) {
     const row = appliedFiles.get(file.name);
     const recordedAs = wranglerByKey.get(migrationKey(file.name));
@@ -234,7 +267,7 @@ export async function adoptDatabase(options: AdoptOptions): Promise<AdoptResult>
     ).map((r) => String(r.name)),
   );
   const before = tables.has(table) ? rowsOf(await options.execute(`SELECT name FROM "${table}" ORDER BY id`), 0).map((r) => String(r.name)) : [];
-  const empty: AdoptionPlan = { problems: [], adopt: [], already: [], pending: options.files.map((f) => f.name), strays: [] };
+  const empty: AdoptionPlan = { problems: [], adopt: [], already: [], pending: options.files.map((f) => f.name), strays: [], leftTables: [] };
   if (!tables.has(PIPELINE_MIGRATIONS_TABLE)) {
     if (options.check) {
       // Wrangler alone migrated it (or nothing has yet): only a renumbered file can still make wrangler run one again.
@@ -256,9 +289,9 @@ export async function adoptDatabase(options: AdoptOptions): Promise<AdoptResult>
     appliedAt: String(r.applied_at ?? ""),
   }));
   let plan = planAdoption(options.files, applied, before);
-  if (plan.problems.length > 0 && options.entities && options.entities.length > 0) {
+  if (plan.problems.length > 0) {
     const columns = rowsOf(await options.execute(ENTITY_COLUMNS_SQL), 0).map((r) => ({ tbl: String(r.tbl), col: String(r.col), needed: Number(r.needed) }));
-    plan = planAdoption(options.files, applied, before, completeEntities(options.entities, columns));
+    plan = planAdoption(options.files, applied, before, completeEntities(options.entities ?? [], columns), new Set(columns.map((c) => c.tbl)));
   }
   if (plan.problems.length > 0) {
     log(`refused, nothing written:\n  ${plan.problems.join("\n  ")}`);
@@ -268,6 +301,10 @@ export async function adoptDatabase(options: AdoptOptions): Promise<AdoptResult>
     `${applied.length} migration(s) ran under Tangebricks; ${plan.already.length} already in ${table}, ${plan.adopt.length} to hand over, ${plan.pending.length} never ran (wrangler d1 migrations apply runs them)`,
   );
   for (const name of plan.strays) log(`note: ${table} lists ${name}, which is not in migrations/ (left as it is)`);
+  for (const name of plan.leftTables)
+    log(
+      `note: the table ${name} belongs to no entity of this folder (left as it is, with its rows). If you did not remove that entity in Studio, this folder is older than the database: eject again`,
+    );
   if (plan.adopt.length === 0) {
     log("nothing to write: every migration that ran is already in wrangler's table");
     return { ok: true, plan, written: 0 };
@@ -303,7 +340,7 @@ export interface WranglerDatabase {
 }
 
 /** The tables src/entities.json declares; none when the app has no such file. */
-function readEntities(folder: string): EntityDeclaration[] {
+export function readEntities(folder: string): EntityDeclaration[] {
   const path = join(folder, "src", "entities.json");
   return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as EntityDeclaration[]) : [];
 }

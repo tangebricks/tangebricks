@@ -258,11 +258,11 @@ function appWrangler(root) {
  * The hand-over check on the env's database, with this app's adopt-database library (reads only): why a hand-over is
  * still due, or undefined.
  */
-function wranglerHandOverCheck(root, wrangler) {
+export function wranglerHandOverCheck(root, wrangler) {
   return async ({ database, env, migrationsDir, table }) => {
     const library = join(root, "scripts", "adopt-database.lib.mjs");
     if (!existsSync(library)) return "scripts/adopt-database.lib.mjs is missing, so the hand-over cannot be checked";
-    const { adoptDatabase, migrationFiles } = await import(pathToFileURL(library).href);
+    const { adoptDatabase, migrationFiles, readEntities } = await import(pathToFileURL(library).href);
     const execute = async (sql) => {
       const run = await wrangler(["d1", "execute", database, "--remote", "--env", env, "--json", "--command", sql], { echo: false });
       const rows = run.status === 0 ? jsonArray(stdoutOf(run)) : undefined;
@@ -270,7 +270,14 @@ function wranglerHandOverCheck(root, wrangler) {
       return rows;
     };
     const lines = [];
-    const result = await adoptDatabase({ execute, files: migrationFiles(join(root, migrationsDir)), table, check: true, log: (line) => lines.push(line) });
+    const result = await adoptDatabase({
+      execute,
+      files: migrationFiles(join(root, migrationsDir)),
+      entities: readEntities(root),
+      table,
+      check: true,
+      log: (line) => lines.push(line),
+    });
     return result.ok ? undefined : lines.join("\n");
   };
 }

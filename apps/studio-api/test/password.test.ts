@@ -106,7 +106,7 @@ async function withToken(made: { browser: Browser }) {
   const works = async () =>
     (await new Browser().send("GET", "/api/auth/me", undefined, { cookie: "", authorization: `Bearer ${token.json.token}` })).status === 200;
   expect(await works()).toBe(true);
-  return { org, works, bearer: { cookie: "", authorization: `Bearer ${token.json.token}` } };
+  return { org, projectId, works, bearer: { cookie: "", authorization: `Bearer ${token.json.token}` } };
 }
 
 beforeEach(() => {
@@ -563,6 +563,7 @@ describe("a request with a large body", () => {
     const answer = (await res.json().catch(() => null)) as { error?: { code?: string } } | null;
     return { status: res.status, code: answer?.error?.code, sent };
   };
+  const IMPORT = "/api/projects/some-project/import";
   const cookieOf = (browser: Browser) => [...browser.jar].map(([k, v]) => `${k}=${v}`).join("; ");
 
   it("is read for 1 MiB when nobody known sends it", async () => {
@@ -572,30 +573,71 @@ describe("a request with a large body", () => {
       { authorization: "Bearer pxmcp_made_up" },
     ];
     for (const headers of strangers) {
-      const answer = await upload(64, headers);
-      expect([answer.status, answer.code], JSON.stringify(headers)).toEqual([401, "UNAUTHORIZED"]);
-      expect(answer.sent).toBeLessThan(5);
+      for (const [path, ...refusal] of [
+        ["/api/orgs", 413, "REQUEST_TOO_LARGE"],
+        [IMPORT, 401, "UNAUTHORIZED"],
+        [IMPORT.replace("/api", "/%61pi"), 401, "UNAUTHORIZED"],
+        ["/mcp", 401, "UNAUTHORIZED"],
+      ] as const) {
+        const answer = await upload(64, headers, path);
+        expect([answer.status, answer.code], `${path} ${JSON.stringify(headers)}`).toEqual(refusal);
+        expect(answer.sent).toBeLessThan(5);
+      }
     }
   });
 
-  it("is read for 32 MiB when somebody signed in sends it, and arrives whole below that", async () => {
+  it("is read for 1 MiB on a route that needs no more, also when somebody signed in sends it", async () => {
     const { browser } = await account();
     const cookie = cookieOf(browser);
-    const tooMuch = await upload(64, { cookie });
-    expect([tooMuch.status, tooMuch.code]).toEqual([413, "REQUEST_TOO_LARGE"]);
-    expect(tooMuch.sent).toBeLessThan(40);
-    // The route reads it and finds no JSON: only spaces.
-    const read = await upload(3, { cookie, "content-type": "application/json" });
-    expect([read.status, read.sent]).toEqual([400, 3]);
+    for (const path of ["/api/orgs", "/%61pi/orgs", `${IMPORT}/more`, "/api/projects/some-project/revert"]) {
+      const tooMuch = await upload(64, { cookie }, path);
+      expect([tooMuch.status, tooMuch.code], path).toEqual([413, "REQUEST_TOO_LARGE"]);
+      expect(tooMuch.sent, path).toBeLessThan(5);
+    }
     const name = `Big ${crypto.randomUUID().slice(0, 8)}`;
-    const made = await browser.send("POST", "/api/orgs", { name, padding: "x".repeat(3 * 1024 * 1024) });
+    const made = await browser.send("POST", "/api/orgs", { name, padding: "x".repeat(1000 * 1024) });
     expect([made.status, made.json.name]).toEqual([201, name]);
   });
 
+  it("is read for 32 MiB where a project or an API is imported, from somebody signed in, and arrives whole below that", async () => {
+    const made = await account();
+    const { browser } = made;
+    const { org, projectId, bearer } = await withToken(made);
+    const cookie = cookieOf(browser);
+    const tooMuch = await upload(64, { cookie }, IMPORT);
+    expect([tooMuch.status, tooMuch.code]).toEqual([413, "REQUEST_TOO_LARGE"]);
+    expect(tooMuch.sent).toBeLessThan(40);
+    for (const start of ["/api", "/%61pi"]) {
+      const project = `${start}/projects/${projectId}`;
+      // The route reads it and finds no JSON: only spaces.
+      const read = await upload(3, { cookie, "content-type": "application/json", "x-org-id": org }, `${project}/import`);
+      expect([read.status, read.code, read.sent], start).toEqual([422, "VALIDATION_FAILED", 3]);
+      const file = (await browser.send("GET", `${project}/export`)).json;
+      const body = JSON.stringify({ mode: "replace", bundle: file }) + " ".repeat(3 * 1024 * 1024);
+      const headers = { origin: ORIGIN, cookie, "content-type": "application/json", "x-org-id": org };
+      const imported = await studioApp.fetch(new Request(`${ORIGIN}${project}/import`, { method: "POST", headers, body }), STUDIO);
+      expect([imported.status, await imported.json()], start).toEqual([200, expect.objectContaining({ mode: "apply", project: projectId })]);
+    }
+    const viaMcp = { jsonrpc: "2.0", id: 1, method: "tools/list", padding: "x".repeat(3 * 1024 * 1024) };
+    const listed = await new Browser().send("POST", "/mcp", viaMcp, bearer);
+    expect([listed.status, listed.json.result.tools.length > 0]).toEqual([200, true]);
+  });
+
   it("goes to a webhook's own check, whatever its Authorization says", async () => {
-    const answer = await upload(3, { authorization: "Basic c29tZWJvZHk6ZWxzZQ==" }, "/api/projects/no-such-project/telemetry/webhook");
-    expect(answer.status).toBeGreaterThanOrEqual(400);
-    expect(answer.code).not.toBe("UNAUTHORIZED");
+    for (const start of ["/api", "/%61pi"]) {
+      const answer = await upload(3, { authorization: "Basic c29tZWJvZHk6ZWxzZQ==" }, `${start}/projects/no-such-project/telemetry/webhook`);
+      expect(answer.status, start).toBeGreaterThanOrEqual(400);
+      expect(["UNAUTHORIZED", "REQUEST_TOO_LARGE"], start).not.toContain(answer.code);
+    }
+  });
+
+  it("from another site is refused however the address is written", async () => {
+    const { browser } = await account();
+    const headers = { cookie: cookieOf(browser), origin: "https://elsewhere.example" };
+    for (const path of ["/api/orgs", "/%61pi/orgs", "/%61pi/projects/some-project/import"]) {
+      const answer = await upload(0, headers, path);
+      expect([answer.status, answer.code], path).toEqual([403, "CSRF_ORIGIN_MISMATCH"]);
+    }
   });
 });
 

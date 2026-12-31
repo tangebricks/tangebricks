@@ -224,8 +224,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   webhook-gateway), the secrets of sign-in connections (identity-federation), the hashes of API keys (public-api-keys), and the
   tokens, codes and client secrets of oauth-server 1.0.1. The rows are still in it, and it names each column with the reason. An
   app gets this with `upgrade`, which rewrites `src/privacy.generated.ts`.
-- **Studio reads at most 1 MiB of a request before it knows who sends it.** The rest, up to 32 MiB, is read for a known sign-in or
-  agent token; otherwise the answer is 401. Imports work as before.
+- **Studio takes requests of up to 1 MiB.** Up to 32 MiB is read, for a known sign-in or agent token, where a request can be that
+  long: importing a project or an API, changes and suggestions, the MCP endpoint, and the access list for a restore.
+- **Taking over a database works after a table was removed in Studio.** `adopt-database` of an ejected app no longer refuses when
+  the migrations that ran explain the table that is still in the database, or that it is gone. It leaves the table and its rows
+  as they are, and names it.
+- **Studio keeps the keyboard focus on "Major upgrades acknowledged"** in the deploy and rollback sheets, also on a slow computer.
 - **Studio no longer lists an issue that is none** for a project with a brick that leaves a column out of its privacy export
   (mcp-oauth, and now multi-workspace). The browser's catalog has no migrations to look the column up in.
 - **Studio: a saved key is used only for the address it was saved for.** This is about APIs you imported into a project. When

@@ -139,6 +139,17 @@ describe("an app made before (story 14.15)", () => {
   });
 });
 
+/** The ejected app on disk. */
+function folder(): string {
+  const dir = mkdtempSync(join(tmpdir(), "px-entity-handover-"));
+  made.push(dir);
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+  return dir;
+}
+
 describe("the hand-over after a field change in Studio (story 14.15)", () => {
   const adopt = (db: DatabaseSync, seen: string[] = []) => {
     const lines: string[] = [];
@@ -156,17 +167,105 @@ describe("the hand-over after a field change in Studio (story 14.15)", () => {
     deploy(db, { name: "9004_add_column__projects_status.2.sql", sql: ADD_STATUS.sql });
     const wider = [{ column: "status", rule: columnRule(`"status" TEXT CHECK (length("status") <= 900)`) }];
     deploy(db, { name: "9003_widen_column__projects_status.sql", sql: widenSql("ent_projects", "status", wider, []) });
-    const dir = mkdtempSync(join(tmpdir(), "px-entity-handover-"));
-    made.push(dir);
-    for (const [path, text] of Object.entries(files)) {
-      mkdirSync(dirname(join(dir, path)), { recursive: true });
-      writeFileSync(join(dir, path), text);
-    }
+    const dir = folder();
     const lines: string[] = [];
     expect(await adoptMain(["--local"], { cwd: dir, execute: execute(db), log: (l) => lines.push(l) }), lines.join("\n")).toBe(0);
     expect(wranglerNames(db)).toEqual(migrations.map((m) => m.name));
     expect(await adoptMain(["--local", "--check"], { cwd: dir, execute: execute(db), log: () => {} })).toBe(0);
     expect(readFileSync(join(dir, "scripts", "adopt-database.lib.mjs"), "utf8")).toContain("completeEntities");
+  });
+
+  const NOTES: Entity = { ...before, name: "notes" };
+  const MADE = { name: "0031_entity__notes.sql", sql: entityDdl(NOTES) };
+  const DROPPED = { name: "9001_drop_table__notes.sql", sql: 'DROP TABLE "ent_notes";' };
+  const AGAIN = { name: "9005_create_table__notes.sql", sql: MADE.sql };
+
+  test("an entity removed in Studio: its table stays with its rows, or was dropped by a deploy, and the rest is handed over", async () => {
+    const ADDED = { name: "9004_add_column__notes_status.sql", sql: 'ALTER TABLE "ent_notes" ADD COLUMN "status" TEXT;' };
+    const histories: Array<[Array<{ name: string; sql: string }>, string[]]> = [
+      [[MADE], ["ent_notes"]],
+      [[MADE, ADDED], ["ent_notes"]],
+      [[MADE, DROPPED], []],
+      [[MADE, DROPPED, AGAIN, ADDED], ["ent_notes"]],
+      [[MADE, DROPPED, AGAIN, { ...DROPPED, name: "9001_drop_table__notes.2.sql" }], []],
+    ];
+    for (const [history, left] of histories) {
+      const db = studioDatabase(projects);
+      for (const m of history) deploy(db, m);
+      if (left.length > 0)
+        db.exec(
+          "INSERT INTO ent_notes (id, workspace_id, title, created_at, updated_at) VALUES ('n', 'w', 'kept', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+        );
+      const label = history.map((m) => m.name).join(", ");
+      const result = await adopt(db);
+      expect(result, `${label}\n${result.lines}`).toMatchObject({ ok: true, written: migrations.length, plan: { leftTables: left } });
+      expect(wranglerNames(db), label).toEqual(migrations.map((m) => m.name));
+      expect(result.lines.includes("the table ent_notes belongs to no entity of this folder"), label).toBe(left.length > 0);
+      if (left.length > 0) expect(db.prepare("SELECT title FROM ent_notes").all(), label).toEqual([{ title: "kept" }]);
+      // The app and its later deploys take it as handed over.
+      expect(await readiness(files[ENTRY]!, db), label).toBe("ok");
+      expect(await adoptDatabase({ execute: execute(db), files: fileList(), entities: parsed.entities, check: true, log: () => {} }), label).toMatchObject({
+        ok: true,
+      });
+    }
+  });
+
+  test("the check before `npm run deploy` of a created app reads src/entities.json: due before the hand-over, done after it", async () => {
+    const { wranglerHandOverCheck } = (await import(new URL("../../create/template/scripts/deploy.mjs", import.meta.url).href)) as {
+      wranglerHandOverCheck: (root: string, wrangler: unknown) => (target: Record<string, string>) => Promise<string | undefined>;
+    };
+    const db = studioDatabase(before);
+    for (const m of [ADD_STATUS, MADE]) deploy(db, m);
+    const wrangler = async (args: string[]) => ({ status: 0, out: "", stdout: JSON.stringify(await execute(db)(args.at(-1)!)) });
+    const check = () =>
+      wranglerHandOverCheck(folder(), wrangler)({ database: "app", env: "staging", migrationsDir: "migrations", table: WRANGLER_MIGRATIONS_TABLE });
+    expect(await check()).toContain("the hand-over is due");
+    expect(await adopt(db)).toMatchObject({ ok: true });
+    expect(await check()).toBeUndefined();
+  });
+
+  test("the last entity removed: a folder without entities is handed its database too", async () => {
+    const db = studioDatabase(projects);
+    const files = fileList().filter((f) => f.name !== MIGRATION);
+    expect(await adoptDatabase({ execute: execute(db), files, entities: [], log: () => {} })).toMatchObject({
+      ok: true,
+      plan: { leftTables: ["ent_projects"] },
+    });
+  });
+
+  test("a removed entity's table that what ran does not explain is refused with nothing written", async () => {
+    const other = { name: "0032_entity__invoices.sql", sql: "SELECT 1" };
+    const cases: Array<[string, Array<{ name: string; sql: string }>, string, string]> = [
+      ["gone without a drop on record", [MADE], 'DROP TABLE "ent_notes"', MADE.name],
+      ["there although it was dropped", [MADE, DROPPED], MADE.sql, MADE.name],
+      ["never made by a migration on record", [{ ...AGAIN, name: "9005_create_table__notes.sql" }], "SELECT 1", AGAIN.name],
+      [
+        "changed, but its creation is not on record",
+        [{ name: "9004_add_column__notes_status.sql", sql: "SELECT 1" }],
+        MADE.sql,
+        "9004_add_column__notes_status.sql",
+      ],
+      ["beside another that is not there", [MADE, other], "SELECT 1", other.name],
+      [
+        "beside a brick's migration without a file",
+        [MADE, { name: "0033_audit-trail__0009_new.sql", sql: "SELECT 1" }],
+        "SELECT 1",
+        "0033_audit-trail__0009_new.sql",
+      ],
+    ];
+    for (const [label, history, then, named] of cases) {
+      const db = studioDatabase(projects);
+      for (const m of history) deploy(db, m);
+      db.exec(then);
+      const seen: string[] = [];
+      const result = await adopt(db, seen);
+      expect(result, label).toMatchObject({ ok: false, written: 0 });
+      expect(result.lines, label).toContain(`${named} ran on this database but is not in migrations/`);
+      expect(
+        seen.every((sql) => /^\s*select/i.test(sql)),
+        label,
+      ).toBe(true);
+    }
   });
 
   test("refused with nothing written: a column is missing, a brick's migration differs, or a name is not one of the app's tables", async () => {

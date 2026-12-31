@@ -98,6 +98,12 @@ describe("http guards (story 0.14)", () => {
         exemptPaths: ["/api/webhooks/in/"],
       }),
     ).toBeNull();
+    // An exempt path in another spelling is checked like any other.
+    expect(
+      checkCsrf(req("POST", "https://app.example/%61pi/webhooks/in/sub_1", { cookie: COOKIE, origin: "https://evil.example" }), [], {
+        exemptPaths: ["/api/webhooks/in/"],
+      })?.status,
+    ).toBe(403);
   });
 
   test("preflight: allowed origin gets credentials and never `*`; unlisted origin gets no allow headers", () => {
