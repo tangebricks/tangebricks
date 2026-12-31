@@ -86,7 +86,7 @@ export async function runDunningSweep(context: DunningContext): Promise<DunningR
     if (statements() >= STATEMENTS_PER_RUN) break; // still due: the next run takes it
     result.scanned += 1;
     // Behind the others before the work starts: D1 may refuse every query after some point of it (50 a run on the Free plan),
-    // also the one below, and a workspace with that many members would hold up the rest for good.
+    // also the one below, and a workspace that needs that many would hold up the rest for good.
     await db
       .prepare("UPDATE sub_provider_links SET dunning_next_at = ? WHERE provider_subscription_id = ? AND workspace_id = ? AND dunning_next_at <= ?")
       .bind(new Date(nowMs + RETRY_MS).toISOString(), row.provider_subscription_id, row.workspace_id, new Date(nowMs).toISOString())

@@ -78,9 +78,20 @@ export function createPermissionResolver(db: D1Like, options: { apiKey?: boolean
     });
 }
 
-/** Story 14.11: the `permission-resolver` capability's export, for code that runs outside a request (a schedule). */
+/**
+ * Story 14.11: the `permission-resolver` capability's export, for code that runs outside a request (a schedule). It decides
+ * with `decideBrickPermission` too. A schedule asks about many people at once, so a workspace's grants on a resource are read in one
+ * query (`memberGrantsOn`) and kept by this resolver: make a new one for each run.
+ */
 export function permissionResolverFor(db: D1Like): PermissionResolver {
-  return createPermissionResolver(db);
+  const held = new Map<string, Promise<Map<string, Set<string>>>>();
+  return ({ ctx, brick, resource, action, defaultRoles, delegable }) =>
+    decideBrickPermission(db, { ctx, brick, resource, action, defaultRoles, delegable }, async () => {
+      const key = JSON.stringify([ctx.workspaceId, brick, resource]);
+      const grants = held.get(key) ?? new RbacService(db).memberGrantsOn(ctx.workspaceId, `${brick}/${resource}`);
+      held.set(key, grants);
+      return (await grants).get(ctx.userId) ?? new Set();
+    });
 }
 
 /**

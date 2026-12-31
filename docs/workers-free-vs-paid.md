@@ -32,10 +32,11 @@ and each is a Worker with its own D1 database once deployed. Against the account
 - **Timed jobs.** All of an app's timed jobs share one run a minute, and D1 on Free answers 50 queries in one run (1,000 on
   Paid). A minute with nothing due takes about 8. The first run in an app with 50 workspaces on a free plan with credits, 10 unpaid
   ones and 12 schedules would take about 500. On Free such runs fail part of the way, which Cloudflare shows as failed cron
-  runs, and the next minutes finish the rest. Nothing is granted or sent twice. In an app with rbac-policy, a workspace with more than about
-  30 members needs more queries for one dunning email than Free allows; its members get none, and the other workspaces go on.
-  A Worker on Free also makes at most 50 outgoing requests in one run, and a schedule with a web address takes up to three. When more
-  than about 15 are due in the same minute, the rest fail and are not repeated: give them different minutes, or use Paid.
+  runs, and the next minutes finish the rest. Nothing is granted or sent twice. One dunning step takes two
+  queries for each person who may manage billing: with more than about 15 of them in a workspace, the last ones may not get it on Free.
+  A Worker on Free also makes at most 50 outgoing requests in one run, and a schedule with a web address takes up to three. A
+  schedule also takes four queries. When more than about 10 are due in the same minute, the rest may run a minute later, or fail and
+  not be repeated: give them different minutes, or use Paid.
 - **Timed jobs and CPU time.** A cron run on Free gets 10 ms of CPU, and [real runs go over it](#timed-jobs-belong-on-paid).
 - **Workers AI.** Staging's AI calls are billed to the same account as production's, from the same 10,000 free Neurons a
   day.

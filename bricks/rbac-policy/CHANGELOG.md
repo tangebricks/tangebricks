@@ -28,7 +28,8 @@
 - The manifest says what each route takes and what it answers (`httpRoutes`, with the new `answers`), so the app's [typed
   client](../../docs/typed-client.md) covers them. No route behaves differently (story 15.12).
 - `permissionResolverFor`, offered to other bricks as `permission-resolver.permissionResolverFor`: the decision the routes
-  use, for a schedule. subscription-plans 4.4.0 uses it to find who may manage billing.
+  use, for a schedule. subscription-plans 4.4.0 uses it to find who may manage billing. It reads the custom roles of a whole
+  workspace in one database query, so billing emails also go out in a workspace with more than 30 members on Workers Free.
 
 ## 3.1.2 — hono 4.13.28
 

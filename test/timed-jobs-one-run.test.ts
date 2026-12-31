@@ -172,7 +172,7 @@ describe("all jobs in one run", () => {
         .run();
     }
     await db.prepare("UPDATE sub_provider_links SET dunning_next_at = ? WHERE workspace_id = 'unpaid_0'").bind(at(100)).run(); // the first in line
-    // As rbac-policy does: one query for each member.
+    // As a resolver of an app's own may do: one query for each member.
     const permissions = (on: D1Like) => async (query: { ctx: { role: string } }) => {
       await on.prepare("SELECT 1 AS n").first();
       return query.ctx.role === "owner";

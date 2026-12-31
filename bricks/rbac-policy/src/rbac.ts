@@ -248,6 +248,28 @@ export class RbacService {
     return this.grants(workspaceId, userId, `${OF_A_MEMBER} AND ${FOR_BRICKS}`);
   }
 
+  /**
+   * `memberGrants` of everyone in the workspace for one brick's resource (`<brick>/<resource>`), by user id, in one query. Who
+   * holds none is not in it. A resource with a letter that is not ASCII is read too: SQLite does not fold its case, so the
+   * caller compares.
+   */
+  async memberGrantsOn(workspaceId: string, resource: string): Promise<Map<string, Set<string>>> {
+    const rows = (
+      await this.db
+        .prepare(
+          "SELECT DISTINCT a.user_id AS user_id, p.resource AS resource, p.action AS action FROM rbac_role_assignments a " +
+            "JOIN rbac_roles r ON r.id = a.role_id AND r.workspace_id = a.workspace_id " +
+            "JOIN rbac_permissions p ON p.role_id = a.role_id JOIN mw_members m " +
+            `WHERE a.workspace_id = ? AND m.workspace_id = ? AND (p.resource = ? COLLATE NOCASE OR p.resource GLOB '*[^ -~]*') AND ${OF_A_MEMBER} AND ${FOR_BRICKS}`,
+        )
+        .bind(workspaceId, workspaceId, resource)
+        .all<{ user_id: string; resource: string; action: string }>()
+    ).results;
+    const held = new Map<string, Set<string>>();
+    for (const r of rows) held.set(r.user_id, (held.get(r.user_id) ?? new Set()).add(`${r.resource}:${r.action}`.toLowerCase()));
+    return held;
+  }
+
   /** The grants of the user's roles whose assignment (`a`) passes `rule`, one of this module's own SQL conditions. */
   private async grants(workspaceId: string, userId: string, rule: string): Promise<Set<string>> {
     const rows = (
