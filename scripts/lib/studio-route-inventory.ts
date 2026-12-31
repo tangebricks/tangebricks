@@ -295,7 +295,7 @@ class StudioSource {
         const holds = fn !== undefined && !inside && this.follow(node.text, fn).length > 0;
         if (guard && called) out.push(`guard ${textOf(node.parent)}${this.exitAfter(node.parent)}${this.when(node.parent)}`);
         else if (guard && fn) out.push(`guard ${node.text}`);
-        else if (holds) out.push(`calls ${node.text}`);
+        else if (holds) out.push(`calls ${node.text}${this.when(node)}`);
       }
       ts.forEachChild(node, visit);
     };
