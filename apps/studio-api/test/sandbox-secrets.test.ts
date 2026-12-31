@@ -17,7 +17,7 @@ const deploy = (p: Project, body: object = {}, as?: string) => p.call(`/api/proj
 const save = (p: Project, ref: string, value: string, envScope?: string) =>
   p.ok(`/api/projects/${p.project}/secrets`, { ref, label: "Stripe key", appOrBrick: "stripe", value, ...(envScope ? { envScope } : {}) });
 /** What the sandbox holds, by name. */
-const heldBy = async (sandboxId: string) => (await getStudioSandboxPlatform().getWorker("px-sandboxes", sandboxId))!.secrets;
+const heldBy = (sandboxId: string) => getStudioSandboxPlatform().getWorker("px-sandboxes", sandboxId)!.secrets;
 const connect = (p: Project, ref: string, value: string, envName: "preview" | "production") =>
   upsertSealedConnection(
     studioDb,
@@ -32,7 +32,7 @@ describe("a live payment key", () => {
     const done = await deploy(p);
     expect(done.status, JSON.stringify(done.body).slice(0, 300)).toBe(200);
     expect(done.body.secretsLeftOut).toEqual([{ ref: "sec_stripe_live", savedFor: "production" }]);
-    const held = await heldBy(done.body.sandboxId);
+    const held = heldBy(done.body.sandboxId);
     expect(held).not.toHaveProperty("sec_stripe_live");
     expect(JSON.stringify(held)).not.toContain(LIVE);
     expect(JSON.stringify(done.body)).not.toContain(LIVE);
@@ -96,7 +96,7 @@ describe("a secret that is new or changed, when the build is the same", () => {
     const second = await deploy(p, { secrets: { OPENAI_API_KEY: "value-two" } });
     expect(second.status, JSON.stringify(second.body).slice(0, 300)).toBe(200);
     expect(second.body.buildHash).toBe(first.buildHash);
-    expect(await heldBy(first.sandboxId)).toMatchObject({ OPENAI_API_KEY: "value-two", sec_added_later: "sealed:sec_added_later" });
+    expect(heldBy(first.sandboxId)).toMatchObject({ OPENAI_API_KEY: "value-two", sec_added_later: "sealed:sec_added_later" });
     expect(second.body.deployment).toMatchObject({ action: "update", noChanges: false, changes: 2 });
     expect(JSON.stringify(second.body)).not.toContain("value-two");
     const third = (await deploy(p, { secrets: { OPENAI_API_KEY: "value-two" } })).body;
@@ -109,23 +109,23 @@ describe("a secret that is new or changed, when the build is the same", () => {
     await p.edit({ type: "add_workflow", workflow: { id: "wf-two", name: "Two", nodes: [{ id: "n1", type: "core.webhook", label: "Start", data: { method: "post" } }], edges: [] } }); // prettier-ignore
     await save(p, "sec_added_later", TESTING);
     expect((await deploy(p, { secrets: { OPENAI_API_KEY: "value-two" } })).status).toBe(200);
-    expect(await heldBy(sandboxId)).toMatchObject({ OPENAI_API_KEY: "value-two", sec_added_later: "sealed:sec_added_later" });
+    expect(heldBy(sandboxId)).toMatchObject({ OPENAI_API_KEY: "value-two", sec_added_later: "sealed:sec_added_later" });
   });
 
   it("that can't be set leaves the workflows as they were", async () => {
     const p = await startProject("secret-graphs-fail");
     const first = (await deploy(p, { secrets: { OPENAI_API_KEY: "value-one" } })).body;
     const platform = getStudioSandboxPlatform();
-    const was = (await platform.getWorker("px-sandboxes", first.sandboxId))!.graphHash;
+    const was = platform.getWorker("px-sandboxes", first.sandboxId)!.graphHash;
     await p.edit({ type: "add_workflow", workflow: { id: "wf-two", name: "Two", nodes: [{ id: "n1", type: "core.webhook", label: "Start", data: { method: "post" } }], edges: [] } }); // prettier-ignore
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.spyOn(platform, "putSecret").mockImplementationOnce(() => {
       throw new Error("no answer");
     });
     expect((await deploy(p, { secrets: { OPENAI_API_KEY: "value-two" } })).status).toBeGreaterThanOrEqual(500);
-    expect((await platform.getWorker("px-sandboxes", first.sandboxId))!.graphHash).toBe(was);
+    expect(platform.getWorker("px-sandboxes", first.sandboxId)!.graphHash).toBe(was);
     expect((await deploy(p, { secrets: { OPENAI_API_KEY: "value-two" } })).status).toBe(200);
-    expect((await platform.getWorker("px-sandboxes", first.sandboxId))!.graphHash).not.toBe(was);
+    expect(platform.getWorker("px-sandboxes", first.sandboxId)!.graphHash).not.toBe(was);
   });
 });
 
@@ -136,7 +136,7 @@ it("a stored secret that can't be read is named in the answer and in the build's
   const done = await deploy(p);
   expect(done.status, JSON.stringify(done.body).slice(0, 300)).toBe(200);
   expect(done.body.secretsLeftOut).toEqual([{ ref: "sec_broken", savedFor: "all", unreadable: true }]);
-  expect(await heldBy(done.body.sandboxId)).not.toHaveProperty("sec_broken");
+  expect(heldBy(done.body.sandboxId)).not.toHaveProperty("sec_broken");
   const { sandbox } = await p.ok(`/api/projects/${p.project}/sandbox`);
   expect(JSON.stringify(sandbox)).not.toContain(TESTING);
 });
