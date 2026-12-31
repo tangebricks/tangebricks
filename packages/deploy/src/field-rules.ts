@@ -26,6 +26,12 @@ export interface ColumnRule {
 /** The new column until it has the old one's name. A field's name never starts with an underscore. */
 export const temporary = (column: string) => `_new_${column}`;
 
+/** The table, name and type of the column that an ALTER TABLE ... ADD COLUMN adds. */
+export function addedColumn(statement: string): { table: string; column: string; type: string } | null {
+  const m = statement.match(/^ALTER\s+TABLE\s+(\S+)\s+ADD\s+(?:COLUMN\s+)?(\S+)\s+(\w+)/i);
+  return m && { table: cleanSqlIdentifier(m[1]!), column: cleanSqlIdentifier(m[2]!), type: m[3]!.toUpperCase() };
+}
+
 /** The index after the bracket that closes the one at `from`; quoted text is skipped. */
 function closing(sql: string, from: number): number {
   let depth = 0;
