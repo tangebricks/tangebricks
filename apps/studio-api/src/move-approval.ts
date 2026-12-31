@@ -10,11 +10,14 @@ import type { StudioCaller } from "./auth.ts";
 import type { StudioApiEnv } from "./blueprint-do.ts";
 import { waitingDeletes } from "./deploy/waiting-deletes.ts";
 import type { WithWaiting } from "./deploy/waiting-deletes.ts";
+import { approvedTimedJobs, timedJobsRefusal } from "./deploy/timed-jobs.ts";
+import type { TimedJob, TimedJobsPlan } from "./deploy/timed-jobs.ts";
 import { recordedAfter } from "./recorded-after.ts";
 import type { DeployTokenMetadata, ProjectEnvironmentTargetRecord } from "./security/token-vault.ts";
 
 type MoveEnv = "preview" | "production";
 interface MovePlan {
+  timedJobs?: TimedJobsPlan;
   d1: { pendingMigrations: string[]; pendingMigrationSql?: Record<string, string>; destructiveWarnings: ReadonlyArray<{ migrationName: string }> };
 }
 type BuiltPlan = ({ ok: true; plan: MovePlan } & WithWaiting) | { ok: false; error: unknown; status: number };
@@ -24,7 +27,7 @@ export interface MoveApproval {
   digests: Partial<Record<MoveEnv, string>>;
   /** The Cloudflare account the move goes to, once it is known: for a person's request too. */
   accountId?: string;
-  summary: { migrations?: ApprovalMigrationSummary[]; destructiveWarnings?: number; confirmDestructive?: boolean };
+  summary: { migrations?: ApprovalMigrationSummary[]; destructiveWarnings?: number; confirmDestructive?: boolean; timedJobs?: TimedJob[] };
 }
 
 /** The account and token a move names: the stored token, or an inline one that is verified and not stored yet. */
@@ -78,13 +81,29 @@ async function migrationsOf(built: { plan: MovePlan } & WithWaiting): Promise<{ 
 export async function moveApprovalOf(
   caller: StudioCaller,
   body:
-    { deployProduction?: boolean | undefined; confirmDestructive?: boolean | undefined; confirmedMigrationNames?: readonly string[] | undefined } | undefined,
+    | {
+        deployProduction?: boolean | undefined;
+        confirmDestructive?: boolean | undefined;
+        confirmedMigrationNames?: readonly string[] | undefined;
+        confirmTimedJobs?: readonly string[] | undefined;
+      }
+    | undefined,
   planFor: (envName: MoveEnv) => Promise<BuiltPlan>,
 ): Promise<MoveApproval | Response> {
+  const environments = body?.deployProduction ? (["preview", "production"] as const) : (["preview"] as const);
+  let jobs: { timedJobs?: TimedJob[] } = {};
+  for (const envName of environments) {
+    const built = await planFor(envName);
+    if (!built.ok) return Response.json({ error: built.error }, { status: built.status });
+    // Story 14.54: a person is asked too. Both environments get the same build, so the same jobs.
+    const refused = timedJobsRefusal(built.plan, body?.confirmTimedJobs);
+    if (refused) return refused;
+    jobs = { ...jobs, ...approvedTimedJobs(built.plan, body?.confirmTimedJobs) };
+  }
   if (caller.kind !== "mcp_token") return { digests: {}, summary: {} };
   const digests: MoveApproval["digests"] = {};
   const migrations = new Map<string, ApprovalMigrationSummary>();
-  for (const envName of body?.deployProduction ? (["preview", "production"] as const) : (["preview"] as const)) {
+  for (const envName of environments) {
     const built = await planFor(envName);
     if (!built.ok) return Response.json({ error: built.error }, { status: built.status });
     const { list, digest } = await migrationsOf(built);
@@ -112,7 +131,7 @@ export async function moveApprovalOf(
       { status: 422 },
     );
   }
-  return { digests, summary: { migrations: all, destructiveWarnings: destructive.length, confirmDestructive: body?.confirmDestructive === true } };
+  return { digests, summary: { migrations: all, destructiveWarnings: destructive.length, confirmDestructive: body?.confirmDestructive === true, ...jobs } };
 }
 
 /**

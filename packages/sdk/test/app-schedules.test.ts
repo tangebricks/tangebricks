@@ -111,24 +111,59 @@ describe("deleteOldRuns", () => {
   test("keeps what is younger than the days, what ended within them, and what still runs", async () => {
     await run("old", NOW - 20 * DAY, NOW - 19 * DAY);
     await run("ended-lately", NOW - 20 * DAY, NOW - 2 * DAY);
-    await run("still-waiting", NOW - 60 * DAY, null);
+    await run("still-running", NOW - 80 * DAY, null);
     await run("young", NOW - DAY, NOW - DAY);
     await deleteOldRuns(db, {}, NOW);
-    expect(await ids("px_runs", "run_id")).toEqual(["ended-lately", "still-waiting", "young"]);
-    expect(await ids("px_step_events", "run_id")).toEqual(["ended-lately", "still-waiting", "young"]);
+    expect(await ids("px_runs", "run_id")).toEqual(["ended-lately", "still-running", "young"]);
+    expect(await ids("px_step_events", "run_id")).toEqual(["ended-lately", "still-running", "young"]);
     await deleteOldRuns(db, { PX_RUN_RETENTION_DAYS: "1" }, NOW); // 7 is the least
-    expect(await ids("px_runs", "run_id")).toEqual(["ended-lately", "still-waiting", "young"]);
+    expect(await ids("px_runs", "run_id")).toEqual(["ended-lately", "still-running", "young"]);
   });
 
-  test("a large old table goes in pieces, a run only after its last step", async () => {
-    await run("a", NOW - 40 * DAY, NOW - 40 * DAY, 5);
-    await run("b", NOW - 30 * DAY, NOW - 30 * DAY, 5);
-    const left = async () => (await db.prepare("SELECT COUNT(*) AS n FROM px_step_events").first<{ n: number }>())!.n;
-    await deleteOldRuns(db, { PX_RUN_RETENTION_STEPS: 4 }, NOW);
-    expect([await left(), await ids("px_runs", "run_id")]).toEqual([6, ["a", "b"]]);
-    await deleteOldRuns(db, { PX_RUN_RETENTION_STEPS: 4 }, NOW);
-    await deleteOldRuns(db, { PX_RUN_RETENTION_STEPS: 4 }, NOW);
-    expect([await left(), await ids("px_runs", "run_id")]).toEqual([0, []]);
+  test("a run that never ended goes after 90 days without a new step, not before", async () => {
+    await run("crashed", NOW - 91 * DAY, null, 2);
+    await run("no-steps", NOW - 91 * DAY, null, 0);
+    await run("lately-heard-of", NOW - 200 * DAY, null);
+    await db
+      .prepare("INSERT INTO px_step_events (run_id, node_id, created_at) VALUES ('lately-heard-of', 'n', ?)")
+      .bind(iso(NOW - 89 * DAY))
+      .run();
+    await run("younger", NOW - 89 * DAY, null);
+    await deleteOldRuns(db, {}, NOW);
+    expect(await ids("px_runs", "run_id")).toEqual(["lately-heard-of", "younger"]);
+    expect(await ids("px_step_events", "run_id")).toEqual(["lately-heard-of", "younger"]);
+  });
+
+  const many = (id: string, at: number, n: number) =>
+    db
+      .prepare(
+        "WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < ?1) INSERT INTO px_step_events (run_id, node_id, created_at) SELECT ?2, 'n', ?3 FROM c",
+      )
+      .bind(n, id, iso(at))
+      .run();
+  const steps = async (id: string) => (await db.prepare("SELECT COUNT(*) AS n FROM px_step_events WHERE run_id = ?").bind(id).first<{ n: number }>())!.n;
+
+  test("a large old table goes in pieces of 250 steps, a run only after its last step", async () => {
+    await run("a", NOW - 40 * DAY, NOW - 40 * DAY, 0);
+    await many("a", NOW - 40 * DAY, 300);
+    await deleteOldRuns(db, {}, NOW);
+    expect([await steps("a"), await ids("px_runs", "run_id")]).toEqual([50, ["a"]]);
+    await deleteOldRuns(db, {}, NOW);
+    expect([await steps("a"), await ids("px_runs", "run_id")]).toEqual([0, []]);
+  });
+
+  test("an app that writes more deletes twice what it wrote in the last hour, at most 5,000", async () => {
+    await run("old", NOW - 40 * DAY, NOW - 40 * DAY, 0);
+    await run("new", NOW - 60_000, null, 0);
+    await many("old", NOW - 40 * DAY, 8000);
+    await many("new", NOW - 2 * HOUR, 1000); // not in the last hour
+    await many("new", NOW - 60_000, 400);
+    await deleteOldRuns(db, {}, NOW);
+    expect(await steps("old")).toBe(8000 - 800);
+    await many("new", NOW - 60_000, 6000);
+    await deleteOldRuns(db, {}, NOW);
+    expect(await steps("old")).toBe(8000 - 800 - 5000);
+    expect(await steps("new")).toBe(7400);
   });
 
   test("every statement uses an index", async () => {
@@ -142,8 +177,11 @@ describe("deleteOldRuns", () => {
       ).results
         .map((r) => r.detail)
         .join("\n");
-    const plans = [await plan(RETENTION_SQL.runs, iso(NOW), 100), await plan(RETENTION_SQL.steps, '["a"]', 100), await plan(RETENTION_SQL.emptied, '["a"]')];
-    console.log(plans.join("\n--\n"));
+    const plans = [
+      await plan(RETENTION_SQL.runs, iso(NOW), iso(NOW), 100),
+      await plan(RETENTION_SQL.steps, '["a"]', 100),
+      await plan(RETENTION_SQL.emptied, '["a"]'),
+    ];
     expect(plans[0]).toContain("SEARCH px_runs USING INDEX idx_px_runs_started (started_at<?)");
     expect(plans[1]).toContain("USING COVERING INDEX idx_px_step_events_run_node (run_id=?)");
     for (const p of plans) expect(p).not.toMatch(/SCAN (px_|s\b)/);

@@ -22,6 +22,8 @@ export interface PersistedDeployedState {
   tablesRead?: { migrations: string[]; tables: Record<string, string> };
   queues?: string[];
   cronTriggers?: string[];
+  /** Story 14.54: the timed jobs that run here, by id. Absent: none ever ran, or nobody confirmed them, so the next deploy with jobs asks. */
+  timedJobs?: string[];
   workflows?: Array<{ name: string; className: string }>;
   graphs?: Record<string, string>;
   entities?: Array<{

@@ -36,8 +36,11 @@ export const MIN_KEY_LENGTH = 16;
 
 export interface Fetcher {
   fetch(request: Request, env: unknown, ctx: unknown): Response | Promise<Response>;
-  /** Story 14.54: the app's timed jobs, when an enabled brick has one. */
-  scheduled?(controller: unknown, env: unknown, ctx: unknown): unknown;
+  /**
+   * Story 14.54: the app's timed jobs, when an enabled brick has one. A build from before that story has no `skipsMissedSlots`:
+   * after months without a run it would make up for all of them at once, so its jobs stay off, as they were when it was built.
+   */
+  scheduled?: ((controller: unknown, env: unknown, ctx: unknown) => unknown) & { skipsMissedSlots?: boolean };
   /** The app's queue handler, when an enabled brick has one. Nothing connects a deployed app to its queue yet, so nothing calls it. */
   queue?(batch: unknown, env: unknown, ctx: unknown): unknown;
 }
@@ -134,7 +137,7 @@ export function createGatedWorker(options: GatedWorkerOptions) {
   return {
     // Cloudflare calls these two itself, never a visitor, so they need no key. Their promise is returned: a job that fails
     // is a failed run in the cron's history. A handler the app does not have is left out, not empty.
-    ...(typeof app.scheduled === "function"
+    ...(typeof app.scheduled === "function" && app.scheduled.skipsMissedSlots === true
       ? { scheduled: async (controller: unknown, env: GateEnv, ctx: unknown) => app.scheduled!(controller, env, ctx) }
       : {}),
     ...(typeof app.queue === "function" ? { queue: async (batch: unknown, env: GateEnv, ctx: unknown) => app.queue!(batch, env, ctx) } : {}),

@@ -122,10 +122,11 @@ describe.each(Object.keys(builds))("the %s Worker", (how) => {
 
 describe("the wrapper", () => {
   const fetch = async () => new Response("app");
+  const skipping = (run: (...a: unknown[]) => Promise<void>) => Object.assign(run, { skipsMissedSlots: true });
   test("has the handlers the app has, and gives them the same arguments", async () => {
     const calls: unknown[][] = [];
     const worker = createGatedWorker({
-      app: { fetch, scheduled: async (...a) => void calls.push(a), queue: async (...a) => void calls.push(a) },
+      app: { fetch, scheduled: skipping(async (...a) => void calls.push(a)), queue: async (...a) => void calls.push(a) },
       demoHtml: "",
     });
     const [controller, batch, env, ctx] = [{ cron: "* * * * *" }, { queue: "q", messages: [] }, { DB: 1 }, { waitUntil() {} }];
@@ -139,8 +140,12 @@ describe("the wrapper", () => {
     }
   });
   test("a failing job rejects", async () => {
-    const worker = createGatedWorker({ app: { fetch, scheduled: async () => Promise.reject(new Error("broke")) }, demoHtml: "" });
+    const worker = createGatedWorker({ app: { fetch, scheduled: skipping(async () => Promise.reject(new Error("broke"))) }, demoHtml: "" });
     await expect(worker.scheduled!({}, {}, {})).rejects.toThrow("broke");
+  });
+  test("the jobs of a build from before stay off: it would make up for every missed time at once", () => {
+    const worker = createGatedWorker({ app: { fetch, scheduled: async () => {} }, demoHtml: "" });
+    expect(Object.keys(worker)).toEqual(["fetch"]);
   });
   test("an app without them gives a Worker without them", () => {
     const worker = createGatedWorker({ app: { fetch }, demoHtml: "" });

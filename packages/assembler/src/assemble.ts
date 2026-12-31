@@ -14,7 +14,7 @@ import { declaredToolRoutes, deriveMcpTools } from "./mcp-tools.ts";
 import { entityToolsConfig, namesEntity, reservedRouteNames, useOnPath } from "./entity-runtime.ts";
 import { sha256Sync } from "./hash.ts";
 import { renderTailWorker, renderTailWrangler } from "./tail-worker.ts";
-import { enabledSchedules, settingConditionHolds } from "./schedules.ts";
+import { SKIPS_MISSED_SLOTS, enabledSchedules, settingConditionHolds } from "./schedules.ts";
 import { withEntityReadiness } from "./readyz-entities.ts";
 import { readyzFieldLines, readyzFields } from "./readyz-fields.ts";
 import { missingBrickMessage } from "./retired-bricks.ts";
@@ -1486,6 +1486,7 @@ function renderEntry(
         "    ],",
         "  });",
         "}",
+        SKIPS_MISSED_SLOTS,
       );
     }
     if (queues.length > 0) {

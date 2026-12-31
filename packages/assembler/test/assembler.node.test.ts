@@ -613,7 +613,7 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 6.5: the scheduled handler's env types DB as D1Like (it was unknown), with its type-only import.
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "052c8eb5270c6c54acb22d88f07f7b0f27e2cebf05ed88444c1a0a94c0085261",
+      "src/index.ts": "52fb39a47feb57a1fe07566fc2426affa9f1042ea8599c20e8fb00be43b7cb42",
       "src/privacy.generated.ts": "d6a5c5ca60cf0d99689e9b432206ac2e776aaee32d2028593a515f151000a866",
       "wrangler.jsonc": "edfde60865bf4b0ebeb37ec86f0139ab5a7387e404e68579d299348abf065fa5",
     });
