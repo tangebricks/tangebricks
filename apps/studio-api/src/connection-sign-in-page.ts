@@ -34,7 +34,7 @@ const REFUSALS: Readonly<Record<string, readonly [title: string, text: string]>>
   SECRET_CHANGED_MEANWHILE: ["The connection was changed meanwhile", `Someone changed it while you were signing in. ${START_AGAIN}`],
   SANDBOX_LIVE_PAYMENTS_BLOCKED: [
     "This account takes real payments",
-    "A project with a sandbox can only use test keys. Connect a test account, or move the app to your Cloudflare account.",
+    "A sandbox can only use test keys. Connect a test account, or connect this one for production only.",
   ],
 };
 const FAILED = ["The sign-in didn't finish", `Nothing was connected. ${START_AGAIN}`] as const;

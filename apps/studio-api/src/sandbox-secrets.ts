@@ -2,11 +2,10 @@
 import { ensureConnectionsTable } from "@tangebricks/runtime";
 import type { D1Like } from "@tangebricks/sdk";
 import type { StudioApiEnv } from "./blueprint-do.ts";
-import { textsIn } from "./live-payment-check.ts";
+import { FOR_PRODUCTION_ONLY, livePaymentKeyIn, textsIn } from "./live-payment-check.ts";
 import { openConnection, openVaultValue } from "./root-keys.ts";
 import { correctProductionConnections } from "./run-connections.ts";
 import { secretServes } from "./secret-scope.ts";
-import { isLivePaymentCredential } from "../../../packages/deploy/src/target.ts";
 
 /** A stored secret the sandbox does not get: saved for another environment, or (`unreadable`) its value can't be opened. */
 export interface SecretLeftOut {
@@ -27,12 +26,12 @@ export async function secretsForSandbox(
   asked: Record<string, string> = {},
 ): Promise<{ ok: true; secrets: Record<string, string>; leftOut: SecretLeftOut[] } | { ok: false; message: string }> {
   const db: D1Like = env.STUDIO_DB;
-  const refused = (name: string, texts: string[]) => {
-    const found = texts.map((text) => isLivePaymentCredential(name, text)).find((check) => check.blocked);
-    return found && { ok: false as const, message: found.reason ?? "Live payment credentials are blocked in hosted sandboxes." };
+  const refused = (name: string, texts: string[], saved = true) => {
+    const message = livePaymentKeyIn(name, texts);
+    return message === null ? null : { ok: false as const, message: saved ? `${message} ${FOR_PRODUCTION_ONLY}` : message };
   };
   for (const [name, value] of Object.entries(asked)) {
-    const live = refused(name, [value]);
+    const live = refused(name, [value], false);
     if (live) return live;
   }
 

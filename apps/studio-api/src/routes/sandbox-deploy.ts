@@ -478,7 +478,13 @@ export function createSandboxDeployRoutes({ catalog, appOptions, dataSchemas }: 
             schemaStep.stepOrder,
             statements > 0
               ? { action: "update", status: "succeeded", summary: `Applied the app's data tables to the sandbox database (${statements} statements)` }
-              : { action: "unchanged", status: "skipped", summary: "The app declares no data tables" },
+              : {
+                  action: "unchanged",
+                  status: "skipped",
+                  summary: dataDescription.stateRead
+                    ? "The app declares no data tables"
+                    : "The app's data tables could not be checked just now. The next run or deploy checks them again",
+                },
             clock(),
           );
 

@@ -200,7 +200,7 @@ describe("Story 6.3 — Studio API Structured Logs & Errors Panel (/api/projects
   });
 
   it("persists workflow step and credit-wallet brick route logs into px_logs with secret redaction and filters by level, workspaceId, brickId, and runId", async () => {
-    const CANARY_SECRET = "sk_live_canary_gateway_secret_556677";
+    const CANARY_SECRET = "sk_test_canary_gateway_secret_556677";
 
     // Seal a project secret in the vault so log ingestion also scrubs vault secrets automatically
     const sealRes = await callStudio(`/api/projects/${project}/secrets`, {

@@ -137,13 +137,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A sandbox that was already moved can't be moved again: 409 `SANDBOX_ALREADY_MOVED`. One that has ended still can.
   - With two active sandboxes, sending a finished move again no longer puts the older one over the newer app: 409
     `SANDBOX_OLDER_THAN_MOVED`. To move it anyway, send what it runs (`shown.buildHash`), as Studio's page does.
+    This also holds when the moved sandbox was deployed again since and has ended.
 - **A sandbox gets a new or changed secret with its next deploy**, also when nothing else changed. Until now only a deploy with a new
   build brought a new one, and a changed value in the request was not used.
 - **A live payment key saved for production only no longer stops sandbox deploys**, since the sandbox never gets it. A live key the
-  sandbox would get is refused as before, also one in a saved connection, and none can be saved while a sandbox is being deployed.
+  sandbox would get is refused as before, also one in a saved connection. One for production only can be saved at any time, also
+  while a sandbox is active; for any other environment it is refused then, as before.
+- **A run in Studio takes no live payment key.** A preview run, a rerun, a test run and Test Step answer 403
+  `SANDBOX_LIVE_PAYMENTS_BLOCKED`, and nothing runs, when the request brings one or the project has saved one that they would get.
+  If you saved a live key for every environment, save it again for production only and use a test key for the others.
+- **A sandbox deploy checks again, before it writes anything, that nobody was suspended and the project is still there**, also when
+  only workflows changed.
 - **A sandbox deploy names a secret it can't read.** It is in `secretsLeftOut` with `unreadable: true`; save it again.
-- **When Studio can't read a project's blueprint, a deploy, its plan, the environments and the drift check say so**: 503
-  `PROJECT_STATE_UNAVAILABLE`, in place of an error without a reason. A drift check also refuses a body it can't read (400
+- **When Studio can't read a project's blueprint, more of it says so**: 503 `PROJECT_STATE_UNAVAILABLE`, in place of an error without a reason
+  or an answer as if the project were empty. This holds for deploys and their plan, the environments, runs and Test Step, builds,
+  the secrets and connections lists, the upgrades review and the OpenAPI file. A drift check also refuses a body it can't read (400
   `INVALID_DEPLOY_BODY`).
 - **Studio's MCP endpoint follows the protocol more closely.**
   - A refusal's `error.code` is now an integer. Studio's own code, such as `FORBIDDEN_PROJECT`, is in `error.data.code`.

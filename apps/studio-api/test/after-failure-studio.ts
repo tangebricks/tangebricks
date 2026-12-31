@@ -1,4 +1,5 @@
 import { afterEach, expect } from "vitest";
+import type { D1Like, D1Statement } from "@tangebricks/sdk";
 import { upsertProjectDeployEnvironments } from "../src/security/token-vault.ts";
 import { createStudioApiApp } from "../src/index.ts";
 import { createNodeStudioEnv } from "../../../scripts/lib/studio-node-env.ts";
@@ -13,6 +14,33 @@ export const TOKEN = "cfut_DeployAfterFailureTokenAAAAcccccccccccccccccccccc";
 export const ACCOUNT = "fedcba9876543210fedcba9876543210";
 export const PROJECT = "after-failure";
 export const WORKER = `px-${PROJECT}-preview`;
+
+/** The database, away for each statement or batch that `away` says yes to; it is asked once for each. */
+function sometimesAway(db: D1Like, away: () => boolean): D1Like {
+  const bare = new WeakMap<object, D1Statement>();
+  const answer = async <T>(ask: () => Promise<T>): Promise<T> => {
+    if (away()) throw new Error("D1 is away");
+    return ask();
+  };
+  const wrap = (statement: D1Statement): D1Statement => {
+    const wrapped: D1Statement = {
+      bind: (...values) => wrap(statement.bind(...values)),
+      first: <Row>() => answer(() => statement.first<Row>()),
+      run: () => answer(() => statement.run()),
+      all: <Row>() => answer(() => statement.all<Row>()),
+    };
+    bare.set(wrapped, statement);
+    return wrapped;
+  };
+  return new Proxy(db, {
+    get(target, key) {
+      if (key === "prepare") return (sql: string) => wrap(target.prepare(sql));
+      if (key === "batch") return (statements: D1Statement[]) => answer(() => target.batch(statements.map((s) => bare.get(s) ?? s)));
+      const value: unknown = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
 
 const open: Array<{ close(): void }> = [];
 afterEach(() => {
@@ -47,7 +75,8 @@ export async function studioWithApp() {
   open.push({ close: () => studio.close() });
   // Runs once, right before the next deploy or rollback takes the environment.
   let hook: (() => Promise<void>) | null = null;
-  const plain = studio.env.STUDIO_DB;
+  let away: () => boolean = () => false;
+  const plain = sometimesAway(studio.env.STUDIO_DB, () => away());
   const env = {
     ...studio.env,
     STUDIO_DB: new Proxy(plain, {
@@ -97,6 +126,15 @@ export async function studioWithApp() {
     control,
     db: studio.env.STUDIO_DB,
     env: studio.env,
+    /** Runs `what` with a database that is away for each statement or batch `when` says yes to. */
+    withDatabase: async <T>(when: () => boolean, what: () => Promise<T>): Promise<T> => {
+      away = when;
+      try {
+        return await what();
+      } finally {
+        away = () => false;
+      }
+    },
     beforeClaim: (run: () => Promise<void>) => void (hook = run),
     orgId,
     remove: () => call(`/api/projects/${PROJECT}`, { confirmProject: PROJECT }, "DELETE"),

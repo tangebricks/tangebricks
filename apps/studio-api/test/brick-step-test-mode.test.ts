@@ -28,7 +28,7 @@ let orgId = "";
 const WORKSPACE = "ws_brick_test";
 const SEND = "omnichannel-outbound.send_message";
 const MESSAGE = { recipient: "priya@example.com", subject: "Low balance", body: "Your balance is below 50 credits." };
-const CANARY = "sk_live_canary_brick_test_mode_5566";
+const CANARY = "sk_test_canary_brick_test_mode_5566";
 
 interface DryOut {
   sent: false;

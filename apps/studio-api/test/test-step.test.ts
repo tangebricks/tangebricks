@@ -19,7 +19,7 @@ const TEST_ENV: StudioApiEnv = {
   PX_VAULT_KEY: "studio-test-aes-gcm-256-vault-master-key-99887766",
 };
 
-const CANARY_VAULT_SECRET = "sk_live_canary_vault_test_step_991122";
+const CANARY_VAULT_SECRET = "sk_test_canary_vault_test_step_991122";
 
 describe("POST /api/projects/:projectId/workflows/:workflowId/nodes/:nodeId/test-step", () => {
   beforeEach(async () => {

@@ -13,7 +13,7 @@ import { orgStoppedSql, personSuspendedSql } from "./suspension-sql.ts";
 //     deleteProject, which refuses while a deploy is running) is refused. The reporter's deploy start later writes the
 //     same row (an upsert). A deploy that answers before it starts (a refusal, a failed build) gives its claim back:
 //     releaseUnstartedSandboxDeployClaim (middleware on the route) deletes the unstarted row when the handler returns.
-//  2. guardSandboxUpload checks, right before the Worker is uploaded, that the project is still the deploying org's. A
+//  2. guardSandboxUpload checks, before the first write and again right before the Worker is uploaded, that the project is still the deploying org's. A
 //     deploy that outlived the running window (SANDBOX_DEPLOY_RUNNING_MS) may meet a delete (and the slug may even be
 //     another org's by then); then nothing is uploaded and what the deploy made is destroyed.
 
@@ -179,7 +179,8 @@ class SuspendedDuringDeployError extends Error {
 }
 
 /**
- * Wraps the sandbox apply's step-start listener: right before the Worker upload step (`worker_bundle`), or a secret set without one (`worker_secrets`), the project
+ * Wraps the sandbox apply's step-start listener: before its first step, which is before its first write whatever it changes, and
+ * right before the Worker upload step (`worker_bundle`) or a secret set without one (`worker_secrets`), the project
  * must still be the deploying org's. If it is gone, or the slug now belongs to another org (deleted and created again
  * meanwhile), the apply stops (ProjectDeletedDuringDeployError, 404) before anything is uploaded. What this deploy made
  * is destroyed: its sandbox, unless the slug's new owner already holds that sandbox. Only a slug with no project at all
@@ -197,8 +198,11 @@ export function guardSandboxUpload(
   },
   listener: ProvisionerStepStartListener,
 ): ProvisionerStepStartListener {
+  let first = true;
   return async (step) => {
-    if (step.stepName === "worker_bundle" || step.stepName === "worker_secrets") {
+    const check = first || step.stepName === "worker_bundle" || step.stepName === "worker_secrets";
+    first = false;
+    if (check) {
       const db = input.env.STUDIO_DB;
       const row = await db
         .prepare(`SELECT org_id, (${orgStoppedSql("projects.org_id")} OR ${personSuspendedSql("?")}) AS suspended FROM projects WHERE project_id = ? LIMIT 1`)

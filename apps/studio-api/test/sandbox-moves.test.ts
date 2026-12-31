@@ -238,6 +238,20 @@ describe("which sandbox moves", () => {
     expect((await move(p, { shown: { buildHash: older.buildHash } })).status).toBe(200);
   });
 
+  it("an older one stays older after the moved one was deployed again and has ended", async () => {
+    const p = await startProject("move-older-ended");
+    const older = await run(p, { sandboxId: `a-${p.project}`.slice(0, 60) });
+    await p.edit({ type: "add_workflow", workflow: cronWorkflow("wf-newer", "0 6 * * *") });
+    const newer = `b-${p.project}`.slice(0, 60);
+    await run(p, { sandboxId: newer });
+    expect((await move(p)).status).toBe(200);
+    await run(p, { sandboxId: newer });
+    await studioDb.prepare("UPDATE studio_sandboxes SET status = 'expired', destroyed_at = ? WHERE sandbox_id = ?").bind(new Date().toISOString(), newer).run();
+    const again = await move(p);
+    expect([again.status, again.body.error?.code], JSON.stringify(again.body).slice(0, 300)).toEqual([409, "SANDBOX_OLDER_THAN_MOVED"]);
+    expect((await move(p, { shown: { buildHash: older.buildHash } })).status).toBe(200);
+  });
+
   it("an older one that was deployed again since the last move needs no such word", async () => {
     const p = await startProject("move-older-again");
     const sandboxId = `a-${p.project}`.slice(0, 60);

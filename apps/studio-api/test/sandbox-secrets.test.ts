@@ -88,6 +88,105 @@ describe("a live payment key", () => {
   });
 });
 
+describe("a live payment key saved for production only, while a sandbox is active", () => {
+  /** Where the value could come from for the sandbox or a run on its data: what both ask for, and what they are given. */
+  const reaches = async (p: Project, sandboxId: string) => {
+    const again = await deploy(p);
+    expect(again.status, JSON.stringify(again.body).slice(0, 300)).toBe(200);
+    const row = await studioDb.prepare("SELECT env_name FROM px_connections WHERE project_id = ? AND ref = 'sec_pay'").bind(p.project).first();
+    expect(row).toEqual({ env_name: "production" });
+    const vault = await studioDb.prepare("SELECT env_scope FROM studio_secret_vault WHERE project_id = ? AND ref = 'sec_pay'").bind(p.project).first();
+    if (vault) expect(vault).toEqual({ env_scope: "production" });
+    return JSON.stringify([heldBy(sandboxId), again.body]);
+  };
+  const saves = {
+    secrets: (envScope?: string, value = LIVE, more: object = {}) => ({ ref: "sec_pay", label: "Stripe key", appOrBrick: "stripe", value, ...(envScope ? { envScope } : {}), ...more }), // prettier-ignore
+    connections: (envScope?: string, value = LIVE, more: object = {}) => ({ ref: "sec_pay", app: "stripe", authType: "apiKey", value, ...(envScope ? { envScope } : {}), ...more }), // prettier-ignore
+  };
+
+  it.each(["secrets", "connections"] as const)("is saved through %s and stays out; no route then takes it anywhere else", async (route) => {
+    const p = await startProject("live-kept");
+    const { sandboxId } = (await deploy(p)).body;
+    const save = (body: object, to: string = route) => p.call(`/api/projects/${p.project}/${to}`, body);
+    const isRefused = (answer: Awaited<ReturnType<typeof save>>) =>
+      expect([answer.status, answer.body.error?.code]).toEqual([403, "SANDBOX_LIVE_PAYMENTS_BLOCKED"]);
+    for (const scope of [undefined, "all", "preview", "sandbox"]) isRefused(await save(saves[route](scope)));
+    for (const scope of ["production", " Production "]) expect((await save(saves[route](scope))).status).toBe(200);
+    expect(await reaches(p, sandboxId)).not.toContain(LIVE);
+    // Another scope, by either route, needs the value again and is refused with it; without it nothing changes.
+    for (const to of ["secrets", "connections"] as const) {
+      for (const scope of ["all", "preview", "sandbox"]) {
+        isRefused(await save(saves[to](scope), to));
+        expect((await save(saves[to](scope, undefined, { value: undefined, label: "Renamed" }), to)).status).toBe(422);
+      }
+    }
+    expect(await reaches(p, sandboxId)).not.toContain(LIVE);
+    // A new name and a new value keep the scope when they name none.
+    const next = `${LIVE}9`;
+    for (const to of ["secrets", "connections"] as const) expect((await save(saves[to](undefined, next, { label: "Renamed" }), to)).status).toBe(200);
+    expect((await p.call(`/api/projects/${p.project}/connections/sec_pay/reauthorize`, { value: LIVE })).status).toBe(200);
+    expect(await reaches(p, sandboxId)).not.toContain(LIVE);
+    // A test key may go anywhere, and then the ref takes no live one without its scope.
+    expect((await save(saves[route]("all", TESTING))).status).toBe(200);
+    isRefused(await save(saves[route](undefined)));
+  });
+});
+
+/** What happens to a project while its sandbox deploy runs: right after the deploy has read the sandbox. */
+const whileDeploying = (then: () => Promise<unknown>) => {
+  const platform = getStudioSandboxPlatform();
+  const getWorker = platform.getWorker.bind(platform);
+  vi.spyOn(platform, "getWorker").mockImplementationOnce((async (...args: Parameters<typeof getWorker>) => {
+    const found = getWorker(...args);
+    await then();
+    return found;
+  }) as never);
+  return platform;
+};
+const suspend = (p: Project) =>
+  studioDb
+    .prepare("INSERT INTO studio_suspensions (kind, id, reason, suspended_at, suspended_by) VALUES ('organization', ?, 'test', ?, 'operator')")
+    .bind(p.orgId, new Date().toISOString())
+    .run();
+const WF_TWO = { type: "add_workflow", workflow: { id: "wf-two", name: "Two", nodes: [{ id: "n1", type: "core.webhook", label: "Start", data: { method: "post" } }], edges: [] } }; // prettier-ignore
+
+describe("a sandbox deploy that changes only workflows", () => {
+  it("writes nothing for an organization suspended while it ran", async () => {
+    const p = await startProject("graphs-suspended");
+    const first = (await deploy(p)).body;
+    await p.edit(WF_TWO);
+    const platform = whileDeploying(() => suspend(p));
+    const put = vi.spyOn(platform, "putStoredGraph");
+    const refused = await deploy(p);
+    expect([refused.status, refused.body.error?.code]).toEqual([403, "DEPLOY_SUSPENDED"]);
+    expect(put).not.toHaveBeenCalled();
+    expect(platform.getWorker("px-sandboxes", first.sandboxId)!.graphHash).toBe(first.graphHash);
+    await studioDb.prepare("DELETE FROM studio_suspensions WHERE id = ?").bind(p.orgId).run();
+    const done = await deploy(p);
+    expect(done.body.deployment?.action, JSON.stringify(done.body).slice(0, 300)).toBe("hot_apply_graphs");
+    expect(put).toHaveBeenCalled();
+  });
+
+  it("writes nothing for a project deleted while it ran", async () => {
+    const p = await startProject("graphs-deleted");
+    await deploy(p);
+    await p.edit(WF_TWO);
+    const platform = whileDeploying(() => studioDb.prepare("DELETE FROM projects WHERE project_id = ?").bind(p.project).run());
+    const put = vi.spyOn(platform, "putStoredGraph");
+    const refused = await deploy(p);
+    expect([refused.status, refused.body.error?.code]).toEqual([404, "PROJECT_NOT_FOUND"]);
+    expect(put).not.toHaveBeenCalled();
+  });
+});
+
+it("a first sandbox deploy makes no database for an organization suspended while it ran", async () => {
+  const p = await startProject("first-suspended");
+  const platform = whileDeploying(() => suspend(p));
+  const made = vi.spyOn(platform, "ensureDatabase");
+  expect((await deploy(p)).body.error?.code).toBe("DEPLOY_SUSPENDED");
+  expect(made).not.toHaveBeenCalled();
+});
+
 describe("a secret that is new or changed, when the build is the same", () => {
   it("is in the sandbox after the next deploy, and a deploy without one changes nothing", async () => {
     const p = await startProject("secret-later");

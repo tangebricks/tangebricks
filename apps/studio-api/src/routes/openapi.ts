@@ -4,6 +4,7 @@ import { assemble, generateOpenApiSpec } from "@tangebricks/assembler";
 import type { Catalog } from "@tangebricks/assembler";
 import { catalogForState, PROJECT_SLUG_PATTERN, toAssemblerBlueprint } from "@tangebricks/blueprint";
 import { getBlueprintStub } from "../blueprint-stub.ts";
+import { readHeadState } from "../head-state.ts";
 import { authorizeProjectAccess, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
@@ -67,8 +68,7 @@ export function createOpenApiRoutes({ catalog }: OpenApiRoutesOptions) {
       const revData = (await revRes.json()) as { state?: ProjectStatePayload["state"] };
       targetState = revData.state;
     } else {
-      const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-      const current = (await stateRes.json()) as ProjectStatePayload;
+      const current = await readHeadState(stub, project);
       targetState = current.state;
     }
 

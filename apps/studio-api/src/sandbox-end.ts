@@ -107,10 +107,13 @@ export async function withSandboxHeld(
 export async function olderThanLastMove(db: D1Like, project: string, sandbox: { sandboxId: string; createdAt: string }): Promise<boolean> {
   const row = await db
     .prepare(
-      `SELECT 1 AS hit FROM studio_sandboxes
-       WHERE project_id = ?1 AND sandbox_id <> ?2 AND status = 'promoted' AND destroyed_at >= COALESCE(
-         (SELECT MAX(started_at) FROM sandbox_deploys WHERE project_id = ?1 AND sandbox_id = ?2 AND status = 'succeeded'), ?3)
-       LIMIT 1`,
+      `WITH last AS (SELECT COALESCE(
+         (SELECT MAX(started_at) FROM sandbox_deploys WHERE project_id = ?1 AND sandbox_id = ?2 AND status = 'succeeded'), ?3) AS deployed)
+       SELECT 1 AS hit FROM last WHERE
+         EXISTS (SELECT 1 FROM studio_sandboxes WHERE project_id = ?1 AND sandbox_id <> ?2 AND status = 'promoted' AND destroyed_at >= last.deployed)
+         -- The moved sandbox may have been deployed again since, and its row then says nothing of the move. The log does.
+         OR EXISTS (SELECT 1 FROM studio_audit_logs WHERE project_id = ?1 AND target_ref <> ?2 AND action = 'sandbox.promote_to_byoc'
+                    AND status = 'succeeded' AND created_at >= last.deployed)`,
     )
     .bind(project, sandbox.sandboxId, sandbox.createdAt)
     .first();

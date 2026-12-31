@@ -13,9 +13,10 @@ import { authorizeProjectAccess, refuseNonPlatformOperator, recordStudioAuditLog
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import { projectDataStoreNotConfigured, resolveProjectDataStore, resolveRunDataDb } from "../project-data-store.ts";
 import type { ProjectDataSchemas } from "../project-data-store.ts";
-import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
-import { openVaultValue } from "../root-keys.ts";
-import { runPlace, secretServes, secretsLeftOutOfRun } from "../secret-scope.ts";
+import type { StudioApiEnv } from "../blueprint-do.ts";
+import { liveKeyInRequest, liveKeyInRun } from "../live-payment-check.ts";
+import { secretsForRun } from "../run-secrets.ts";
+import { readHeadState, readRevision } from "../head-state.ts";
 import { changedSinceListed, connectionStepsOf, invalidConnectionSteps, stepsInGraph, storedConnectionsFor } from "../run-connections.ts";
 import { stepsForRun } from "../step-connections.ts";
 import { recordStudioOnboardingEvent } from "../security/token-vault.ts";
@@ -111,8 +112,7 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
     }
 
     const stub = getBlueprintStub(c.env, project);
-    const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-    const projectState = (await stateRes.json()) as ProjectStatePayload;
+    const projectState = await readHeadState(stub, project);
 
     let workflow = (projectState.state?.workflows ?? []).find((wf) => wf.id === workflowId);
 
@@ -161,26 +161,9 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
     const changed = changedSinceListed(rawBody, workflow);
     if (changed) return held.check().then(() => changed);
 
-    // Unseal project secrets for runtime execution while tracking all secret values for telemetry redaction
-    const vaultRows = await db
-      .prepare("SELECT ref, ciphertext_b64, iv_b64, env_scope FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'")
-      .bind(project)
-      .all<{ ref: string; ciphertext_b64: string; iv_b64: string; env_scope: string }>();
-
-    const unsealedByRef = new Map<string, string>();
-    const secretValues = new Set<string>();
-
-    for (const row of vaultRows.results ?? []) {
-      try {
-        const plaintext = await openVaultValue(c.env, row.ciphertext_b64, row.iv_b64);
-        if (secretServes(row.env_scope, runPlace(targetEnv), { promoted: true })) unsealedByRef.set(row.ref, plaintext); // story 14.27
-        if (plaintext.trim().length >= 3) {
-          secretValues.add(plaintext);
-        }
-      } catch {
-        // Ignore unseal failures for unrelated keys
-      }
-    }
+    // The secrets this run is given, and every saved value, which its telemetry redacts
+    const saved = await secretsForRun(c.env, db, project, targetEnv);
+    const secretValues = saved.values;
 
     if (Array.isArray(rawBody.secretValues)) {
       for (const sv of rawBody.secretValues) {
@@ -191,6 +174,8 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
     }
 
     const stored = await storedConnectionsFor(c.env, held, targetEnv, secretValues); // story 14.29
+    const live = liveKeyInRequest(targetEnv, rawBody) ?? saved.live ?? stored.live;
+    if (live) return held.check().then(() => liveKeyInRun(live));
 
     // Story 17: brick executors write the app's tables; never into STUDIO_DB. Story 11.25: a test run always writes to the
     // project's own test store (created on the first one), never to the preview sandbox; a real run to the preview's.
@@ -226,16 +211,7 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
         }
       }
     }
-    for (const [ref, plaintext] of unsealedByRef.entries()) {
-      runEnv[ref] = plaintext;
-    }
-    Object.assign(runEnv, secretsLeftOutOfRun(vaultRows.results ?? [], projectState.state?.secretRefs ?? [], targetEnv));
-    for (const binding of projectState.state?.secretRefs ?? []) {
-      const val = unsealedByRef.get(binding.ref);
-      if (val !== undefined) {
-        runEnv[binding.secretName] = val;
-      }
-    }
+    Object.assign(runEnv, saved.bindings(projectState.state?.secretRefs ?? []));
     // Story 1.17: the project's own bindings (derived secrets only, never the root), applied last.
     Object.assign(runEnv, stored.bindings, signing.bindings);
     const rules = await runDataRules(db, project, targetEnv);
@@ -586,17 +562,11 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
       );
     }
 
-    const currentStateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-    const currentStatePayload = (await currentStateRes.json()) as ProjectStatePayload;
+    const currentStatePayload = await readHeadState(stub, project);
     const currentRevision = currentStatePayload.revision;
 
-    let historicalStatePayload: ProjectStatePayload = currentStatePayload;
-    if (run.revision !== currentRevision) {
-      const histRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}&revision=${run.revision}`, { method: "GET" });
-      if (histRes.ok) {
-        historicalStatePayload = (await histRes.json()) as ProjectStatePayload;
-      }
-    }
+    const historicalStatePayload =
+      run.revision !== currentRevision ? ((await readRevision(stub, project, run.revision)) ?? currentStatePayload) : currentStatePayload;
 
     const historicalWorkflow =
       (historicalStatePayload.state?.workflows ?? []).find((w) => w.id === run!.workflowId) ??
@@ -753,16 +723,12 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
     }
 
     const useCurrentDraftRev = rawBody.useCurrentDraftRev !== false;
-    const currentStateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-    const currentStatePayload = (await currentStateRes.json()) as ProjectStatePayload;
+    const currentStatePayload = await readHeadState(stub, project);
 
-    let targetStatePayload: ProjectStatePayload = currentStatePayload;
-    if (!useCurrentDraftRev && sourceRun.revision !== currentStatePayload.revision) {
-      const histRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}&revision=${sourceRun.revision}`, { method: "GET" });
-      if (histRes.ok) {
-        targetStatePayload = (await histRes.json()) as ProjectStatePayload;
-      }
-    }
+    const targetStatePayload =
+      !useCurrentDraftRev && sourceRun.revision !== currentStatePayload.revision
+        ? ((await readRevision(stub, project, sourceRun.revision)) ?? currentStatePayload)
+        : currentStatePayload;
 
     const workflow =
       (targetStatePayload.state?.workflows ?? []).find((w) => w.id === sourceRun!.workflowId) ??
@@ -784,29 +750,15 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
     if (changed) return held.check().then(() => changed);
 
     const targetEnv = typeof rawBody.env === "string" && (rawBody.env === "preview" || rawBody.env === "production") ? rawBody.env : "preview";
-    const vaultRows = await db
-      .prepare("SELECT ref, ciphertext_b64, iv_b64, env_scope FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'")
-      .bind(project)
-      .all<{ ref: string; ciphertext_b64: string; iv_b64: string; env_scope: string }>();
-
-    const unsealedByRef = new Map<string, string>();
-    const secretValues = new Set<string>();
-
-    for (const row of vaultRows.results ?? []) {
-      try {
-        const plaintext = await openVaultValue(c.env, row.ciphertext_b64, row.iv_b64);
-        if (secretServes(row.env_scope, runPlace(targetEnv), { promoted: true })) unsealedByRef.set(row.ref, plaintext); // story 14.27
-        if (plaintext.trim().length >= 3) {
-          secretValues.add(plaintext);
-        }
-      } catch {
-        // Ignore unseal failures
-      }
-    }
+    // The secrets this run is given, and every saved value, which its telemetry redacts
+    const saved = await secretsForRun(c.env, db, project, targetEnv);
+    const secretValues = saved.values;
 
     const connectionSteps = connectionStepsOf(rawBody);
     if (!connectionSteps) return invalidConnectionSteps();
     const stored = await storedConnectionsFor(c.env, held, targetEnv, secretValues);
+    const live = saved.live ?? stored.live; // a rerun takes no key from its request
+    if (live) return held.check().then(() => liveKeyInRun(live));
     // Story 17: brick executors write the app's tables; never into STUDIO_DB.
     const rerunDataDb = await resolveRunDataDb(c.env, db, held, targetEnv, dataSchemas);
     if (!rerunDataDb) {
@@ -815,16 +767,7 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
     const runEnv: Record<string, unknown> = {
       DB: rerunDataDb.d1,
     };
-    for (const [ref, plaintext] of unsealedByRef.entries()) {
-      runEnv[ref] = plaintext;
-    }
-    Object.assign(runEnv, secretsLeftOutOfRun(vaultRows.results ?? [], targetStatePayload.state?.secretRefs ?? [], targetEnv));
-    for (const binding of targetStatePayload.state?.secretRefs ?? []) {
-      const val = unsealedByRef.get(binding.ref);
-      if (val !== undefined) {
-        runEnv[binding.secretName] = val;
-      }
-    }
+    Object.assign(runEnv, saved.bindings(targetStatePayload.state?.secretRefs ?? []));
     // Without Studio's root secret nothing can be signed: 503, as the other signing routes answer.
     const signing = await projectSecrets(c.env, project, held);
     if (!signing) return signingSecretNotConfigured();

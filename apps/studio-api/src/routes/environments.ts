@@ -11,7 +11,7 @@ import { accountAsSeen, seesPrivateDetails } from "../audit-details.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import { lastDeployOf } from "../deploy/environment-claim.ts";
-import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
+import type { StudioApiEnv } from "../blueprint-do.ts";
 import type { DeployContext } from "../deploy/context.ts";
 import { accountPlanProbeCache } from "../deploy/account-plan-cache.ts";
 import { readHeadState } from "../head-state.ts";
@@ -343,8 +343,7 @@ export function createEnvironmentRoutes(deployContext: DeployContext) {
     const deployed = await deployedLockOf(db, project, envRecord?.buildHash ?? null);
     if (deployed.state === "unreadable") return c.json({ error: deployedLockUnreadable(envName, deployed.why) }, 422);
     const lock = deployed.lock;
-    const stateRes = await getBlueprintStub(c.env, project).fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-    const state = stateRes.ok ? ((await stateRes.json()) as Partial<ProjectStatePayload>).state : undefined;
+    const { state } = await readHeadState(getBlueprintStub(c.env, project), project);
     // Story 6.3: the review of the next deploy of a new revision: the blueprint's bricks at this catalog's versions,
     // against the gate's baseline (the deployed lock, plus the highest version this environment ran of a re-added brick).
     const blueprintBricks = state?.bricks ?? [];

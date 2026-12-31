@@ -8,11 +8,12 @@ import { z } from "zod";
 import { ofWorkflow, isValidSecretRefHandle, PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import { ensureConnectionsTable } from "@tangebricks/runtime";
 import { getBlueprintStub } from "../blueprint-stub.ts";
+import { readHeadState } from "../head-state.ts";
 import { resolveConnectionRequests } from "../connection-requests.ts";
 import { livePaymentRefusal } from "../live-payment-check.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
-import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
+import type { StudioApiEnv } from "../blueprint-do.ts";
 import { SecretScopeSchema } from "../secret-scope.ts";
 import {
   auditOfWrite,
@@ -85,8 +86,7 @@ export function createSecretRoutes() {
     await ensureStudioD1Schema(db);
 
     const stub = getBlueprintStub(c.env, project);
-    const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-    const current = (await stateRes.json()) as ProjectStatePayload;
+    const current = await readHeadState(stub, project);
     const usedByMap = secretUsesOf(current.state);
 
     const envDb = db;
@@ -609,8 +609,7 @@ export function createSecretRoutes() {
     let unbound: BlueprintWriteAnswer = {};
     if (c.req.query("unbind") === "true") {
       const refusal = { code: "SECRET_NOT_UNBOUND", message: `"${ref}" could not be unbound from what uses it, so it was not deleted.` };
-      const stateRes = await getBlueprintStub(c.env, project).fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-      const current = stateRes.ok ? ((await stateRes.json()) as ProjectStatePayload) : null;
+      const current = await readHeadState(getBlueprintStub(c.env, project), project).catch(() => null);
       if (!current) return c.json({ error: refusal }, 502);
       const uses = (current.state?.secretRefs ?? []).filter((sr) => sr.ref === ref);
       if (uses.length > 0) {

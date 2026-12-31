@@ -8,6 +8,7 @@ import { collectSecretStringsFromValue } from "@tangebricks/telemetry";
 import type { OAuthClientLookup } from "@tangebricks/runtime";
 import type { StudioApiEnv } from "./blueprint-do.ts";
 import type { HeldProject } from "./held-project.ts";
+import { FOR_PRODUCTION_ONLY, livePaymentKeyIn, textsIn } from "./live-payment-check.ts";
 import { fillKeyAddresses } from "./key-addresses.ts";
 import { projectOAuthClients } from "./oauth-clients.ts";
 
@@ -161,27 +162,34 @@ export function addCredentialValues(credentials: Record<string, unknown>, into: 
 /**
  * Makes the project's stored connections ready for one run: adds every stored value to `secretValues`, and answers the host
  * bindings a run opens them with (put these on last, so no secret of the same name replaces one) and the runtime's options.
- * The run reads them from the project's own database (HeldProject), as this does.
+ * The run reads them from the project's own database (HeldProject), as this does. `live`: why the run can't start, when a
+ * connection it could use has a live payment key and it is no production run.
  */
 export async function storedConnectionsFor(
   env: StudioApiEnv,
   held: HeldProject,
   targetEnv: string,
   secretValues: Set<string>,
-): Promise<{ bindings: Record<string, unknown>; options: { separateProduction: true; savedAddresses: true; oauthClients: OAuthClientLookup } }> {
+): Promise<{
+  bindings: Record<string, unknown>;
+  options: { separateProduction: true; savedAddresses: true; oauthClients: OAuthClientLookup };
+  live: string | null;
+}> {
   const { db, project } = held;
   const connKey = connectionKeyOf(env);
   await ensureConnectionsTable(db);
   await correctProductionConnections(db, project);
   const rows = await db
-    .prepare("SELECT rowid AS id, ref, app, saved_for, ciphertext_b64, iv_b64 FROM px_connections WHERE project_id = ?")
+    .prepare("SELECT rowid AS id, ref, app, label, env_name, saved_for, ciphertext_b64, iv_b64 FROM px_connections WHERE project_id = ?")
     .bind(project)
-    .all<{ id: number; ref: string; app: string; saved_for: string | null; ciphertext_b64: string; iv_b64: string }>();
+    .all<{ id: number; ref: string; app: string; label: string; env_name: string; saved_for: string | null; ciphertext_b64: string; iv_b64: string }>();
   await fillKeyAddresses(env, db, project, rows.results ?? []);
+  let live: string | null = null;
   for (const row of rows.results ?? []) {
     try {
       const credentials = await openConnectionForRun(env, db, row);
       addCredentialValues(credentials as Record<string, unknown>, secretValues);
+      if (targetEnv !== "production" && row.env_name !== "production") live ??= livePaymentKeyIn(`${row.ref}:${row.app}:${row.label}`, textsIn(credentials));
     } catch {
       // A value that can't be opened can't be used by the run either.
     }
@@ -193,5 +201,6 @@ export async function storedConnectionsFor(
       ...(env.__OAUTH_FETCHER ? { __OAUTH_FETCHER: env.__OAUTH_FETCHER } : {}),
     },
     options: { separateProduction: true, savedAddresses: true, oauthClients: projectOAuthClients(env, held) },
+    live: live && `${live} ${FOR_PRODUCTION_ONLY}`,
   };
 }
