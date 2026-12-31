@@ -12,6 +12,7 @@
 //   node --env-file=<env> scripts/live-studio-deploy.ts --state-dir <folder> --blueprint reference-ai-saas --upgrade-check  story 6.1: the upgrade drill (below)
 //   node --env-file=<env> scripts/live-studio-deploy.ts --state-dir <folder> --blueprint reference-ai-saas --rollback-check  story 6.4: the rollback drill (below)
 //   node --env-file=<env> scripts/live-studio-deploy.ts --state-dir <folder> --blueprint safe-deploys                         deploys, moves, rollbacks and keys with rows (lib/safe-deploys)
+//   node --env-file=<env> scripts/live-studio-deploy.ts --state-dir <folder> --blueprint timed-jobs [--resume]                real cron runs of deployed apps, in two commands (lib/timed-jobs-drill-run.ts)
 //   node --env-file=<env> scripts/live-studio-deploy.ts --state-dir <folder> --blueprint reference-ai-saas --eject-check     story 6.6: the eject drill (below)
 //   node --env-file=<env> scripts/live-studio-deploy.ts --state-dir <folder> --blueprint reference-ai-saas --auth-profile-check  story 6.17 (below)
 //   (SIGINT or SIGTERM during any run tears down what the ledger lists before the process exits.)
@@ -126,8 +127,8 @@
 // refuses to run if the account already holds px-tangebricks-test-* resources its ledger does not list. Every write Studio or
 // this script sends passes a guard that refuses any name without this run's own prefix, and every create is written to the
 // ledger before it is sent. At the end (and on failure) it tears down exactly what the ledger lists, and checks nothing is left.
-import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -141,7 +142,6 @@ import {
   createClient,
   createRedactor,
   fileStore,
-  findSecrets,
   findUnledgered,
   CloudflareApiError,
   isCloudflareError,
@@ -167,14 +167,15 @@ import {
   teardownAndVerify,
 } from "./lib/live-studio.ts";
 import type { CallLine, StudioCall, TeardownRecord } from "./lib/live-studio.ts";
-import { recordLiveIntegrity } from "./lib/live-evidence.ts";
-import { redactWorkersDevSubdomains, redactWorkersDevText } from "./lib/redact-subdomain.ts";
+import { writeLiveEvidence } from "./lib/write-live-evidence.ts";
+import { redactWorkersDevText } from "./lib/redact-subdomain.ts";
 import { secondAgentViaMcp } from "./lib/mcp-second-agent.ts";
 import { createCookieClient } from "./lib/cookie-client.ts";
 import { interruptibleRun } from "./lib/interruptible-run.ts";
 import { mayRestore } from "./lib/restore-guard.ts";
 import { createAppFetch } from "./lib/safe-deploys/app-fetch.ts";
 import { createD1Usage } from "./lib/safe-deploys/d1-usage.ts";
+import { runTimedJobsCommand } from "./lib/timed-jobs-drill-run.ts";
 import { SAFE_DEPLOYS_CALLS_FILE, SAFE_DEPLOYS_RESULT_FILE, runSafeDeploys } from "./lib/safe-deploys/run.ts";
 import { auditCliCheck } from "./lib/app-audit-check.ts";
 import { prepareUpgradeReleases, releaseBundleSources, releaseBundler, rollbackDrillMigration } from "./lib/upgrade-drill.ts";
@@ -1421,49 +1422,22 @@ export async function runLiveStudioDeploy(deps: LiveStudioDeployDeps): Promise<L
 
   // ---- 8. evidence (after the teardown, so it records what was left): checked for secrets in memory, then the integrity record
   result.finishedAt = new Date().toISOString();
-  // The account's workers.dev subdomain never reaches the evidence: both files are redacted before any hash is taken.
-  const callsText = `${JSON.stringify(redactWorkersDevSubdomains({ commandStartedAt, project, calls }), null, 2)}\n`;
-  // The calls file is covered by the integrity record through its hash in the result file (only *-result.json are recorded).
-  const resultText = `${JSON.stringify({ ...redactWorkersDevSubdomains(result), ...(variant !== "invoice-flow" ? { blueprint: variant } : {}), ...(upgradeDrill ? { upgradeCheck: true } : {}), ...(rollbackDrill ? { rollbackCheck: true } : {}), ...(ejectDrill ? { ejectCheck: true } : {}), ...(importDrill ? { integrationImportCheck: true } : {}), callsFile, callsSha256: createHash("sha256").update(callsText).digest("hex") }, null, 2)}\n`;
-  for (const [name, text] of [
-    [resultFile, resultText],
-    [callsFile, callsText],
-  ] as const) {
-    const hits = findSecrets(text, secrets);
-    if (hits.length > 0) throw new LiveProofRefusal(`refusing to write ${name}: it contains ${hits.join(" and ")}`);
-  }
-  const dir = join(deps.root, "evidence", "deployed");
-  const attempts = join(dir, "attempts");
-  mkdirSync(attempts, { recursive: true });
-  const stampOf = (iso: string) => iso.replace(/[:.]/g, "-");
-  if (result.completed) {
-    // A pass becomes the canonical result; the previous canonical pair moves to attempts/ under its own run's time.
-    const previous = join(dir, resultFile);
-    if (existsSync(previous)) {
-      let previousStart = commandStartedAt;
-      try {
-        previousStart = String((JSON.parse(readFileSync(previous, "utf8")) as { commandStartedAt?: string }).commandStartedAt ?? commandStartedAt);
-      } catch {
-        // unreadable: filed under this run's time
-      }
-      for (const name of [resultFile, callsFile])
-        if (existsSync(join(dir, name))) renameSync(join(dir, name), join(attempts, `${stampOf(previousStart)}-${name}`));
-    }
-    writeFileSync(join(dir, resultFile), resultText);
-    writeFileSync(join(dir, callsFile), callsText);
-  } else {
-    // A failure never replaces a passing canonical result: it is kept as an attempt only.
-    writeFileSync(join(attempts, `${stampOf(commandStartedAt)}-${resultFile}`), resultText);
-    writeFileSync(join(attempts, `${stampOf(commandStartedAt)}-${callsFile}`), callsText);
-  }
-  const integrity = recordLiveIntegrity(deps.root);
-  if (!integrity.ok) {
-    result.completed = false;
-    say(`evidence:record-live refused: ${integrity.errors.join("; ")}`);
-  } else
-    say(
-      `8. evidence written to evidence/deployed/${result.completed ? resultFile : `attempts/${stampOf(commandStartedAt)}-${resultFile}`} and recorded in integrity.json`,
-    );
+  writeLiveEvidence({
+    result,
+    extra: {
+      ...(variant !== "invoice-flow" ? { blueprint: variant } : {}),
+      ...(upgradeDrill ? { upgradeCheck: true } : {}),
+      ...(rollbackDrill ? { rollbackCheck: true } : {}),
+      ...(ejectDrill ? { ejectCheck: true } : {}),
+      ...(importDrill ? { integrationImportCheck: true } : {}),
+    },
+    calls,
+    resultFile,
+    callsFile,
+    secrets,
+    root: deps.root,
+    say,
+  });
   return result;
 }
 
@@ -3327,8 +3301,14 @@ async function main(argv: string[]): Promise<number> {
   }
   const rootSecret = process.env.PX_TELEMETRY_SECRET?.trim() ?? "";
   const blueprintArg = arg("--blueprint") ?? "invoice-flow";
-  if (blueprintArg !== "invoice-flow" && blueprintArg !== "core-auth" && blueprintArg !== "reference-ai-saas" && blueprintArg !== "safe-deploys") {
-    console.error(`--blueprint ${blueprintArg}: must be invoice-flow, core-auth, reference-ai-saas or safe-deploys`);
+  if (
+    blueprintArg !== "invoice-flow" &&
+    blueprintArg !== "core-auth" &&
+    blueprintArg !== "reference-ai-saas" &&
+    blueprintArg !== "safe-deploys" &&
+    blueprintArg !== "timed-jobs"
+  ) {
+    console.error(`--blueprint ${blueprintArg}: must be invoice-flow, core-auth, reference-ai-saas, safe-deploys or timed-jobs`);
     return 2;
   }
   // Story 3.5: the charged Workers AI step is opt-in, and only for the reference app.
@@ -3436,6 +3416,22 @@ async function main(argv: string[]): Promise<number> {
     }
     for (const r of foreignResources) console.log(`left alone (listed in --foreign-ledger): ${r.kind} ${r.name}`);
   }
+  if (blueprintArg === "timed-jobs")
+    return runTimedJobsCommand({
+      stateDir,
+      resume: argv.includes("--resume"),
+      credentials,
+      rootSecret,
+      cloudflareFetch: realFetch,
+      workerFetch: appFetch,
+      bundle: nodeBundler,
+      kits: await nodeKits(),
+      ledgerStore,
+      foreignResources,
+      randomHex: (n) => randomBytes(n).toString("hex"),
+      root: resolve(arg("--evidence-root") ?? repoRoot),
+      onSignals: (teardown) => installSignalTeardown(process, teardown, (code) => process.exit(code)),
+    });
   // Story 6.1: the drill's releases A and B, cut in a temporary clone of the committed HEAD (never in this repository).
   let releases: UpgradeReleases | undefined;
   if (upgradeCheck || rollbackCheck) {

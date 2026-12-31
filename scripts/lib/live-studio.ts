@@ -510,8 +510,8 @@ export function openGuardedStudio(params: {
      * Story 6.1: `catalog` is the brick catalog Studio serves (default: the shipped one); `on(catalog)` is the same Studio
      * state served by a Studio on another catalog, as after a Studio release (the upgrade drill's releases A, B and C).
      */
-    boot(options: { catalog?: Catalog; integrationImport?: SpecFetchDeps } = {}) {
-      const studio = createNodeStudioEnv({ rootSecret: params.rootSecret });
+    boot(options: { catalog?: Catalog; integrationImport?: SpecFetchDeps; files?: Omit<Parameters<typeof createNodeStudioEnv>[0], "rootSecret"> } = {}) {
+      const studio = createNodeStudioEnv({ rootSecret: params.rootSecret, ...options.files });
       const appOn = (catalog?: Catalog) =>
         createStudioApiApp({
           ...(catalog ? { catalog } : {}),

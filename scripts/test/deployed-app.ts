@@ -19,7 +19,12 @@ const LIKE_A_WORKER = `const Request = new Proxy(globalThis.Request, {
 });
 `;
 
-type App = { default: { fetch(request: Request, env: unknown, ctx: unknown): Promise<Response> } };
+type App = {
+  default: {
+    fetch(request: Request, env: unknown, ctx: unknown): Promise<Response>;
+    scheduled?(controller: unknown, env: unknown, ctx: unknown): Promise<unknown>;
+  };
+};
 interface Api {
   token: string;
   accountId: string;
@@ -77,23 +82,38 @@ export function deployedApp(fake: FakeCloudflare, api: Api) {
     }
     return app;
   };
+  /** The version of a Worker that is live, with its env; null when there is no such Worker. */
+  const running = async (script: string) => {
+    const code = fake.codeOf(script);
+    const version = fake.deployedVersionSecrets(script).at(-1);
+    if (!code || !version) return null;
+    const plain = ((fake.metadataOf(script)?.bindings ?? []) as Array<{ name: string; type: string; text?: string }>).filter((b) => b.type === "plain_text");
+    const database = fake.state().databases.find((d) => d.name === `${script}-db`)!;
+    const later: Array<Promise<unknown>> = [];
+    const env = {
+      ...Object.fromEntries(plain.map((b) => [b.name, b.text])),
+      ...fake.versionSecretEnv(script, version.versionId),
+      DB: binding(fake, api, database.uuid),
+    };
+    return { app: await load(code), env, later };
+  };
   return {
+    /** One firing of a Worker's Cron Trigger: "none" when it has no handler for it. */
+    async cron(script: string, at: number): Promise<"ok" | "exception" | "none"> {
+      const { app, env } = (await running(script))!;
+      if (!app.default.scheduled) return "none";
+      const controller = { scheduledTime: at, cron: "* * * * *", noRetry() {} };
+      return app.default.scheduled(controller, env, { waitUntil() {} }).then(
+        () => "ok" as const,
+        () => "exception" as const,
+      );
+    },
     async fetch(request: Request): Promise<Response> {
-      const script = new URL(request.url).hostname.split(".")[0]!;
-      const code = fake.codeOf(script);
-      const version = fake.deployedVersionSecrets(script).at(-1);
-      if (!code || !version) return new Response("error code: 1042", { status: 404 });
-      const plain = ((fake.metadataOf(script)?.bindings ?? []) as Array<{ name: string; type: string; text?: string }>).filter((b) => b.type === "plain_text");
-      const database = fake.state().databases.find((d) => d.name === `${script}-db`)!;
-      const later: Array<Promise<unknown>> = [];
-      const env = {
-        ...Object.fromEntries(plain.map((b) => [b.name, b.text])),
-        ...fake.versionSecretEnv(script, version.versionId),
-        DB: binding(fake, api, database.uuid),
-      };
+      const found = await running(new URL(request.url).hostname.split(".")[0]!);
+      if (!found) return new Response("error code: 1042", { status: 404 });
+      const { app, env, later } = found;
       const headers = new Headers(request.headers);
       headers.set("cf-connecting-ip", "192.0.2.1");
-      const app = await load(code);
       const response = await app.default.fetch(new Request(request, { headers }), env, {
         waitUntil: (work: Promise<unknown>) => void later.push(work),
         passThroughOnException() {},
