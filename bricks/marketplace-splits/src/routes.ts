@@ -89,10 +89,13 @@ export function createMarketplaceSplitsRoutes(): Hono<SplitsEnv> {
     return c.json({ contract }, 201);
   });
 
-  // GET /marketplace/contracts/:vendorId
+  // GET /marketplace/contracts/:vendorId. Story 14.47: the three reads check their permission before any lookup, so a refusal
+  // is the same whether the vendor exists or not.
   app.get("/marketplace/contracts/:vendorId", async (c) => {
     const ctx = c.get("ctx");
     if (!ctx) return noContext(c);
+    const denied = await requirePermission(c, MARKETPLACE_PERMISSIONS, "contracts.read");
+    if (denied) return denied;
     const vendorId = c.req.param("vendorId");
     const service = serviceOf(c);
     if (!(await service.vendorExists(ctx.workspaceId, vendorId))) return vendorNotFound(c);
@@ -119,6 +122,8 @@ export function createMarketplaceSplitsRoutes(): Hono<SplitsEnv> {
   app.get("/marketplace/balances/:vendorId", async (c) => {
     const ctx = c.get("ctx");
     if (!ctx) return noContext(c);
+    const denied = await requirePermission(c, MARKETPLACE_PERMISSIONS, "balances.read");
+    if (denied) return denied;
     const vendorId = c.req.param("vendorId");
     const currency = CurrencySchema.safeParse(c.req.query("currency") || "usd");
     if (!currency.success) return fail(c, 400, "VALIDATION_ERROR", "currency must be three letters");
@@ -150,6 +155,8 @@ export function createMarketplaceSplitsRoutes(): Hono<SplitsEnv> {
   app.get("/marketplace/payouts", async (c) => {
     const ctx = c.get("ctx");
     if (!ctx) return noContext(c);
+    const denied = await requirePermission(c, MARKETPLACE_PERMISSIONS, "payouts.read");
+    if (denied) return denied;
     const payouts = await serviceOf(c).listPayouts(ctx.workspaceId, c.req.query("vendorId") || undefined);
     return c.json({ payouts }, 200);
   });

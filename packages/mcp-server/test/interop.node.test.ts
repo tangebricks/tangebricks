@@ -126,7 +126,7 @@ describe("the official MCP client against this server", () => {
     expect(built.isError, text(built)).toBeFalsy();
     expect(JSON.parse(text(built))).toMatchObject({
       project: "interop",
-      files: 18, // story 14.8: multi-workspace's 0003
+      files: 19, // story 14.47: credit-wallet's 0006; story 14.8: multi-workspace's 0003
       bricks: ["multi-workspace", "credit-wallet", "dynamic-entities"],
       entities: ["invoices"],
     });

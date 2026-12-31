@@ -1,5 +1,36 @@
 # Changelog
 
+## 3.0.0 — who can read the whole credit history is a permission (story 14.47)
+
+### Breaking
+
+- Who can read the whole credit history is now a permission, `credit-wallet/ledger.read`; owners and admins have it. A
+  member gets their own entries from `GET /wallet/history`: the ones whose `userId` is theirs. A page that
+  shows everybody's spending to members now shows them their own.
+  - To keep it for members: with rbac-policy, give their custom role the resource `credit-wallet/ledger` with the action
+    `read`. Without rbac-policy, make the people who need it admins, or read the ledger in a route of your own.
+  - An API key follows its own role: a `member` key reads its own entries, an `admin` key reads all. A custom role does not
+    count for a key. A connected AI client is not the person who connected it.
+  - Entries no person made (`userId` is `system`, `transfer` or `import`) are read with the permission only.
+- Spending and starting a top-up now look at the caller's role. The roles that pass by default are `owner`, `admin` and
+  `member`, so every member does both as before. An app that mounts the brick itself and sets another role gets 403: set one
+  of these three, or a permission resolver that allows it.
+- A caller who may not transfer credits or set a price still gets 403: the code is now
+  `FORBIDDEN_PERMISSION` with the `permission`, before it was `FORBIDDEN_ROLE` with `role` and `requiredRole`.
+
+### Added
+
+- The permissions `credits.spend` (`POST /wallet/deduct` and `/wallet/charge`) and `topups.create`
+  (`POST /payments/create-order`) for every member, and `credits.transfer` and `costs.manage`, which owners and
+  admins have. An API key still never transfers credits.
+- `GET /wallet/history` says which list it is: `scope` is `workspace` or `own`.
+- Migration 0006: an index. No data changes.
+
+### Not changed
+
+- Every member sees the balance (`GET /wallet`) and the prices (`GET /wallet/costs`).
+- Amounts, idempotency keys, limits and payment checks.
+
 ## 2.1.2 — the balance read retries a temporary D1 error (story 4.29)
 
 ### Changed

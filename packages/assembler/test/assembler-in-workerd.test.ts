@@ -14,7 +14,7 @@ describe("the assembler in workerd", () => {
     expect(result.order).toEqual(["multi-workspace", "credit-wallet"]);
     // 11 since story 0.21 (credit-wallet's rate limits bring the px_rate_limits migration); 12 since story 2.3
     // (credit-wallet's order currency migration).
-    expect(Object.keys(result.files)).toHaveLength(16); // story 2.5: credit-wallet's 0004; story 2.8: multi-workspace's 0002; story 6.9: credit-wallet's 0005; story 14.8: multi-workspace's 0003
+    expect(Object.keys(result.files)).toHaveLength(17); // story 2.5: credit-wallet's 0004; story 14.47: its 0006; story 2.8: multi-workspace's 0002; story 6.9: credit-wallet's 0005; story 14.8: multi-workspace's 0003
     expect(result.files["src/index.ts"]).toContain("creditsPerUnit: 10");
   });
 

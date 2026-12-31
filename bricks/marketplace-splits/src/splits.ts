@@ -360,14 +360,14 @@ export class MarketplaceSplitsService {
   }
 
   /**
-   * Lists past payout records.
+   * Lists past payout records: the workspace's, or one vendor's when a vendor id is given (a blank one has none).
    */
   async listPayouts(workspaceId: string, vendorId?: string): Promise<PayoutRecord[]> {
     const vendor = vendorId?.trim();
     const { results } = await scoped(this.db, workspaceId)
       .raw(
-        `SELECT ${PAYOUT_COLUMNS} FROM split_payouts WHERE workspace_id = ? AND ${vendor ? "vendor_id = ?" : "1 = 1"} ORDER BY created_at DESC LIMIT 50`,
-        vendor ? [workspaceId, vendor] : [workspaceId],
+        `SELECT ${PAYOUT_COLUMNS} FROM split_payouts WHERE workspace_id = ? AND ${vendor === undefined ? "1 = 1" : "vendor_id = ?"} ORDER BY created_at DESC LIMIT 50`,
+        vendor === undefined ? [workspaceId] : [workspaceId, vendor],
       )
       .all<PayoutRecord>();
     return results;

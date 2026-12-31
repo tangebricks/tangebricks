@@ -46,8 +46,8 @@ describe("hasPaid (story 6.9)", () => {
     await wallet.openWallet(WS_B, 0);
   });
 
-  test("the manifest lists migration 0005 last", () => {
-    expect(manifest.migrations.at(-1)).toBe("migrations/0005_paid_credits.sql");
+  test("the manifest lists migration 0005, then 0006 (story 14.47) last", () => {
+    expect(manifest.migrations.slice(-2)).toEqual(["migrations/0005_paid_credits.sql", "migrations/0006_ledger_by_user.sql"]);
   });
 
   test("a new workspace, and one with no wallet, has not paid", async () => {

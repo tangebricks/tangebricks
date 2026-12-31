@@ -57,13 +57,22 @@ describe("Privacy & GDPR coverage enforcement in assembler (UC9.2)", () => {
     expect(source).toContain("export async function exportTenant");
     expect(source).toContain("export async function eraseTenant");
   });
+
+  test("the token of an invite is in no export, and the export says so (story 14.47)", () => {
+    const result = assemble({ project: "test-invites", bricks: ["multi-workspace", "credit-wallet"] }, catalog);
+    if (!result.ok) throw new Error(result.errors.join("; "));
+    const source = result.files["src/privacy.generated.ts"]!;
+    const list = /const PRIVACY_EXPORT_OMITTED: [^=]+= (\[[\s\S]*?\n\]);/.exec(source);
+    expect(JSON.parse(list?.[1] ?? "[]")).toEqual([{ table: "mw_invites", column: "token", reason: "The invite itself, only for the person it was sent to" }]);
+  });
 });
 
 describe("exportOmit: columns a privacy export leaves out (story 14.17)", () => {
   const REASON = "What the call cost the app's owner, not data about you";
   const rule = { subject: "user", userColumn: "user_id", erase: "delete", export: true };
-  const emit = (exportOmit: unknown) => {
+  const emit = (exportOmit: unknown, exportInvites = true) => {
     const copy = structuredClone(catalog) as Catalog;
+    copy.bricks["multi-workspace"]!.manifest.privacy!.tables.mw_invites!.export = exportInvites;
     Object.assign(copy.bricks["llm-gateway"]!.manifest.privacy!.tables.ai_generation_logs!, { exportOmit });
     return assemble({ project: "omit", bricks: ["multi-workspace", "credit-wallet", "llm-gateway"] }, copy);
   };
@@ -97,8 +106,9 @@ describe("exportOmit: columns a privacy export leaves out (story 14.17)", () => 
   });
 
   test("an app without such a column gets the export it had", () => {
-    const with_ = emit([{ column: "cost_micro", reason: REASON }]);
-    const without = emit(undefined);
+    // Story 14.47: exported invites always leave their token out, so this app does not export them.
+    const with_ = emit([{ column: "cost_micro", reason: REASON }], false);
+    const without = emit(undefined, false);
     if (!with_.ok || !without.ok) throw new Error("expected both to assemble");
     expect(with_.files["src/privacy.generated.ts"]).toContain("$omitted_columns");
     expect(without.files["src/privacy.generated.ts"]).not.toMatch(/omitted/i);
