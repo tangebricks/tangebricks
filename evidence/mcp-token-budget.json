@@ -3,7 +3,7 @@
   "story": "story-ci-token-budget-enforcement",
   "tokenizer": "gpt-tokenizer 4.1.0, o200k_base",
   "ok": true,
-  "toolsListTokens": 1718,
+  "toolsListTokens": 1734,
   "perToolDefTokens": {
     "search_bricks": 145,
     "get_brick": 57,
@@ -12,7 +12,7 @@
     "get_blueprint_summary": 64,
     "get_blueprint_slice": 101,
     "validate_blueprint": 62,
-    "apply_ops": 180,
+    "apply_ops": 196,
     "request_connection": 86,
     "list_connections": 56,
     "test_workflow": 120,
@@ -70,17 +70,17 @@
   "sessionA": {
     "calls": 4,
     "maxCalls": 5,
-    "tokens": 3492,
-    "emittedTokens": 72095,
-    "ratioPct": 4.8,
+    "tokens": 3508,
+    "emittedTokens": 72101,
+    "ratioPct": 4.9,
     "maxRatioPct": 15,
     "passed": true
   },
   "sessionB": {
     "calls": 7,
-    "toolDefTokens": 1718,
+    "toolDefTokens": 1734,
     "ioTokens": 6266,
-    "totalTokens": 7984,
+    "totalTokens": 8000,
     "maxTotalTokens": 8000,
     "passed": true,
     "byCall": [
@@ -130,8 +130,8 @@
   },
   "violations": [],
   "provenance": {
-    "generatedAt": "2026-12-31T10:08:11.141Z",
-    "gitSha": "f5091700b341dcdbd5000dc5b794d984ae7a8427",
+    "generatedAt": "2026-12-31T10:54:15.552Z",
+    "gitSha": "7c3c045d4fddeccc962c272223a39e541f158d7b",
     "gitDirty": false,
     "generator": "scripts/mcp-budget.ts",
     "inputKind": "measured"
