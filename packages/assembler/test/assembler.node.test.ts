@@ -610,12 +610,13 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 4.29: audit-trail 1.3.2 (D1 read retries, a version bump) changes the same two again.
       // Story 14.8: multi-workspace 2.2.0 (its migration 0003, which moves the later ones up by one) changes this and the entry.
       // Story 14.46: multi-workspace 3.0.0 (a version bump only, no migration) changes both again.
+      // Story 14.54: cron-alarms 2.0.0, and the scheduled handler is the SDK's runAppSchedules.
       // Story 15.8: minor versions for the sub-path exports (version bumps only) change both again.
-      "project.json": "c5512b44ba37b8d66c8278fa3bc5dc6522c29b51b3c4ae72c56572f2503839a2",
+      "project.json": "2425db7db46ad7a4e88ddccab36f0af2ee4d90fd3a303861fb811f35ae433e56",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 6.5: the scheduled handler's env types DB as D1Like (it was unknown), with its type-only import.
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "0b359f90ad311a351b949fa952ab73e286e384c26029baa0a989df376b9b69eb",
+      "src/index.ts": "4dbbb3a4ad4bf96736ac491babbd901b1d640758f47ccf0b51e326c8a4d68e1d",
       "src/privacy.generated.ts": "d6a5c5ca60cf0d99689e9b432206ac2e776aaee32d2028593a515f151000a866",
       "wrangler.jsonc": "edfde60865bf4b0ebeb37ec86f0139ab5a7387e404e68579d299348abf065fa5",
     });
@@ -762,8 +763,9 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
     const entry = out.files["src/index.ts"]!;
     expect(entry).toContain('import { handleSweepA, handleSweepB } from "@x/sched-brick";');
     expect(entry).toContain('import { consumeAlpha, consumeBeta } from "@x/queue-brick";');
-    expect(entry).toContain("FROM px_schedules WHERE active = 1 AND datetime(next_run_at) <= datetime(?)");
-    expect(entry).toContain("AND next_run_at = ?");
+    // Story 14.54: the dispatcher itself is the SDK's runAppSchedules (its claims are tested there).
+    expect(entry).toContain("await runAppSchedules({");
+    expect(entry).toContain('{ brickId: "sched-brick", id: "sweep-a", run: (input) => handleSweepA(input) },');
     expect(entry).toContain('case "alpha-jobs":');
     expect(entry).toContain('case "beta-jobs":');
     expect(entry).toContain("fetch: app.fetch,");

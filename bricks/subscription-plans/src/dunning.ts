@@ -85,15 +85,17 @@ export async function runDunningSweep(context: DunningContext): Promise<DunningR
   for (const row of due) {
     if (statements() >= STATEMENTS_PER_RUN) break; // still due: the next run takes it
     result.scanned += 1;
+    // Behind the others before the work starts: D1 may refuse every query after some point of it (50 a run on the Free plan),
+    // also the one below, and a workspace with that many members would hold up the rest for good.
+    await db
+      .prepare("UPDATE sub_provider_links SET dunning_next_at = ? WHERE provider_subscription_id = ? AND workspace_id = ? AND dunning_next_at <= ?")
+      .bind(new Date(nowMs + RETRY_MS).toISOString(), row.provider_subscription_id, row.workspace_id, new Date(nowMs).toISOString())
+      .run();
     try {
       await handleLink(context, row.workspace_id, row.provider_subscription_id, nowMs, result, statements);
     } catch (error) {
-      // Left due, but behind the others, so one broken row cannot hold up the rest.
+      // Tried again later (above), so one broken row cannot hold up the rest.
       console.error(JSON.stringify({ brick: "subscription-plans", event: "dunning_error", message: error instanceof Error ? error.message : String(error) }));
-      await db
-        .prepare("UPDATE sub_provider_links SET dunning_next_at = ? WHERE provider_subscription_id = ? AND workspace_id = ? AND dunning_next_at <= ?")
-        .bind(new Date(nowMs + RETRY_MS).toISOString(), row.provider_subscription_id, row.workspace_id, new Date(nowMs).toISOString())
-        .run();
     }
   }
   return result;
@@ -155,7 +157,7 @@ async function handleLink(
   if (step && !(await unappliedPayment(db, workspaceId, nowMs, subscriptionId))) {
     const outcome = await sendStep(context, link, step, sub.plan?.name ?? link.plan_id, link.access_ends_at, nowMs, result, statements);
     if (outcome === "again") nextAt = Math.min(nextAt ?? Number.POSITIVE_INFINITY, nowMs + RETRY_MS);
-    if (outcome === "stopped") return; // still due: the next run goes on where this one stopped
+    if (outcome === "stopped") nextAt = nowMs; // still due: the next run goes on where this one stopped
   }
   await db
     .prepare("UPDATE sub_provider_links SET dunning_next_at = ? WHERE provider_subscription_id = ? AND workspace_id = ? AND revision = ?")

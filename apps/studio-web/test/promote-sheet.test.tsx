@@ -3,6 +3,7 @@
 // promote answer reported; a viewer can't move the sandbox, and a failure is shown in the sheet with nothing claimed.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TIMED_JOBS_COPY } from "../src/copy/timed-jobs.ts";
 import { PROMOTE_COPY } from "../src/copy/promote.ts";
 import { PromoteSheet } from "../src/shell/promote-sheet.tsx";
 import { useStudioStore } from "../src/store.ts";
@@ -47,6 +48,32 @@ describe("the promote sheet (story 13.1)", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("story 14.54: asks about the timed jobs the answer names and moves on with everything typed before", async () => {
+    const timedJobs = [{ id: "app/run-retention", does: "Deletes the app's own old run data." }];
+    const refused = { ok: false, error: { code: "TIMED_JOBS_CONFIRMATION_REQUIRED", message: "m", timedJobs } };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify(refused), { status: 422 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(answer({ oldSandboxDestroyed: true })), { status: 200 }));
+    renderSheet();
+    fireEvent.change(screen.getByTestId("promote-token-input"), { target: { value: "cf-token" } });
+    fireEvent.change(screen.getByTestId("promote-account-id-input"), { target: { value: "acct" } });
+    fireEvent.click(screen.getByTestId("promote-submit-button"));
+
+    const step = await screen.findByRole("group", { name: TIMED_JOBS_COPY.titles.move });
+    await waitFor(() => expect(document.activeElement).toBe(step));
+    expect(step.textContent).toContain(timedJobs[0]!.does);
+    expect(screen.getByTestId("promote-sheet").getAttribute("data-state")).toBe("ready");
+    fireEvent.click(screen.getByTestId("promote-submit-button"));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId("timed-jobs-confirm-checkbox"));
+    fireEvent.click(screen.getByTestId("promote-submit-button"));
+    await waitFor(() => expect(screen.getByTestId("promote-sheet").getAttribute("data-state")).toBe("moved"));
+    const [first, second] = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
+    expect(second).toEqual({ ...first, confirmTimedJobs: ["app/run-retention"] });
+    expect(second).toMatchObject({ token: "cf-token", accountId: "acct" });
   });
 
   it("sends the account, clears the token, and keeps only the reported result in the sheet", async () => {

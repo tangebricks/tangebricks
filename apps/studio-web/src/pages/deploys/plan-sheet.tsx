@@ -12,12 +12,14 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { DeployPlanError, downloadProjectOpenApiSpec, getProjectOpenApiUrl } from "../../api.ts";
 import type { DeployExecutionResponse } from "../../api.ts";
+import { TimedJobsConfirm, refusedTimedJobs, useTimedJobs } from "../../components/TimedJobsConfirm.tsx";
 import { UpgradeAcknowledgement, majorUpgradesOf, mergeAcknowledgements } from "../../components/UpgradeAcknowledgement.tsx";
 import type { MajorUpgrade } from "../../components/UpgradeAcknowledgement.tsx";
 import { UpgradeReview } from "../../components/UpgradeReview.tsx";
 import { PLAN_SHEET_COPY, environmentName, DONE_NOT_RECORDED } from "../../copy/deploys.ts";
 import { describeError, describeFailedStep, errorCodeOf, errorCopy } from "../../copy/errors.ts";
 import { readinessCopy, subjectOfIssue } from "../../copy/readiness.ts";
+import { TIMED_JOBS_COPY } from "../../copy/timed-jobs.ts";
 import { useCloudflareTokens, useRecheckCloudflareToken } from "../../data/cloudflare-tokens.ts";
 import { deployPlanKey, useDeployEnvironment, useDeployInFlight, useDeployPlan, useLatestDeploy } from "../../data/deploy-plan.ts";
 import type { DeployRequest, PlanEnvironment } from "../../data/deploy-plan.ts";
@@ -61,6 +63,9 @@ import type { PlanCheck } from "./plan-face.ts";
 // both. The no-op and hot-apply notes, Production promoting Preview's cached build, and the OpenAPI download. The sheet
 // opens at its Upgrades when asked (the environment chip). A sheet opened while a deploy runs follows it only when it
 // deploys the build this plan shows; another build's deploy is named and Deploy waits.
+
+/** Refusals that the sheet turns into a question with a box, not a failure. */
+const ASKS_HERE = new Set(["DESTRUCTIVE_MIGRATION_CONFIRMATION_REQUIRED", "TIMED_JOBS_CONFIRMATION_REQUIRED"]);
 
 /** What a finished deploy says, with a line more when not all of it was recorded. */
 const noted = (sentence: string, done: { notRecorded?: true }) => (done.notRecorded ? `${sentence} ${DONE_NOT_RECORDED}` : sentence);
@@ -266,15 +271,19 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
   useEffect(() => {
     if (!adopted || seededFor.current === adopted.submittedAt) return;
     seededFor.current = adopted.submittedAt;
+    timedJobs.seed(adopted.variables?.confirmTimedJobs);
     if (adoptedConfirm && adoptedConfirm.length > 0) setConfirmedFor(confirmKey(adoptedConfirm, adopted.variables?.shown?.migrations));
   }, [adopted?.submittedAt, adoptedConfirm]);
+
+  // Story 14.54: the timed jobs that would start, from the plan or from the refusal that brought them.
+  const timedJobs = useTimedJobs(data?.timedJobs, refusedTimedJobs(refusal));
 
   const checks = data ? planChecks(data, project, projectState) : [];
   const parts = data ? planParts(data) : null;
   const token = data ? tokenLine(planTokenRef(data), tokens.data ?? [], now) : null;
   const deploying = deploy.isPending || (inFlight && otherRunning === null);
   const deployed = result?.ok ? result : null;
-  const failed = ownError !== null || (refusal !== null && majorsFrom !== "deploy" && refusal.code !== "DESTRUCTIVE_MIGRATION_CONFIRMATION_REQUIRED");
+  const failed = ownError !== null || (refusal !== null && majorsFrom !== "deploy" && !ASKS_HERE.has(refusal.code));
 
   // After an acknowledgement settles, focus goes to what is there now: the panel's heading while a brick is still
   // refused, else the acknowledged line (or Cancel).
@@ -332,7 +341,7 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
                       ? PLAN_SHEET_COPY.blockedReason
                       : destructive && !destructiveConfirmed
                         ? PLAN_SHEET_COPY.destructive.reason
-                        : null);
+                        : timedJobs.reason);
   const readyLine = data ? PLAN_SHEET_COPY.readyReason(env, data.revision ?? null) : "";
 
   const revoked = token?.tokenRef && tokens.data?.some((t) => t.tokenRef === token.tokenRef && t.status === "revoked");
@@ -461,11 +470,18 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
 
   const send = () => {
     if (!deployGate.allowed || reason !== null || deploying || otherRunning) return;
-    start({ buildHash: shownBuild, revision: data?.revision ?? null, shown: data?.shown, acknowledgeUpgrades: acknowledged, ...destructivePart });
+    start({
+      buildHash: shownBuild,
+      revision: data?.revision ?? null,
+      shown: data?.shown,
+      acknowledgeUpgrades: acknowledged,
+      ...destructivePart,
+      ...timedJobs.part,
+    });
   };
 
   // A refused deploy that deletes data is sent again only once that data is confirmed here.
-  const ackBlocked = majorsFrom === "deploy" && destructive !== null && !destructiveConfirmed ? PLAN_SHEET_COPY.destructive.reason : null;
+  const ackBlocked = majorsFrom !== "deploy" ? null : destructive !== null && !destructiveConfirmed ? PLAN_SHEET_COPY.destructive.reason : timedJobs.reason;
 
   const acknowledge = () => {
     const next = mergeAcknowledgements(acknowledged, ackChecked);
@@ -476,7 +492,7 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
     // confirm as the box shows it now (the server checks both again).
     if (majorsFrom === "deploy" && refusedRequest) {
       if (deployGate.allowed && !deploying && !otherRunning && ackBlocked === null)
-        start({ ...refusedRequest, confirmedMigrationNames: [], acknowledgeUpgrades: next, ...destructivePart });
+        start({ ...refusedRequest, confirmedMigrationNames: [], confirmTimedJobs: [], acknowledgeUpgrades: next, ...destructivePart, ...timedJobs.part });
       return;
     }
     // A refused plan (or a major the plan's review names) is planned again with them.
@@ -760,6 +776,15 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
             </SheetSection>
             {upgradesSection}
             {destructiveSection}
+            {deployed ? null : (
+              <TimedJobsConfirm
+                question={timedJobs}
+                title={TIMED_JOBS_COPY.titles.deploy}
+                where={env}
+                cronTriggers={data?.cronTriggers.nextCrons.length ?? 0}
+                {...(deploying ? { disabledReason: PLAN_SHEET_COPY.deployingReason } : {})}
+              />
+            )}
             <SheetSection title={PLAN_SHEET_COPY.changesTitle}>
               <BoundPlan
                 label={PLAN_SHEET_COPY.planLabel}

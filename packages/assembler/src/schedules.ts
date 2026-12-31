@@ -26,3 +26,28 @@ export function enabledSchedules<S extends { enabledWhen?: ScheduleSettingCondit
     (sched) => !sched.enabledWhen || settingConditionHolds(sched.enabledWhen, settings, manifest.settings ?? {}),
   );
 }
+
+/** Story 14.54: written after an app's `scheduled` handler. Without it (a build from before) the deployed Worker leaves the jobs off. */
+export const SKIPS_MISSED_SLOTS = "scheduled.skipsMissedSlots = true;";
+
+export interface EmittedJob {
+  brickId: string;
+  id: string;
+}
+
+/**
+ * The timed jobs a built app runs once it is deployed, read from its `src/index.ts`: what the build says, not what the
+ * blueprint or the catalog says by now. None for a build from before story 14.54, whose jobs a deploy leaves off.
+ */
+export function emittedJobs(entry: string | undefined): EmittedJob[] {
+  if (!entry?.includes(SKIPS_MISSED_SLOTS)) return [];
+  const jobs = [...entry.matchAll(/^ {6}\{ brickId: ("(?:[^"\\]|\\.)*"), id: ("(?:[^"\\]|\\.)*"), run: /gm)].map((m) => ({
+    brickId: JSON.parse(m[1]!) as string,
+    id: JSON.parse(m[2]!) as string,
+  }));
+  // A build that has the mark runs something, whatever its text looks like.
+  return jobs.length > 0 ? jobs : [{ brickId: "app", id: "timed-jobs" }];
+}
+
+/** Whether a build has jobs a deploy would leave off, because it is from before story 14.54. */
+export const hasSilentJobs = (entry: string): boolean => /^async function scheduled\(/m.test(entry) && !entry.includes(SKIPS_MISSED_SLOTS);

@@ -253,6 +253,10 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     fix: "Remove PX_WEBHOOK_ALLOW_UNSIGNED from this app's secrets, then deploy again.",
   },
   DESTRUCTIVE_MIGRATION_CONFIRMATION_REQUIRED: { sentence: "This deploy deletes data.", fix: "Read what will be lost and confirm it in the deploy plan." },
+  TIMED_JOBS_CONFIRMATION_REQUIRED: {
+    sentence: "This would start timed jobs of the app that have not run in this environment so far.",
+    fix: "Read what each one does and confirm the list, then deploy again.",
+  },
   MIGRATION_DESTRUCTIVE_BLOCKED: {
     sentence: "This deploy would delete data.",
     fix: "Confirm the data loss in the deploy plan, or undo the change that causes it.",

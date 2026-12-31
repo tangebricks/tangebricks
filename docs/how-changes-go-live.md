@@ -177,6 +177,9 @@ An API imported with `import_api` is always a proposal too. Nothing changes unti
   secret only a person has (an API key of another service) is added by the owner in Studio. An optional one never
   blocks.
 - A major brick upgrade is refused (`UPGRADE_MAJOR_REQUIRES_ACK`) until it is acknowledged, and the owner approves it.
+- When an app that is live already would run its timed jobs for the first time, the plan lists them with what each does. The
+  deploy needs their ids in `confirmTimedJobs` (`TIMED_JOBS_CONFIRMATION_REQUIRED`), and the approval shows the list. A promotion
+  and a rollback do the same.
 
 ### 4. Promote to production
 

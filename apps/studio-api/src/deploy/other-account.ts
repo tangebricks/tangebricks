@@ -54,7 +54,7 @@ export async function stateInAccount(p: OtherAccount): Promise<{ state: Persiste
   if (!isOfAnother(state, planned.target.accountId)) return { state: recorded };
 
   const live = await readDatabase(p);
-  const { tablesRead: _tables, ...rest } = state;
+  const { tablesRead: _tables, timedJobs: _jobs, ...rest } = state;
   const names: string[] = [];
   const texts: Record<string, string> = {};
   for (const { name, sha256 } of live?.appliedMigrations ?? []) {

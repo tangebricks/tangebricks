@@ -98,6 +98,8 @@ export interface DeployRequest {
   acknowledgeUpgrades?: readonly string[];
   /** The destructive migrations confirmed (every one the plan named), or none. */
   confirmedMigrationNames?: readonly string[];
+  /** The timed jobs that start, by id (every one the plan or the refusal named), or none. */
+  confirmTimedJobs?: readonly string[];
 }
 
 /**
@@ -131,6 +133,7 @@ export function useDeployEnvironment(projectId: string | null, envName: PlanEnvi
         ...(request.shown ? { shown: request.shown } : {}),
         ...(acks.length > 0 ? { acknowledgeUpgrades: [...acks] } : {}),
         ...(confirmed.length > 0 ? { confirmDestructive: true, confirmedMigrationNames: [...confirmed] } : {}),
+        ...(request.confirmTimedJobs?.length ? { confirmTimedJobs: [...request.confirmTimedJobs] } : {}),
       };
       try {
         return envName === "production"

@@ -19,6 +19,8 @@ export interface RollbackConfirmState {
   review: RollbackReviewPayload | null;
   /** Majors still refused, not yet acknowledged. */
   pendingMajors: number;
+  /** Why the timed jobs that would start hold the confirm (story 14.54). */
+  timedJobsReason?: string | null;
   restoreData: boolean;
   typed: string;
   envName: string;
@@ -42,7 +44,7 @@ export function rollbackBlockedReason(state: RollbackConfirmState): string | nul
   if (state.dryRunPending) return COPY.reasons.loading;
   if (state.review?.schema.rollbackAllowed === false) return COPY.reasons.refused;
   if (state.pendingMajors > 0) return COPY.reasons.majors;
-  if (state.restoreData && restoreOffered(state.review)) return typedNameReason(state.envName, state.typed) ?? null;
+  if (state.restoreData && restoreOffered(state.review)) return typedNameReason(state.envName, state.typed) ?? state.timedJobsReason ?? null;
   if (state.review?.schema.codeOnlyAllowed === false) return restoreOffered(state.review) ? COPY.reasons.codeOnlyRefused : COPY.reasons.noWayBack;
-  return null;
+  return state.timedJobsReason ?? null;
 }

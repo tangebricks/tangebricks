@@ -183,6 +183,8 @@ export {
   rateLimitIpKey,
   rateLimitStorageKey,
 } from "./rate-limit.ts";
+export { deleteOldRuns, RETENTION_SQL, runAppSchedules, SCHEDULE_CLOCK_ID, SCHEDULE_SLEEP_MS } from "./app-schedules.ts";
+export type { AppScheduleController, AppScheduleEnv, AppScheduleInput, AppScheduleJob, DueScheduleRow } from "./app-schedules.ts";
 export type { RateLimitKey, RateLimitOptions, RateLimitResult, RateLimitRule } from "./rate-limit.ts";
 export { SealedJsonError, hasSealingKey, sealJson, unsealJson } from "./sealed-json.ts";
 export type { SealOptions, SealedJsonErrorCode } from "./sealed-json.ts";

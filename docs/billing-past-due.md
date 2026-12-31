@@ -110,7 +110,8 @@ is linked to. Every other plan ends exactly when it did before. With 0, a custom
 of the period until the renewal's event arrives.
 
 **An event that arrives before its subscription is linked** is kept and applied when `linkProviderSubscription` links it.
-Events that nobody links are dropped after seven days, with a count in the log (`provider_events_expired`), and at most 5,000 are kept: past that the webhook answers 503, so
+Events that nobody links are dropped after seven days, with a count in the log (`provider_events_expired`). One whose customer
+has a checkout here that the provider has not answered about yet is kept until it has; and at most 5,000 are kept: past that the webhook answers 503, so
 the provider sends the event again.
 
 **A payment that is not applied.** The amount must be exactly the linked one, so a coupon, tax or a prorated invoice is

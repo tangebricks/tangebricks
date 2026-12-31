@@ -48,6 +48,9 @@ describe("Cron Validation & Next Run Calculation", () => {
   });
 });
 
+// The last slot of a five-minute schedule: due, and one the expression names (a slot it does not name is moved, not run).
+const lastSlot = () => new Date(Math.floor(Date.now() / 300_000) * 300_000).toISOString();
+
 describe("Cron Service & Distributed Alarms Engine", () => {
   it("creates schedule, advances next_run_at, and records execution history", async () => {
     // A test workflow binding injected explicitly (story 0.9: a missing binding is a failure, not a success).
@@ -73,7 +76,7 @@ describe("Cron Service & Distributed Alarms Engine", () => {
     expect(created.schedule.active).toBe(true);
 
     // Artificially set next_run_at to the past to test triggering
-    const pastTime = new Date(Date.now() - 60000).toISOString();
+    const pastTime = lastSlot();
     await db.prepare("UPDATE cron_schedules SET next_run_at = ? WHERE id = ?").bind(pastTime, created.schedule.id).run();
 
     // Trigger due schedules
@@ -98,7 +101,7 @@ describe("Cron Service & Distributed Alarms Engine", () => {
     const created = await service.createSchedule(WS_A, "*/5 * * * *", { targetWorkflowId: "wf_unbound", timezone: "UTC" });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
-    const pastTime = new Date(Date.now() - 60000).toISOString();
+    const pastTime = lastSlot();
     await db.prepare("UPDATE cron_schedules SET next_run_at = ? WHERE id = ?").bind(pastTime, created.schedule.id).run();
 
     const triggered = await service.triggerDueSchedules(new Date());
@@ -121,7 +124,7 @@ describe("Cron Service & Distributed Alarms Engine", () => {
     await service.toggleSchedule(WS_A, created.schedule.id, false);
 
     // Set next_run_at to the past
-    const pastTime = new Date(Date.now() - 60000).toISOString();
+    const pastTime = lastSlot();
     await db.prepare("UPDATE cron_schedules SET next_run_at = ? WHERE id = ?").bind(pastTime, created.schedule.id).run();
 
     // Trigger sweeps should ignore it
@@ -141,7 +144,7 @@ describe("Cron Service & Distributed Alarms Engine", () => {
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
-    const pastTime = new Date(Date.now() - 60000).toISOString();
+    const pastTime = lastSlot();
     await db.prepare("UPDATE cron_schedules SET next_run_at = ? WHERE id = ?").bind(pastTime, created.schedule.id).run();
 
     const triggered = await service.triggerDueSchedules(new Date());
@@ -160,7 +163,7 @@ describe("Cron Service & Distributed Alarms Engine", () => {
     const created = await service.createSchedule(WS_A, "*/5 * * * *", { targetUrl: "https://example.com/tick" });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
-    const pastTime = new Date(Date.now() - 60000).toISOString();
+    const pastTime = lastSlot();
     await db.prepare("UPDATE cron_schedules SET next_run_at = ? WHERE id = ?").bind(pastTime, created.schedule.id).run();
 
     const triggered = await service.triggerDueSchedules(new Date());
@@ -225,6 +228,20 @@ describe("Cron Route Handlers (/api/schedules/*)", () => {
     const json = (await res.json()) as { schedule: { id: string; cron_expression: string } };
     expect(json.schedule.cron_expression).toBe("*/15 * * * *");
     expect(json.schedule.id).toBeDefined();
+    expect(json).not.toHaveProperty("notice");
+
+    // Story 14.54: another time zone is kept, and the answer says that the schedule runs in UTC all the same.
+    const zoned = await app.fetch(
+      new Request("http://localhost/api/schedules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cronExpression: "0 9 * * *", targetUrl: "https://api.test.com/task", timezone: "Europe/Berlin" }),
+      }),
+      { DB: db },
+    );
+    const answer = (await zoned.json()) as { notice: string; schedule: { next_run_at: string } };
+    expect([zoned.status, answer.schedule.next_run_at.slice(11, 16)]).toEqual([201, "09:00"]);
+    expect(answer.notice).toContain("runs in UTC");
 
     // Toggle active via PATCH /api/schedules/:id
     const patchRes = await app.fetch(
@@ -331,10 +348,7 @@ describe("story 0.20 (B13): Workflow target allowlist (CRON_WORKFLOW_TARGETS)", 
     );
   const scheduleCount = async (): Promise<number> => (await db.prepare("SELECT count(*) AS cnt FROM cron_schedules").first<{ cnt: number }>())?.cnt ?? 0;
   const makeDue = async (id: string): Promise<void> => {
-    await db
-      .prepare("UPDATE cron_schedules SET next_run_at = ? WHERE id = ?")
-      .bind(new Date(Date.now() - 60000).toISOString(), id)
-      .run();
+    await db.prepare("UPDATE cron_schedules SET next_run_at = ? WHERE id = ?").bind(lastSlot(), id).run();
   };
 
   it("CREATE_ALLOWED / CREATE_NOT_LISTED: an allowlisted name is created; any other name is 400 WORKFLOW_TARGET_NOT_ALLOWED with no row", async () => {

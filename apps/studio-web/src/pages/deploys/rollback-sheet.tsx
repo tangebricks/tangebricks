@@ -3,9 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import type { EnvironmentDeploymentRecordPayload } from "../../api.ts";
 import { UpgradeAcknowledgement, majorUpgradesOf, mergeAcknowledgements } from "../../components/UpgradeAcknowledgement.tsx";
 import type { MajorUpgrade } from "../../components/UpgradeAcknowledgement.tsx";
+import { TimedJobsConfirm, refusedTimedJobs, useTimedJobs } from "../../components/TimedJobsConfirm.tsx";
 import { ROLLBACK_SHEET_COPY as COPY, environmentName, DONE_NOT_RECORDED } from "../../copy/deploys.ts";
 import { changedWithoutRecord, describeError, describeFailedStep, errorCodeOf, errorCopy } from "../../copy/errors.ts";
 import { describeRestoreWindow } from "../../copy/restore.ts";
+import { TIMED_JOBS_COPY } from "../../copy/timed-jobs.ts";
 import { useCan } from "../../data/permissions.ts";
 import { useLatestRollback, useRollbackDryRun, useRollbackEnvironment, useRollbackInFlight } from "../../data/rollback.ts";
 import type { RollbackEnvironment } from "../../data/rollback.ts";
@@ -96,8 +98,11 @@ export function RollbackSheet({ open, project, orgId, envName, target, current, 
   // Story 11.20: "Cached build reused" only when the rollback answer says so (the API works it out from the target's
   // stored build, rollback-build.ts); absent or false, the tag is not shown.
   const reusesBuild = answerOk?.reusedCachedBuild === true;
+  // Story 14.54: the timed jobs that would start, from the dry run or from the refusal that brought them.
+  const askedJobs = refusedTimedJobs(refusal?.error);
+  const timedJobs = useTimedJobs(answerOk?.timedJobs, askedJobs);
   const running = rollback.isPending || (inFlight && otherRunning === null);
-  const failed = ownError !== null || (refusal !== null && !majorsFromRollback);
+  const failed = ownError !== null || (refusal !== null && !majorsFromRollback && !askedJobs);
   // A refused dry run blocks the confirm, unless its refusal is the refused target the data review already explains.
   const dryRunFailed = dryRun.isError || (dryRefusal !== null && dryMajors.length === 0 && review?.schema.rollbackAllowed !== false);
 
@@ -128,6 +133,7 @@ export function RollbackSheet({ open, project, orgId, envName, target, current, 
     failed,
     review,
     pendingMajors: pendingMajors.length,
+    timedJobsReason: timedJobs.reason,
     restoreData,
     typed,
     envName,
@@ -146,6 +152,7 @@ export function RollbackSheet({ open, project, orgId, envName, target, current, 
       targetLabel: COPY.targetLabel(version, rev),
       ...(withData ? { restoreDataConfirmation: typed } : {}),
       acknowledgeUpgrades,
+      ...timedJobs.part,
       // Bound to the deploy the dry run showed as live (the server refuses it if another is live now).
       ...(answerOk ? { expectedCurrentDeploymentId: answerOk.rollbackFromDeploymentId } : {}),
     });
@@ -171,7 +178,7 @@ export function RollbackSheet({ open, project, orgId, envName, target, current, 
     if (majorsFromRollback && refusedRequest) {
       const sameChoice = (refusedRequest.restoreDataConfirmation !== undefined) === withData;
       if (sameChoice && gate.allowed && !running && !otherRunning) {
-        rollback.mutate({ ...refusedRequest, acknowledgeUpgrades: next });
+        rollback.mutate({ ...refusedRequest, acknowledgeUpgrades: next, confirmTimedJobs: [], ...timedJobs.part });
         return;
       }
       rollback.reset();
@@ -469,6 +476,14 @@ export function RollbackSheet({ open, project, orgId, envName, target, current, 
             </div>
           </SheetSection>
         ) : null}
+        {done ? null : (
+          <TimedJobsConfirm
+            question={timedJobs}
+            title={TIMED_JOBS_COPY.titles.rollback}
+            where={env}
+            {...(running ? { disabledReason: COPY.reasons.running } : {})}
+          />
+        )}
       </div>
     </Sheet>
   );

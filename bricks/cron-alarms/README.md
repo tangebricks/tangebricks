@@ -18,6 +18,15 @@ empty entries ignored.
 - The list is app configuration only; no route lets a workspace change it. Code embedding `CronService` directly may
   pass `allowedWorkflowTargets` in its options instead, which takes precedence over the env var.
 
+## When a schedule runs
+
+A cron expression has five fields: minute, hour, day of month, month, day of week (0 is Sunday). Each is `*`, a number, a range
+(`1-5`; `22-2` goes round) or a step (`*/15`). `0 9 * * 1-5` is 09:00 from Monday to Friday. When both day fields are set, a day that fits
+either of them counts, as in standard cron.
+
+**Times are in UTC.** `timezone` is stored with the schedule and does not change when it runs; the answer to `POST /schedules` says so when
+it is another zone. Until 2.0.0 only the minute was read.
+
 ## Concurrency & Execution Semantics (Story UC7.6)
 
 ### Atomic CAS Slot Claim
@@ -31,7 +40,7 @@ To prevent race conditions, concurrent double-firing, and overlapping executions
   ```
 - Only the invocation that receives a returned row proceeds with triggering the schedule.
 - All competing or overlapping concurrent dispatcher invocations receive zero rows and return immediately without creating duplicate history entries or triggering duplicate runs.
-- The assembled shell's top-level `scheduled()` handler applies the same `WHERE id = ? AND next_run_at = ? AND active = 1` claim on `px_schedules` to deduplicate before delegating to brick handlers.
+- The assembled shell's top-level `scheduled()` handler claims the due rows of `px_schedules` in one conditional `UPDATE` before it calls the brick, so an overlapping run gets none of them.
 
 ### Deterministic Target Invocation & Deduplication
 - **Workflows (`target_workflow_id`)**: Invokes the Workflow binding using a deterministic instance ID:
@@ -53,6 +62,9 @@ When a Worker is offline, redeploying, or delayed such that one or more schedule
 | `once` *(default)* | Fires a single execution for the current run, advancing `next_run_at` to the next upcoming interval in the future. |
 | `all` | Sequentially catches up each missed interval slot up to `max_catch_up` (default and maximum 10; a request above 10 gets 400, and an older row above 10 is clamped to 10 when it fires), recording individual execution history records for each slot. |
 | `skip` | Bypasses all overdue slots (0 target invocations), advances `next_run_at` to the upcoming future slot, and records a single history record with `status: "missed"`. |
+
+These policies are for an outage of up to a day. After a longer sleep (the app was switched off, or was deployed by a Studio whose apps did not
+run their jobs yet) every overdue schedule moves to its next slot, and nothing is called.
 
 ### Execution History & Outcome Status
 Execution status is dynamically computed from actual target outcomes and never hardcoded:

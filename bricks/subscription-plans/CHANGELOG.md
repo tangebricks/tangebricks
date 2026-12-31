@@ -40,6 +40,9 @@
   the time that had been given up came back. After a cancel at the period's end the new period still follows the running one.
 - **One order whose credits cannot be granted no longer holds up the others.** When the wallet failed with an error for one paid
   order, the credits still due on the other orders waited behind it. It is now tried again after an hour, and the others go on.
+- **A payment that waits for its checkout is kept (beta).** A signed payment for a subscription that no workspace is linked to is dropped after
+  seven days. It now stays while the customer has a checkout that the provider has not answered about yet, or once the subscription is
+  linked, so the plan still turns on when the answer comes late.
 - `POST /subscriptions/change` and `POST /subscriptions/cancel` have a rate limit of their own, 20 a minute for each workspace
   (buckets `plans-change` and `plans-cancel`, which `PX_RATE_LIMITS` can change). Over it the answer is 429 `RATE_LIMITED`.
 - `paidOncePlanId` on `POST /subscriptions/cancel` also names a plan paid once that runs underneath a linked subscription (beta).

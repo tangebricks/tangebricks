@@ -29,6 +29,13 @@ and each is a Worker with its own D1 database once deployed. Against the account
   100 Workers and 10 D1 databases per account, so five apps with both environments use every D1 database Free has.
 - **Cron Triggers.** Each env's Worker has the app's cron trigger, so `reference-ai-saas` uses two of the account's
   Cron Triggers. Free allows 5 per account, Paid 1,000.
+- **Timed jobs.** All of an app's timed jobs share one run a minute, and D1 on Free answers 50 queries in one run (1,000 on
+  Paid). A minute with nothing due takes about 8. The first run in an app with 50 workspaces on a free plan with credits, 10 unpaid
+  ones and 12 schedules would take about 500. On Free such runs fail part of the way, which Cloudflare shows as failed cron
+  runs, and the next minutes finish the rest. Nothing is granted or sent twice. In an app with rbac-policy, a workspace with more than about
+  30 members needs more queries for one dunning email than Free allows; its members get none, and the other workspaces go on.
+  A Worker on Free also makes at most 50 outgoing requests in one run, and a schedule with a web address takes up to three. When more
+  than about 15 are due in the same minute, the rest fail and are not repeated: give them different minutes, or use Paid.
 - **Workers AI.** Staging's AI calls are billed to the same account as production's, from the same 10,000 free Neurons a
   day.
 - **Restore points.** `npm run deploy` takes a D1 Time Travel bookmark before it migrates. Time Travel keeps 7 days on

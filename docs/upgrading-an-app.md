@@ -237,6 +237,7 @@ What your users may notice, and what to do. It applies to the bricks your app ha
 | The raw texts `metadata_json`, `billing_details_json` and an invoice's `line_items_json` are gone from the answers (checkout-gateway) | Read `metadata`, `billing_details` and `line_items` |
 | An `owner` invite in the list has `token: null` for an admin (multi-workspace) | Leave out the link when there is no token |
 | The workflow steps Create Entity Record and Send In-App Notification now write (dynamic-entities, in-app-notifications). In a deployed app they failed until now | Look at the workflows that have them before you deploy: their runs start to store records and to notify members. If your app runs workflows itself, wire `createEntityRecordExecutor({ entities })` |
+| A schedule with an hour, day, month or weekday runs only then, in UTC (cron-alarms). Until now only the minute counted | Look at such schedules. One that was meant to run every hour needs `0 * * * *` |
 
 If you wrote your own sign-in page, it has to handle `TWO_FACTOR_REQUIRED` before your users turn on two-factor sign-in. If
 your app calls GitHub's or Google's API for its users, set `providerTokens`. Both are in core-auth's notes, which the
@@ -249,6 +250,25 @@ first, as the notes of public-api-keys and rbac-policy say.
 
 These you do by hand, when you want them: the new MCP tools in `mcp-tools.json`, the new optional secrets, and
 [staging and production](#an-app-created-before-staging-and-production).
+
+### Timed jobs in an app that Studio deployed
+
+This is about apps that Studio or an agent deployed, not about apps made with `npm create`. Up to 0.6 the timed jobs of such an app
+never ran. From 0.7 on they do, once somebody confirmed the list that the next deploy shows. Before you say yes, look at
+what each does in an app that has been used for a while:
+
+| Job | On its first runs |
+| --- | --- |
+| Plan credits (subscription-plans) | Free plans that have credits get those of the current period, once. Paid orders whose credits never arrived get them, however old |
+| Dunning emails (subscription-plans) | Whoever manages billing gets at most one email for each unpaid plan, the one that is due now. Plans whose extra days are over end, without an email when that was more than three days ago |
+| Subscription starts (subscription-plans, beta) | Asks the payment provider about checkouts without a result. A completed one turns on the plan when its payment was received. Nobody is charged |
+| Schedules (cron-alarms) | Each waits for its next time. What was missed before the first run is not made up for, whatever the catch-up setting |
+| Clean-up of runs | Deletes runs that ended more than 14 days ago, or the days in `PX_RUN_RETENTION_DAYS` |
+
+To leave one off, turn it off in the brick's settings before you deploy (`dunningEmails`, `planCredits`), or pause the schedule. The
+confirmation is for all jobs in the list. A brick or setting that brings another timed job later is asked about when it comes.
+
+The same holds for an app you eject: with the 0.7 packages its jobs run from its first `wrangler deploy`, and nobody asks.
 
 ## An app created before staging and production
 
