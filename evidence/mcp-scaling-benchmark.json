@@ -1,6 +1,6 @@
 {
   "tokenizer": "gpt-tokenizer 4.1.0, o200k_base",
-  "timestamp": "2026-12-31T20:49:25.535Z",
+  "timestamp": "2026-12-31T22:17:52.789Z",
   "tenBrickSessionRatioPercent": 1.6,
   "tenBrickSession": {
     "tier": "Tier 3: 10-Brick App (10 Bricks, 2 Tables)",
@@ -80,7 +80,7 @@
       "bricksCount": 25,
       "entitiesCount": 4,
       "filesCount": 74,
-      "conversationTokens": 5290,
+      "conversationTokens": 5294,
       "firstPartySourceTokens": 516934,
       "generatedFilesOnlyTokens": 123960,
       "ratioPercent": 1,
@@ -92,7 +92,7 @@
       "bricksCount": 39,
       "entitiesCount": 4,
       "filesCount": 90,
-      "conversationTokens": 5948,
+      "conversationTokens": 5944,
       "firstPartySourceTokens": 638228,
       "generatedFilesOnlyTokens": 151987,
       "ratioPercent": 0.9,
@@ -101,8 +101,8 @@
     }
   ],
   "provenance": {
-    "generatedAt": "2026-12-31T20:49:21.373Z",
-    "gitSha": "2bdac71fc9d1190a2caf531c3347ea5fdba9c65a",
+    "generatedAt": "2026-12-31T22:17:48.763Z",
+    "gitSha": "6d64f19b78910e79184b4c36c79635895c7e0ceb",
     "gitDirty": false,
     "generator": "scripts/benchmark-mcp-scale.ts",
     "inputKind": "measured"
