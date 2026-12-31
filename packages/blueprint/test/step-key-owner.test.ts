@@ -49,6 +49,11 @@ const start = () =>
     { type: "add_workflow", workflow: workflow("wf_b", []) },
     bind("send", "sec_a"),
   ]).state;
+const applyExact = (state: BlueprintState, ops: readonly Op[]) => {
+  const applied = applyOps(state, ops, catalog);
+  if (!applied.ok) throw new Error(JSON.stringify(applied.errors));
+  return applied.state;
+};
 const keyIn = (state: BlueprintState, workflowId: string, id = "send") => {
   const step = state.workflows.find((w) => w.id === workflowId)!.nodes.find((s) => s.id === id)!;
   return stepKey(state, { ...step, workflowId } as never, catalog);
@@ -120,6 +125,25 @@ describe("a key bound without its workflow", () => {
     const changed = commit(start(), [bind("send", "sec_new")]);
     const later = commit(commit(changed.state, [addStep("wf_b", "send")]).state, [removeStep("wf_b", "send")]).state;
     expect(keyIn(commit(later, changed.inverseOps).state, "wf_a")).toBe("sec_a");
+  });
+
+  test("comes back as it was with an undo, and leaves the other step's key alone", () => {
+    const both = shared().state;
+    const unused = commit(both, [bind("send", "sec_new")]).state;
+    const removal = commit(unused, [removeStep("wf_b", "send")]);
+    expect(semanticHash(applyExact(removal.state, removal.inverseOps))).toBe(semanticHash(unused));
+    // The add is undone while a third workflow has the id.
+    const third = commit(both, [{ type: "add_workflow", workflow: workflow("wf_c", ["send"]) }]).state;
+    expect(keyIn(commit(third, shared().inverseOps).state, "wf_a")).toBe("sec_a");
+  });
+
+  test("is for the step that was there when it was bound", () => {
+    const two = commit(start(), [bind("send", "sec_a2"), addStep("wf_b", "send"), bind("send", "sec_b")]).state;
+    expect([keyIn(two, "wf_a"), keyIn(two, "wf_b")]).toEqual(["sec_a2", "sec_b"]);
+    const again = commit(start(), [removeStep("wf_a", "send"), addStep("wf_a", "send"), bind("send", "sec_a2"), addStep("wf_b", "send")]).state;
+    expect([keyIn(again, "wf_a"), keyIn(again, "wf_b")]).toEqual(["sec_a2", null]);
+    const gone = commit(start(), [bind("send", "sec_a2"), removeStep("wf_a", "send"), addStep("wf_b", "send")]).state;
+    expect(gone.secretRefs).toEqual([]);
   });
 
   test("in a proposal is for the step added there, also when it is accepted alone", () => {

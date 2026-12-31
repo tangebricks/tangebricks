@@ -14,21 +14,25 @@ export const isSameKeySlot = (a: Slot, b: Slot): boolean =>
 /** The binding's workflow, for a copy of it that has the field only when the binding has. */
 export const ofWorkflow = (s: { workflowId?: string | undefined }): { workflowId?: string } => (s.workflowId === undefined ? {} : { workflowId: s.workflowId });
 
-type StepKeys = { secretRefs: readonly Slot[]; workflows: ReadonlyArray<{ id: string; nodes: ReadonlyArray<{ id: string }> }> };
+type StepKeys = { secretRefs: ReadonlyArray<Slot & { ref: string }>; workflows: ReadonlyArray<{ id: string; nodes: ReadonlyArray<{ id: string }> }> };
 
 /**
- * A bind or unbind op on the binding it means, when the step's key is bound with its workflow and the op has none, or the other way
- * round (an undo of a change made before a second workflow had the id). A bind never takes the key of one of two such steps.
+ * An unbind op on the binding it means. Without a workflow (an undo of a bind made while one workflow had the id): the only
+ * binding of that slot with the op's key, or, when the op names no key, that of the id's only step. With one: also a binding that names none, when
+ * that workflow has the only step of the id. Otherwise the op is as it was given.
  */
-export function onItsKey<T extends Slot & { type: string }>(state: StepKeys, op: T): T {
+export function onItsKey<T extends Slot & { ref?: string | undefined }>(state: StepKeys, op: T): T {
   if (op.targetKind !== "connection" || state.secretRefs.some((s) => isSameKeySlot(s, op))) return op;
-  const { workflowId, ...unnamed } = op;
   const owners = state.workflows.filter((wf) => wf.nodes.some((n) => n.id === op.targetId)).map((wf) => wf.id);
-  if (workflowId !== undefined) {
-    const isOnly = owners.length === 1 && owners[0] === workflowId;
-    return isOnly && state.secretRefs.some((s) => isSameKeySlot(s, unnamed)) ? (unnamed as T) : op;
-  }
-  const named = state.secretRefs.filter((s) => s.workflowId !== undefined && isSameKeySlot({ ...s, workflowId: undefined }, op));
-  if (named.length !== 1 || (op.type === "bind_secret_ref" && (owners.length !== 1 || owners[0] !== named[0]!.workflowId))) return op;
-  return { ...op, workflowId: named[0]!.workflowId };
+  const { workflowId, ...unnamed } = op;
+  const slot = unnamed as Slot;
+  const [found, ...more] = state.secretRefs.filter(
+    (s) =>
+      isSameKeySlot({ ...s, workflowId: undefined }, slot) &&
+      (op.ref === undefined ? owners.length === 1 : s.ref === op.ref) &&
+      (workflowId === undefined
+        ? op.ref !== undefined || s.workflowId === owners[0]
+        : s.workflowId === undefined && owners.length === 1 && owners[0] === workflowId),
+  );
+  return found && more.length === 0 ? ({ ...unnamed, ...ofWorkflow(found) } as T) : op;
 }

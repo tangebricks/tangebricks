@@ -424,7 +424,7 @@ export function applyOp(state: BlueprintState, rawOp: unknown, baseCatalog: Cata
   }
 
   const given = parsedOp.data as Op;
-  const op = given.type === "bind_secret_ref" || given.type === "unbind_secret_ref" ? onItsKey(state, given) : given;
+  const op = given.type === "unbind_secret_ref" ? onItsKey(state, given) : given;
   const availableBricks = Object.keys(catalog.bricks).sort();
 
   switch (op.type) {

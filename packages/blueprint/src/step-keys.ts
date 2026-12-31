@@ -82,15 +82,24 @@ function endedStepKeys(
       return [];
     }),
   );
+  const isBindOf = (op: Op, s: Slot): op is BindSecretRefOp => op.type === "bind_secret_ref" && op.ref !== null && keyOf(op) === keyOf(s);
+  const lastBind = (s: Slot) => ops.findLastIndex((op) => isBindOf(op, s));
+  /** Where the batch adds a step of this id to a workflow that is none of `owners`; -1 when it does not. */
+  const addedAt = (stepId: string, owners: ReadonlyMap<string, string>) =>
+    ops.findIndex(
+      (op) => stepsPutBackBy([op]).includes(stepId) && !owners.has(op.type === "add_workflow" ? op.workflow.id : (op as { workflowId: string }).workflowId),
+    );
   const ends = (s: SecretRef): boolean => {
     const owners = ownersOf(had, s);
     const now = ownersOf(has, s);
     // The key of the same setting that was chosen last, with or without the workflow's name, is the one the step has.
     const other = now?.size === 1 ? (s.workflowId === undefined ? { ...s, workflowId: [...now.keys()][0]! } : bare(s)) : null;
     if (other && !chosen.has(keyOf(s)) && chosen.has(keyOf(other)) && (s.workflowId === undefined || has.get(s.targetId)?.size === 1)) {
-      // Without the other binding, the op was applied to this one (onItsKey).
-      return after.secretRefs.some((o) => isSameKeySlot(o, other));
+      return true;
     }
+    // Chosen for a step that the batch removes, before it adds one of that id to another workflow: not for that one.
+    const moved = owners && now && s.workflowId === undefined && ![...owners.keys()].some((id) => now.has(id));
+    if (moved && !isBack(s.targetId) && lastBind(s) < addedAt(s.targetId, owners)) return true;
     if (chosen.has(keyOf(s)) && now) return false;
     // Nobody had the step: the key was left by one removed earlier. (A key bound to something else than a step is not touched.)
     if (!owners) return now ? removedEarlier(s.targetId) && !isBack(s.targetId) : chosen.has(keyOf(s)) && removed.has(s.targetId);
@@ -123,13 +132,25 @@ function endedStepKeys(
     const there = now.get(workflowId);
     const stays = there !== undefined && kindOf(there) === kindOf(type) && !removed.has(s.targetId) && !hasMoved(before, after, kindOf(type));
     // Bound before the second step was there: chosen for the first one. An undo of a removal binds first and then adds.
-    const isLater = (at: number) => at > ops.findIndex((op) => stepsPutBackBy([op]).includes(s.targetId));
-    const isForAdded = chosen.has(key) && (isLater(ops.findLastIndex((op) => op.type === "bind_secret_ref" && keyOf(op) === key)) || isBack(s.targetId));
+    const start = addedAt(s.targetId, owners);
+    const isForAdded = chosen.has(key) && (lastBind(s) > start || isBack(s.targetId));
+    const first = isForAdded && !isBack(s.targetId) ? ops.slice(0, start).findLast((op): op is BindSecretRefOp => isBindOf(op, s)) : undefined;
     // For which of several added steps it was chosen can't be told: it stays as it is, used by none, and Studio asks.
     if (current && (!isForAdded || added.length === 1)) unbind(current);
     if (current && chosen.has(key) && !isForAdded && there !== undefined && !isTaken(s, workflowId)) bind(current, workflowId);
+    else if (first && there !== undefined && !isTaken(s, workflowId)) bind({ ...bare(s), ref: first.ref! }, workflowId);
     else if (old && !unbound.has(key) && stays && !isTaken(s, workflowId)) bind(old, workflowId);
     if (current && isForAdded && added.length === 1 && !isTaken(s, added[0]!)) bind(current, added[0]!);
+  }
+
+  // An undo of that takes the workflow's name off the key; while another workflow still has the id, the key keeps it.
+  for (const s of after.secretRefs.filter((k) => isStepKey(k) && k.workflowId === undefined && chosen.has(keyOf(k)) && !settled.has(keyOf(k)))) {
+    const now = has.get(s.targetId);
+    const was = before.secretRefs.find((k) => k.ref === s.ref && k.workflowId !== undefined && isSameKeySlot(bare(k), bare(s)) && unbound.has(keyOf(k)));
+    if (!was || !now || now.size < 2 || !now.has(was.workflowId!) || isTaken(s, was.workflowId!)) continue;
+    settled.add(keyOf(s));
+    unbind(s);
+    bind(s, was.workflowId!);
   }
 
   for (const s of after.secretRefs) if (isStepKey(s) && !settled.has(keyOf(s)) && ends(s)) unbind(s);
