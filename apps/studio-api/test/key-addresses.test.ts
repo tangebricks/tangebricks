@@ -222,6 +222,27 @@ describe("a saved key is used only for the address it was saved for", () => {
     expect(await needsOf(w)).toEqual([]);
   });
 
+  it("an agent's token can't save the key again", async () => {
+    const w = await world();
+    await ops(w, moveOps(AWAY));
+    const made = await call(`/api/orgs/${w.orgId}/mcp-tokens`, w, {
+      clientName: "claude-code",
+      projectId: w.project,
+      scopes: ["read", "edit", "deploy", "connect"],
+    });
+    const token = (made.body.token ?? made.body.rawToken ?? made.body.secret) as string;
+    expect(typeof token, made.text).toBe("string");
+    for (const path of ["secrets", "connections", "connections/sec_pets/reauthorize"]) {
+      const res = await call(
+        `/api/projects/${w.project}/${path}`,
+        { ...w, token },
+        { ref: "sec_pets", label: "x", app: "pets", appOrBrick: "pets", value: "agent-value-0001" },
+      );
+      expect(res.status, `${path} ${res.text}`).toBe(403);
+    }
+    expect((await threeWays(w))[0]).toContain("CONNECTION_ADDRESS_CHANGED");
+  });
+
   it("one more host, or another path of the same host, is another address; a path below it is not", async () => {
     const w = await world();
     for (const [url, hosts] of [
