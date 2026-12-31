@@ -2324,8 +2324,8 @@
     "notes": []
   },
   "provenance": {
-    "generatedAt": "2026-12-31T10:54:15.552Z",
-    "gitSha": "7c3c045d4fddeccc962c272223a39e541f158d7b",
+    "generatedAt": "2026-12-31T11:18:03.009Z",
+    "gitSha": "d0e025d72556205e6fa8575f6059e32feac9b4fe",
     "gitDirty": false,
     "generator": "scripts/measure-importer-fidelity.ts",
     "inputKind": "measured"
