@@ -60,6 +60,8 @@ export async function buildEnvironmentPlanContext(
     promoted?: PromotedBuild | null | undefined;
     /** Story 1.19: a promotion from preview may use secrets Studio generated for preview; a direct production plan may not. */
     allowPreviewScopedSecrets?: boolean;
+    /** Secrets Studio makes before this ships, with the ref each is stored under: they count as there, whatever the revision binds. */
+    generated?: Readonly<Record<string, string>>;
     customMigrationsInput?: Array<{
       name?: string;
       migrationName?: string;
@@ -414,7 +416,7 @@ export async function buildEnvironmentPlanContext(
         const boundRef = (current.state.secretRefs ?? []).find((sr) => sr.targetKind === "brick" && sr.targetId === brickEntry.id && sr.secretName === secName);
         secretRequirements.push({
           name: secName,
-          ...(boundRef ? { ref: boundRef.ref } : {}),
+          ...(params.generated?.[secName] ? { ref: params.generated[secName] } : boundRef ? { ref: boundRef.ref } : {}),
           requiredByBrick: brickEntry.id,
           // story 1.19: optional never blocks; generate is made by Studio on an approved preview deploy
           ...(declared.optional ? { optional: true } : {}),
@@ -477,7 +479,7 @@ export async function buildEnvironmentPlanContext(
   const { matched, elsewhere } = matchSecretsFor(secretRequirements, vaultRows.results ?? [], envName, {
     promoted: params.allowPreviewScopedSecrets === true,
   });
-  const configuredSecretNames = new Set(matched.keys());
+  const configuredSecretNames = new Set([...matched.keys(), ...Object.keys(params.generated ?? {})]);
   const configuredSecretValues = Object.fromEntries([...matched].map(([name, row]) => [name, `sealed:${row.ref}`]));
 
   const readinessIssues = (current.readiness?.needs ?? []).filter((n) => n.code !== "UNBOUND_BRICK_SECRET" && n.code !== "UNBOUND_CONNECTION");
