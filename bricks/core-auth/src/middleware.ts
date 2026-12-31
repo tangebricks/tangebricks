@@ -56,7 +56,7 @@ function setIdentity(c: Context<AuthAppEnv>, user: AuthUser, session: AuthSessio
  * Story 15.12: a page can say which user it shows. A browser has one session for all its tabs, so another tab can have
  * signed in somebody else since; the request is then refused before any route runs, instead of acting for that person.
  */
-export const EXPECTED_USER_HEADER = "x-expected-user";
+const EXPECTED_USER_HEADER = "x-expected-user";
 
 /** core-auth's own endpoints, as the assembled app mounts them (`/api/auth/...`). */
 const AUTH_ENDPOINT = /^\/api\/auth\//;
