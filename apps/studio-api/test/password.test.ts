@@ -253,6 +253,20 @@ describe("a forgotten password", () => {
     expect((await new Browser(settings).forgot(fresh("real"))).status).toBe(429);
   });
 
+  it("counts addresses under a key made with Studio's own secret", async () => {
+    await db.prepare("DELETE FROM px_rate_limits").run();
+    const browser = new Browser();
+    const email = fresh("counted");
+    expect((await browser.forgot(email)).status).toBe(202);
+    browser.settings = { ...STUDIO, BETTER_AUTH_SECRET: "another-better-auth-secret-0123456789abcdef" } as StudioApiEnv;
+    expect((await browser.forgot(email)).status).toBe(202);
+    // The same person and address: with another secret, every counter is another one.
+    for (const bucket of ["ip", "asker", "address", "address-day"]) {
+      const { results } = await db.prepare("SELECT key FROM px_rate_limits WHERE key LIKE ?").bind(`forgot-password-${bucket}:%`).all();
+      expect(results, bucket).toHaveLength(2);
+    }
+  });
+
   it("keeps the owner's code good, whatever a stranger asks for and tries", async () => {
     const { email } = await account();
     await new Browser().forgot(email);

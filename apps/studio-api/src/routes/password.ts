@@ -4,7 +4,8 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
 import { effectiveRateLimit, hitRateLimit, rateLimit, rateLimitClientIp, rateLimitIpKey, rateLimitStorageKey } from "@tangebricks/sdk";
-import type { D1Like, RateLimitRule } from "@tangebricks/sdk";
+import type { RateLimitRule } from "@tangebricks/sdk";
+import { studioDb } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { answerForgotten, setForgotten } from "../password.ts";
@@ -24,7 +25,6 @@ const LIMITS = {
 } satisfies Record<string, RateLimitRule>;
 /** For one address from one network: less than the address may have, so one stranger does not use it up. */
 const ONE_ASKER = { bucket: "forgot-password-asker", limit: 3, windowSeconds: 3600, key: "ip" } satisfies RateLimitRule;
-const studioDb = { db: (env: Record<string, unknown>) => env.STUDIO_DB as D1Like | undefined };
 
 const email = z.string().trim().toLowerCase().email().max(255);
 const ForgotSchema = z.object({ email });
@@ -61,7 +61,8 @@ export function createPasswordRoutes(): Hono<{ Bindings: StudioApiEnv }> {
       );
       if (!parsed.success) return invalid(c, "Give a valid email address.");
       const { limit, windowSeconds } = effectiveRateLimit(ONE_ASKER, c.env.PX_RATE_LIMITS);
-      const asker = `${rateLimitIpKey(rateLimitClientIp(c.req.raw.headers))} ${parsed.data.email}`;
+      // With Studio's own secret, as studioDb does for the others.
+      const asker = JSON.stringify(["rate-limit", c.env.BETTER_AUTH_SECRET ?? "", rateLimitIpKey(rateLimitClientIp(c.req.raw.headers)), parsed.data.email]);
       const asked = await hitRateLimit(c.env.STUDIO_DB, await rateLimitStorageKey(ONE_ASKER.bucket, asker), limit, windowSeconds);
       return asked.allowed ? next() : c.json({ error: { code: "RATE_LIMITED", message: "You asked for many codes. Wait an hour, then ask again." } }, 429);
     },
