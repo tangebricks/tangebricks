@@ -52,7 +52,7 @@ async function call(token: string | null, method: string, path: string, body?: u
   const text = await res.text();
   return { status: res.status, text, body: (/^[[{]/.test(text) ? JSON.parse(text) : {}) as Record<string, any> };
 }
-const code = (res: { body: Record<string, any> }) => res.body.error?.code ?? res.body.error?.data?.code ?? null;
+const code = (res: { body: Record<string, any> }) => res.body.error?.data?.code ?? res.body.error?.code ?? null;
 
 let n = 0;
 async function person(name: string): Promise<Person> {

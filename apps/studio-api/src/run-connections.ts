@@ -77,7 +77,7 @@ export const invalidConnectionSteps = () =>
  * Connections saved before environments were checked can say "Production" with their run row still kept under preview. Their
  * saved environment wins: the row goes under production, where a run outside production does not use it.
  */
-async function correctProductionConnections(db: D1Like, project: string): Promise<void> {
+export async function correctProductionConnections(db: D1Like, project: string): Promise<void> {
   const scopeIn = (table: string) => `(SELECT s.env_scope FROM ${table} s WHERE s.project_id = px_connections.project_id AND s.ref = px_connections.ref)`;
   await db
     .prepare(

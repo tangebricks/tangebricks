@@ -408,9 +408,9 @@ describe("Story 8.2 — Cross-Org Isolation, Route Scanner & RBAC / MCP Scope Ma
     );
     expect(mcpCrossOrgRes.status).toBe(403);
     const mcpCrossOrgBody = (await mcpCrossOrgRes.json()) as {
-      error: { code?: string; data?: { code?: string } };
+      error: { data?: { code?: string } };
     };
-    expect(mcpCrossOrgBody.error.code ?? mcpCrossOrgBody.error.data?.code).toBe("FORBIDDEN_ORG");
+    expect(mcpCrossOrgBody.error.data?.code).toBe("FORBIDDEN_ORG");
   });
 
   test("RBAC role matrix (owner, editor, builder, viewer) and MCP OAuth 2.1 scope enforcement (read, edit, deploy, connect)", async () => {

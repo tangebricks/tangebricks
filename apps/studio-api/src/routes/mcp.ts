@@ -9,6 +9,7 @@ import {
   pinBlueprintClient,
   revertToRevisionTool,
 } from "@tangebricks/mcp-server";
+import { failedCall, readRpcMessage, refusedCall } from "../mcp/json-rpc.ts";
 import { studioMcpInitializeResult, studioMcpToolList } from "../mcp/connection.ts";
 import { releaseApproval, requireApproval } from "../approvals.ts";
 import { inboxTargetOf } from "../inbox-events.ts";
@@ -17,6 +18,7 @@ import { FIRST_WRITE_TOOLS } from "../project-claim.ts";
 import { holdRevertTo, revertApprovalBinding } from "../approval-gate.ts";
 import { projectHasLiveProduction } from "../live-production.ts";
 import { recordedAfter } from "../recorded-after.ts";
+import { OWNER_DELETED, isOwnerDeleted } from "../stored-data.ts";
 import type { BlueprintAuthor, StudioRequestFn } from "@tangebricks/mcp-server";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import type { StudioMcpScope, StudioOrgRole } from "../auth.ts";
@@ -29,6 +31,9 @@ export interface McpRoutesOptions {
   /** The whole Studio app: a tool's requests go through all of its middleware and routes, which this router does not hold. */
   readonly app: { fetch(request: Request, env: StudioApiEnv): Response | Promise<Response> };
 }
+
+const CALL_NOT_LOGGED = "Studio could not write this call to its activity log.";
+const CHANGE_NOT_LOGGED = "The call worked, but Studio could not write it to its activity log. Don't make the same call again for that.";
 
 /** Studio's MCP endpoint, at /mcp and /api/mcp. */
 export function createMcpRoutes({ catalog, app }: McpRoutesOptions) {
@@ -54,22 +59,18 @@ export function createMcpRoutes({ catalog, app }: McpRoutesOptions) {
       );
     }
 
-    let message: Record<string, unknown>;
+    let sent: unknown;
     try {
-      message = (await c.req.raw.json()) as Record<string, unknown>;
-      if (message === null) throw new Error("null is no message");
+      sent = await c.req.raw.json();
+      if (sent === null) throw new Error("null is no message");
     } catch {
       return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Invalid JSON" } }, { status: 400 });
     }
-
-    const id = (message.id as string | number | null) ?? null;
-    const method = message.method;
-    // Story R55: a notification (no id, nothing to answer) is accepted with 202 and no body, as the Streamable HTTP
-    // transport requires; the MCP clients (Claude Code, the protocol SDK) send notifications/initialized after initialize.
-    if (typeof method === "string" && method.startsWith("notifications/") && !("id" in message)) {
-      return new Response(null, { status: 202 });
-    }
-    const params = typeof message.params === "object" && message.params !== null ? (message.params as Record<string, unknown>) : {};
+    // Story R55: a notification is accepted with 202 and no body; the MCP clients (Claude Code, the protocol SDK) send
+    // notifications/initialized after initialize.
+    const message = readRpcMessage(sent);
+    if (!message.ok) return message.response;
+    const { id, method, params } = message;
 
     if (method === "initialize") {
       return Response.json({
@@ -119,14 +120,7 @@ export function createMcpRoutes({ catalog, app }: McpRoutesOptions) {
         }
         const authz = await authorizeProjectAccess(c.env.STUDIO_DB, caller, targetProject, "read");
         if (!authz.ok) {
-          return Response.json(
-            {
-              jsonrpc: "2.0",
-              id,
-              error: authz.error,
-            },
-            { status: authz.status },
-          );
+          return Response.json(refusedCall(id, authz.error), { status: authz.status });
         }
         const stub = getBlueprintStub(c.env, targetProject);
         const revRes = await stub.fetch(`http://blueprint-do/revisions?project=${encodeURIComponent(targetProject)}`, { method: "GET" });
@@ -202,7 +196,8 @@ export function createMcpRoutes({ catalog, app }: McpRoutesOptions) {
         const authz = await authorizeProjectAccess(c.env.STUDIO_DB, caller, targetProject, mode, undefined, requiredScope);
 
         if (!authz.ok) {
-          if (mode !== "read") {
+          const logged = await recordedAfter(async () => {
+            if (mode === "read") return;
             await recordStudioAuditLog(c.env.STUDIO_DB, {
               orgId: authz.orgId,
               projectId: targetProject,
@@ -216,15 +211,8 @@ export function createMcpRoutes({ catalog, app }: McpRoutesOptions) {
                 role: authz.role,
               },
             });
-          }
-          return Response.json(
-            {
-              jsonrpc: "2.0",
-              id,
-              error: authz.error,
-            },
-            { status: authz.status },
-          );
+          });
+          return Response.json(refusedCall(id, { ...authz.error, ...logged }), { status: authz.status });
         }
         authzOrgId = authz.orgId;
         authzRole = authz.role;
@@ -305,6 +293,20 @@ export function createMcpRoutes({ catalog, app }: McpRoutesOptions) {
 
       const mcpDb = c.env.STUDIO_DB;
       await ensureStudioD1Schema(mcpDb);
+      /** The call's row in the log; a read leaves none. */
+      const recordCall = (status: string, details: Record<string, unknown>) =>
+        recordedAfter(async () => {
+          if (mode === "read" || authzOrgId === null) return;
+          await recordStudioAuditLog(c.env.STUDIO_DB, {
+            orgId: authzOrgId,
+            projectId: targetProject ?? null,
+            actorType: author.type,
+            actorId: author.id,
+            action: `mcp.${name}`,
+            status,
+            details: { ...details, ...(author.client ? { client: author.client } : {}) },
+          });
+        });
       let toolResult: { text: string; isError: boolean };
       try {
         toolResult = await tool.run(
@@ -327,21 +329,19 @@ export function createMcpRoutes({ catalog, app }: McpRoutesOptions) {
           checked.value,
         );
       } catch (error) {
+        const outOfScope = error instanceof ProjectOutOfScopeError;
+        // What it did before it threw is not known here. The error's own words stay in the server's log.
+        const logged = await recordCall(outOfScope ? "forbidden" : "failed", { isError: true, code: outOfScope ? "FORBIDDEN_PROJECT" : "TOOL_FAILED" });
         // AD-V8: a revert that threw after its approval was consumed gives the approval back for the same retry.
         if (mcpRevertLease) {
           await releaseApproval(c.env.STUDIO_DB, caller, { ...mcpRevertLease, reason: "the revert threw" }, { inbox: inboxTargetOf(c) });
         }
-        if (error instanceof ProjectOutOfScopeError) {
-          return Response.json(
-            {
-              jsonrpc: "2.0",
-              id,
-              error: { code: "FORBIDDEN_PROJECT", message: error.message },
-            },
-            { status: 403 },
-          );
+        if (outOfScope) {
+          return Response.json(refusedCall(id, { code: "FORBIDDEN_PROJECT", message: error.message, ...logged }), { status: 403 });
         }
-        throw error;
+        if (isOwnerDeleted(error)) return Response.json(refusedCall(id, { ...OWNER_DELETED, ...logged }), { status: 410 }); // Story 16.8
+        const failed = await failedCall(id, error, logged);
+        return Response.json(failed.body, { status: failed.status });
       }
 
       // AD-V8: a revert that failed after its approval was consumed gives the approval back for the same retry.
@@ -351,6 +351,7 @@ export function createMcpRoutes({ catalog, app }: McpRoutesOptions) {
 
       // Story 8.14 review: an agent's suggested change made here goes to the blueprint directly, not through the proposals
       // route, so the project.proposal.create row that route writes for a suggestion is written here, in the same shape.
+      let suggestion: { notRecorded?: true } = {};
       if (name === "apply_ops" && !toolResult.isError && authzOrgId !== null && targetProject !== undefined) {
         const proposed = (() => {
           try {
@@ -360,7 +361,7 @@ export function createMcpRoutes({ catalog, app }: McpRoutesOptions) {
           }
         })();
         if (proposed && typeof proposed.proposalId === "string" && proposed.proposalId.length > 0) {
-          await recordedAfter(() =>
+          suggestion = await recordedAfter(() =>
             recordStudioAuditLog(c.env.STUDIO_DB, {
               orgId: authzOrgId,
               projectId: targetProject,
@@ -379,28 +380,15 @@ export function createMcpRoutes({ catalog, app }: McpRoutesOptions) {
         }
       }
 
-      if (mode !== "read" && authzOrgId !== null) {
-        await recordedAfter(() =>
-          recordStudioAuditLog(c.env.STUDIO_DB, {
-            orgId: authzOrgId,
-            projectId: targetProject ?? null,
-            actorType: author.type,
-            actorId: author.id,
-            action: `mcp.${name}`,
-            status: toolResult.isError ? "refused" : "succeeded",
-            details: {
-              isError: toolResult.isError,
-              ...(author.client ? { client: author.client } : {}),
-            },
-          }),
-        );
-      }
+      const logged = await recordCall(toolResult.isError ? "refused" : "succeeded", { isError: toolResult.isError });
+      const unlogged = suggestion.notRecorded || logged.notRecorded;
 
       return Response.json({
         jsonrpc: "2.0",
         id,
         result: {
-          content: [{ type: "text", text: toolResult.text }],
+          // The tool's own answer stays first and as it is; a second text says that the log misses this call.
+          content: [toolResult.text, ...(unlogged ? [toolResult.isError ? CALL_NOT_LOGGED : CHANGE_NOT_LOGGED] : [])].map((text) => ({ type: "text", text })),
           ...(toolResult.isError ? { isError: true } : {}),
         },
       });
@@ -409,7 +397,7 @@ export function createMcpRoutes({ catalog, app }: McpRoutesOptions) {
     return Response.json({
       jsonrpc: "2.0",
       id,
-      error: { code: -32601, message: `Method not found: ${String(method)}` },
+      error: { code: -32601, message: `Method not found: ${method.slice(0, 100)}` },
     });
   };
 

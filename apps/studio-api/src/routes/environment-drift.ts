@@ -5,7 +5,9 @@ import { getBlueprintStub } from "../blueprint-stub.ts";
 import { accountAsSeen, seesPrivateDetails } from "../audit-details.ts";
 import { authorizeProjectAccess, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
-import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
+import type { StudioApiEnv } from "../blueprint-do.ts";
+import { readHeadState } from "../head-state.ts";
+import { readDeployBody } from "../deploy/request-schemas.ts";
 import type { DeployContext } from "../deploy/context.ts";
 import { computeCurrentBlueprintArtifactHashes, enrichEnvironmentWithDriftAndHistory } from "../deploy/environment-status.ts";
 import { isUsableDeployToken, getDeployTokenMetadata, listProjectDeployEnvironments } from "../security/token-vault.ts";
@@ -58,9 +60,7 @@ export function createEnvironmentDriftRoutes(deployContext: DeployContext) {
     const db = c.env.STUDIO_DB;
     await ensureStudioD1Schema(db);
 
-    const rawBody = await c.req.json().catch(() => undefined);
-    const parsedBody = CheckDriftBodySchema.safeParse(rawBody);
-    const bodyData = parsedBody.success ? parsedBody.data : undefined;
+    const { raw: rawBody, data: bodyData, orgId: namedOrg, refused } = await readDeployBody(c.req, CheckDriftBodySchema);
 
     // Story 16: a drift check reads, but one that simulates an out-of-band change writes to the target, so it needs
     // a builder-or-higher role (a viewer gets 403).
@@ -69,7 +69,7 @@ export function createEnvironmentDriftRoutes(deployContext: DeployContext) {
       resolved.caller,
       project,
       bodyData?.simulateOutOfBand ? "mutate" : "read",
-      bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"),
+      namedOrg ?? c.req.query("orgId") ?? c.req.header("x-org-id"),
     );
     if (!authz.ok) {
       return c.json({ error: authz.error }, authz.status);
@@ -77,6 +77,7 @@ export function createEnvironmentDriftRoutes(deployContext: DeployContext) {
     // Story 11.20: an out-of-band change is made only on the fake's account; a Studio on the real client refuses it.
     const hookRefused = simulationHookRefusal(c.env, rawBody);
     if (hookRefused) return c.json(hookRefused, 400);
+    if (refused) return c.json(refused, 400);
 
     const environments = await listProjectDeployEnvironments(db, {
       orgId: authz.orgId,
@@ -134,8 +135,7 @@ export function createEnvironmentDriftRoutes(deployContext: DeployContext) {
     }
 
     const stub = getBlueprintStub(c.env, project);
-    const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-    const current = (await stateRes.json()) as ProjectStatePayload;
+    const current = await readHeadState(stub, project);
     const currentHashes = await computeCurrentBlueprintArtifactHashes(db, project, current, deployContext);
 
     const enriched = await enrichEnvironmentWithDriftAndHistory(db, project, envRecord, currentHashes, c.env, deployContext);

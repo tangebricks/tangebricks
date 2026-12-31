@@ -77,6 +77,12 @@ const COPY: Record<string, { title: string; running: string; done: string; skipp
     done: "Your app is running in the sandbox.",
     skipped: "Your app was already running this version.",
   },
+  worker_secrets: {
+    title: "Give your app its secrets",
+    running: "Studio gives {name} to the app in the sandbox.",
+    done: "The app has {name}.",
+    skipped: "The app already had {name}.",
+  },
   workflow_graphs: {
     title: "Load your workflows",
     running: "Studio loads your workflows into the app.",

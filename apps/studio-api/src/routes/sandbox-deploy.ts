@@ -4,7 +4,6 @@ import { z } from "zod";
 import { DEFAULT_CATALOG_VERSION, assemble, computeArtifactHashes, sha256Hex } from "@tangebricks/assembler";
 import type { Catalog } from "@tangebricks/assembler";
 import { catalogForState, PROJECT_SLUG_PATTERN, computeBlueprintCodeHash, computeBlueprintGraphHash, toAssemblerBlueprint } from "@tangebricks/blueprint";
-import { openVaultValue } from "../root-keys.ts";
 import { sandboxNotSaved } from "../unrecorded-deployment.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
 import { gateDestructiveAction, keepApprovalSpent } from "../approval-gate.ts";
@@ -20,10 +19,11 @@ import type { ProjectDataSchemas } from "../project-data-store.ts";
 import { defaultSandboxIdFor } from "../project-purge.ts";
 import { moveSandboxEnd } from "../sandbox-end.ts";
 import { claimSandboxDeploy, guardSandboxUpload, sandboxDeployStarted } from "../sandbox-deploy-guard.ts";
-import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
+import type { StudioApiEnv } from "../blueprint-do.ts";
 import { usableBuild } from "../deploy/outdated-build.ts";
 import { readDeployBody } from "../deploy/request-schemas.ts";
-import { secretServes } from "../secret-scope.ts";
+import { leftOutOfSandbox, secretsForSandbox } from "../sandbox-secrets.ts";
+import { readHeadState } from "../head-state.ts";
 import { saveBuild } from "../studio-builds.ts";
 import { generateUuidV7, recordStudioOnboardingEvent } from "../security/token-vault.ts";
 import { descendsFromRevision, loadProjectTemplate, seedSandboxSampleData } from "../template-sample-data.ts";
@@ -35,7 +35,6 @@ import {
   SANDBOX_DAILY_REQUEST_LIMIT,
   SANDBOX_TTL_DAYS,
   SANDBOX_TTL_MS,
-  isLivePaymentCredential,
 } from "../../../../packages/deploy/src/target.ts";
 import type { PlatformSandboxDeployTarget, ProvisionerMigrationItem } from "../../../../packages/deploy/src/target.ts";
 import { SandboxDeployReporter } from "../sandbox-deploy-steps.ts";
@@ -147,68 +146,12 @@ export function createSandboxDeployRoutes({ catalog, appOptions, dataSchemas }: 
     const claim = await claimSandboxDeploy(c.env, c.req.raw, claimed);
     if (!claim.ok) return c.json({ error: claim.error }, claim.status);
 
-    // Check existing secrets in studio_secret_vault for live payment credentials
-    const vaultRows = await db
-      .prepare(
-        `SELECT ref, label, app_or_brick, env_scope, ciphertext_b64, iv_b64
-         FROM studio_secret_vault
-         WHERE project_id = ? AND status = 'valid'`,
-      )
-      .bind(project)
-      .all<{
-        ref: string;
-        label: string;
-        app_or_brick: string;
-        env_scope: string;
-        ciphertext_b64: string;
-        iv_b64: string;
-      }>();
-
-    const configuredSecretValues: Record<string, string> = {
-      ...bodyData?.secrets,
-    };
-
-    for (const [secName, secVal] of Object.entries(configuredSecretValues)) {
-      const check = isLivePaymentCredential(secName, secVal);
-      if (check.blocked) {
-        return c.json(
-          {
-            error: {
-              code: "SANDBOX_LIVE_PAYMENTS_BLOCKED",
-              message: check.reason ?? "Live payment credentials (sk_live_*, Cashfree production keys) are blocked in hosted sandboxes.",
-            },
-          },
-          403,
-        );
-      }
-    }
-
-    const secretsLeftOut: Array<{ ref: string; savedFor: string }> = []; // story 14.27: saved for another environment
-    for (const row of vaultRows.results ?? []) {
-      try {
-        const plain = await openVaultValue(c.env, row.ciphertext_b64, row.iv_b64);
-        const check = isLivePaymentCredential(`${row.ref}:${row.label}:${row.app_or_brick}`, plain);
-        if (check.blocked) {
-          return c.json(
-            {
-              error: {
-                code: "SANDBOX_LIVE_PAYMENTS_BLOCKED",
-                message: check.reason ?? "Live payment credentials (sk_live_*, Cashfree production keys) are blocked in hosted sandboxes.",
-              },
-            },
-            403,
-          );
-        }
-        if (secretServes(row.env_scope, "sandbox")) configuredSecretValues[row.ref] = `sealed:${row.ref}`;
-        else secretsLeftOut.push({ ref: row.ref, savedFor: row.env_scope });
-      } catch {
-        // Ignore unseal errors
-      }
-    }
+    const given = await secretsForSandbox(c.env, project, bodyData?.secrets);
+    if (!given.ok) return c.json({ error: { code: "SANDBOX_LIVE_PAYMENTS_BLOCKED", message: given.message } }, 403);
+    const secretsLeftOut = given.leftOut;
 
     const stub = getBlueprintStub(c.env, project);
-    const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-    const current = (await stateRes.json()) as ProjectStatePayload;
+    const current = await readHeadState(stub, project);
 
     // Story 8.10: the build is the deploy's first step. It runs before the approval gate (the gate binds its hashes), so
     // its times are measured here and it is reported once the deploy is allowed to start.
@@ -329,9 +272,7 @@ export function createSandboxDeployRoutes({ catalog, appOptions, dataSchemas }: 
       }
     }
     const buildFinishedMs = clock();
-    if (secretsLeftOut.length > 0) {
-      buildOutcome.summary += `. Not given to the sandbox: ${secretsLeftOut.map((s) => `${s.ref} (saved for ${s.savedFor} only)`).join(", ")}`;
-    }
+    buildOutcome.summary += leftOutOfSandbox(secretsLeftOut);
 
     const existingActiveSandbox = await db
       .prepare(
@@ -507,7 +448,7 @@ export function createSandboxDeployRoutes({ catalog, appOptions, dataSchemas }: 
             workflows,
             graphs,
             schedules: cronTriggers,
-            secrets: configuredSecretValues,
+            secrets: given.secrets,
             // Story 11.18: nothing is uploaded for a project deleted meanwhile (sandbox-deploy-guard.ts).
             onStepStart: guardSandboxUpload(
               { env: c.env, project, orgId: authz.orgId, userId: resolved.caller.userId, target: sandboxTarget, platform: sandboxPlatform },
