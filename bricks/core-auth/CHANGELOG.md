@@ -17,6 +17,14 @@
 - **Scopes sent by a client are ignored** (`scopes` on `/auth/sign-in/social` and `/auth/link-social`), and so is every
   `additionalParams` entry but `prompt`, `hd`, `hl`, `login` and `allow_signup`. Name the scopes in `providerTokens`.
 
+- For a signed-in person `c.get("user")` always says whether the address is proven (`emailVerified`: true or false).
+  multi-workspace shows and accepts an invite sent to an email address only when it is true (story 14.49).
+  - What to tell people: somebody who signed up with a password and was invited by email uses the link of "forgotten password"
+    first and chooses a new password. An emailed code proves the address too, but the first one removes the password and ends
+    the other sessions. Whoever signs in by email already has nothing to do.
+  - **Your app sends no emails:** nobody can prove an address with a code or link, so make invites without an email address
+    and give the link to the person yourself. Those work as before.
+
 ### Added
 
 - A page can name the user it shows in the header `x-expected-user`. When another tab signed in somebody else meanwhile,
