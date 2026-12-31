@@ -109,6 +109,9 @@ export function calculateTax(amountCents: number, countryCode?: string): { taxCe
   return { taxCents, taxRate: bp / 10000 };
 }
 
+/** The longest `customer_id` the table takes. */
+const MAX_CUSTOMER_ID = 200;
+
 type SessionRow = Omit<StoredCheckoutSession, "metadata"> & { metadata_json: string | null };
 type InvoiceRow = Omit<Invoice, "billing_details" | "line_items"> & { billing_details_json: string | null; line_items_json: string };
 
@@ -161,7 +164,8 @@ export class CheckoutService {
     // currency unit the session is priced in) and the session is recorded only once the provider has one, so a failed
     // provider call leaves nothing behind.
     let paymentSessionId: string | null = null;
-    const customerId = input.customerId || null;
+    // Without a gateway nothing needs the starter, so an id the column cannot hold is left out rather than refused.
+    const customerId = input.customerId && (paymentGateway || input.customerId.length <= MAX_CUSTOMER_ID) ? input.customerId : null;
     let providerRef: string | null = null;
     if (paymentGateway) {
       // Sessions are priced in minor units (cents, paise): the total goes to the gateway unchanged.

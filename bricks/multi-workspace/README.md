@@ -45,7 +45,8 @@ named in the path gets 404, so a workspace's existence never leaks. Writes on a 
   caller's own role; a permission or a custom role does not change that. For one above it the entry is there with its role,
   email and dates and `token: null`. Its `id` is no secret and cannot be used to join. An admin can still revoke an `owner`
   invite, with that `id`. Two invites made by one person in the same second with the same role, email and expiry have the
-  same `id`, and each revoke takes one.
+  same `id`, and each revoke takes one. `GET /workspaces/invites/mine` gives the token to the person an invite is addressed
+  to, whatever their role is now: it is meant for them.
 - **Roles.** `PATCH /workspaces/:id/members/:userId` needs a caller ranking strictly above both the member's current
   role and the new one. So an owner moves members and admins between `member` and `admin`, and an admin cannot promote
   anyone. Nobody makes or unmakes an owner here, so the last owner is always kept, and nobody changes their own role.

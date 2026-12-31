@@ -13,9 +13,14 @@
     action `read` (and `checkout-gateway/sessions` with `read`). Without rbac-policy, make the people who need it admins, or
     read the invoices in a route of your own with `CheckoutService`.
   - An API key follows its own role: a `member` key no longer reads invoices, an `admin` key does. A custom role does not
-    count for a key.
+    count for a key. A key is not the person who made it, and neither is a connected AI client: a `member` key reads the
+    sessions that same key started, not those people started in the app. A backend that follows people's payments needs an
+    `admin` key.
   - A session from before this version that was started without a payment provider does not say who started it, so only
-    people with the permission read it.
+    people with the permission read it. The same holds without a provider for a user id of more than 200 characters.
+- Every route except the webhook now looks at the caller's role, also `POST /checkout/sessions`. The roles that pass by default
+  are `owner`, `admin` and `member`. An app that mounts the brick itself and sets another role in `ctx` gets 403: set one of
+  these three, or a permission resolver that allows it.
 - The answers hold the documented fields only. Gone are the raw JSON texts, whose parsed form was already there: `metadata_json`
   (use `metadata`), and on an invoice `billing_details_json` (use `billing_details`) and `line_items_json` (use
   `line_items`). A session's `provider_ref` and `line_items_json` are still there for people with `sessions.read`, and not

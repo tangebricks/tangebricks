@@ -108,6 +108,23 @@ for (const [where, sql] of Object.entries(TABLES)) {
       expect((await list("owner")).json.invites.map((row: any) => row.token)).toEqual([kept]);
     });
 
+    it("the person an invite is addressed to gets its token from their own list, also when they are an admin", async () => {
+      const token = await invite("owner", { role: "owner", email: "ada@test.io" });
+      expect((await send("GET", "/workspaces/invites/mine", "ada")).json.invites).toMatchObject([{ token, role: "owner" }]);
+      expect((await list("ada")).json.invites).toMatchObject([{ token: null, email: "ada@test.io" }]);
+    });
+
+    it("lists the newest first, and those of one moment by id", async () => {
+      for (const role of ["owner", "admin", "member"]) await invite("owner", { role });
+      const column = sql.includes(mwViews) ? "team_invites SET created" : "mw_invites SET created_at";
+      await run(`UPDATE ${column} = '2026-01-01 00:00:00'`);
+      const newest = await invite("owner", { role: "member" });
+      const [first, ...rest] = (await list("owner")).json.invites;
+      expect(first.token).toBe(newest);
+      const ids = rest.map((row: any) => row.id);
+      expect(ids).toEqual([...ids].sort());
+    });
+
     it("an app that revokes by token goes on as before", async () => {
       const token = await invite("owner", { role: "member" });
       const revoked = await revoke(token, "ada");

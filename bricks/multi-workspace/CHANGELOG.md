@@ -9,8 +9,8 @@
   admins get those of `admin` and `member` invites. No permission or custom role changes this.
   - What to change: where your app shows an invite link or a revoke button from this list, expect `token` to be `null`. Leave
     the link out then, and revoke with the entry's `id`.
-  - An `owner` invite that is open when you upgrade stays valid. If it should only be known to owners, an owner revokes it and
-    makes a new one.
+  - Invites that are open when you upgrade stay valid, for everybody who has their token. An owner can look through the list,
+    revoke an `owner` invite that should only be known to owners, and make a new one.
 
 ### Added
 

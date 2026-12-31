@@ -174,6 +174,8 @@ it("an API key starts a payment and reads back that session, and a caller withou
   const { session } = (await call("POST", "/checkout/sessions", "apikey:k1", ORDER, key)).json;
   expect((await call("GET", `/checkout/sessions/${session.id}`, "apikey:k1", undefined, key)).status).toBe(200);
   expect((await call("GET", `/checkout/sessions/${session.id}`, "apikey:k2", undefined, key)).status).toBe(403);
+  const byPerson = (await call("POST", "/checkout/sessions", "mel", ORDER)).json.session.id;
+  expect((await call("GET", `/checkout/sessions/${byPerson}`, "apikey:k1", undefined, key)).status).toBe(403);
   const odd = { "x-key-role": "guest" };
   expect((await call("POST", "/checkout/sessions", "apikey:k3", ORDER, odd)).json).toMatchObject(DENIED("sessions.create"));
   expect((await call("GET", "/checkout/invoices", "apikey:k3", undefined, odd)).status).toBe(403);
@@ -185,4 +187,14 @@ it("a session from before the starter was kept is read with the permission only"
   await db.prepare("UPDATE pay_checkout_sessions SET customer_id = NULL").run();
   expect((await call("GET", `/checkout/sessions/${session.id}`, "mel")).status).toBe(403);
   expect((await call("GET", `/checkout/sessions/${session.id}`, "ada")).status).toBe(200);
+});
+
+it("without a gateway, somebody with a user id too long to keep still starts a payment", async () => {
+  const call = appWith();
+  const long = "u".repeat(201);
+  await db.prepare("INSERT INTO mw_members (workspace_id, user_id, role) VALUES (?, ?, 'member')").bind(WS, long).run();
+  const started = await call("POST", "/checkout/sessions", long, ORDER);
+  expect(started.status).toBe(201);
+  expect(started.json.session.customer_id).toBeNull();
+  expect((await call("GET", `/checkout/sessions/${started.json.session.id}`, "ada")).status).toBe(200);
 });

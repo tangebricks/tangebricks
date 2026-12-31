@@ -35,8 +35,10 @@ grant of that name (resource `checkout-gateway/invoices`, action `read`, for exa
 - **Your own session.** A person reads a session they started (`customer_id`) without `sessions.read`, for a page that shows
   whether the payment arrived. They do not get `provider_ref` and `line_items_json`, which people with the permission do.
   For any other id, existing or not, they get 403.
-- **API keys.** A key has the role it was made with, so an `admin` key reads invoices and a `member` key does not. A custom
+- **API keys and AI clients.** Each acts as itself, not as the person who made it, so "your own session" is one that same key
+  or connection started. A key has the role it was made with, so an `admin` key reads invoices and a `member` key does not. A custom
   role does not count for a key.
+- **Other role names.** An app that sets a role of its own in `ctx` gets 403, unless its permission resolver allows it.
 - **A grant only adds.** Every member can start a payment by default, and rbac-policy cannot take that away. To let fewer
   people do it, check the role in your own middleware before this route.
 

@@ -716,27 +716,27 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
         systemScope(c.env.DB, "invite list")
           .raw(
             `SELECT token, workspace_id, role, email, created_by, created_at, expires_at, ${grantedSql("mw_invites", dated)} AS granted ` +
-              "FROM mw_invites WHERE workspace_id = ? AND used = 0 ORDER BY created_at DESC, token",
+              "FROM mw_invites WHERE workspace_id = ? AND used = 0 ORDER BY created_at DESC",
             [workspaceId],
           )
           .all<InviteRow & { granted: number }>(),
       );
-      return c.json({
-        invites: await Promise.all(
-          results.map(async (row) => ({
-            id: await inviteId(row),
-            token: ROLE_RANK[membership.role] >= ROLE_RANK[row.role] ? row.token : null,
-            workspaceId: row.workspace_id,
-            role: row.role,
-            email: row.email ?? null,
-            createdBy: row.created_by,
-            createdAt: row.created_at,
-            expiresAt: row.expires_at ?? null,
-            expired: isExpired(row.expires_at),
-            revoked: !row.granted,
-          })),
-        ),
-      });
+      const invites = await Promise.all(
+        results.map(async (row) => ({
+          id: await inviteId(row),
+          token: ROLE_RANK[membership.role] >= ROLE_RANK[row.role] ? row.token : null,
+          workspaceId: row.workspace_id,
+          role: row.role,
+          email: row.email ?? null,
+          createdBy: row.created_by,
+          createdAt: row.created_at,
+          expiresAt: row.expires_at ?? null,
+          expired: isExpired(row.expires_at),
+          revoked: !row.granted,
+        })),
+      );
+      // Newest first; those of one moment by id, so the order says nothing about a token that is not shown.
+      return c.json({ invites: invites.sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : 0)) });
     } catch (error) {
       console.error("GET /workspaces/:id/invites:", error);
       return c.json({ error: "Internal error" }, 500);
