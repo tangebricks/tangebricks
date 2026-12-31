@@ -18,7 +18,13 @@ More in the brick's [README](../../bricks/checkout-gateway/README.md).
 
 ## HTTP routes
 
-The manifest declares no routes one by one; the brick serves everything under `/api/checkout`. The routes the attack suite reached are listed under Attack tests.
+| Method | Path | Summary |
+| :-- | :-- | :-- |
+| POST | `/api/checkout/webhook` | The payment provider's signed notification |
+| POST | `/api/checkout/sessions` | Start a payment for a list of items |
+| GET | `/api/checkout/sessions/:id` | One payment: any with sessions.read, else one the caller started |
+| GET | `/api/checkout/invoices` | The workspace's invoices, newest first |
+| GET | `/api/checkout/invoices/:id` | One invoice of the workspace |
 
 ## Settings
 

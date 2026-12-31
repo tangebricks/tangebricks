@@ -44,6 +44,8 @@ export function declaredRoutes(manifest: Manifest, notes: Notes = {}) {
   const collect = (at: string, schema: Schema) => {
     for (const key of Object.keys(schema)) if (!KNOWN.has(key)) throw new Error(`${at}: this check does not know the keyword ${key}`);
     if (Array.isArray(schema.oneOf)) return schema.oneOf.forEach((one: Schema) => collect(at, one));
+    // `{}`: any value, so there is no one type to show.
+    if (Object.keys(schema).length === 0) return;
     if ("const" in schema) return void wanted.add(`${at}: ${JSON.stringify(schema.const)}`);
     const types = [schema.type].flat().map(String);
     for (const type of types) wanted.add(`${at}: ${type}`);
@@ -59,6 +61,7 @@ export function declaredRoutes(manifest: Manifest, notes: Notes = {}) {
       const tries = (schema.oneOf as Schema[]).map((one) => errorsOf(at, one, value, extra));
       return tries.find((errors) => errors.length === 0) ?? tries.flat();
     }
+    if (Object.keys(schema).length === 0) return [];
     if ("const" in schema) {
       if (value !== schema.const) return [`${at} is ${JSON.stringify(value)}, declared as ${JSON.stringify(schema.const)}`];
       seen.add(`${at}: ${JSON.stringify(schema.const)}`);
@@ -97,7 +100,7 @@ export function declaredRoutes(manifest: Manifest, notes: Notes = {}) {
     if (route.body && !route.body.required) wanted.add(`${keyOf(route)} body: left out`);
   }
 
-  return {
+  const checker = {
     /** The routes the brick's router has are the declared ones, and each one for clients says what it answers. */
     sameAs(app: Hono<any>) {
       const real = app.routes.filter((r) => r.method !== "ALL" || routes.some((d) => keyOf(d) === `ALL ${r.path}`));
@@ -133,5 +136,16 @@ export function declaredRoutes(manifest: Manifest, notes: Notes = {}) {
       const names = Object.values(notes.undeclared ?? {}).flatMap((fields) => Object.keys(fields));
       expect([...undeclaredSeen].sort()).toEqual([...new Set(names)].sort());
     },
+
+    /** Sends one request to a declared route of `app`, mounted at `prefix`, and checks its answer as `check` does. */
+    sender(app: Hono<any>, env: object, prefix = "") {
+      return async (name: string, headers: Record<string, string>, request: { values?: Record<string, string>; query?: string; body?: unknown } = {}) => {
+        const [method, path] = name.split(" ") as [string, string];
+        const url = `http://localhost${prefix}${path.replace(/:(\w+)/g, (_, key: string) => encodeURIComponent(request.values![key]!))}${request.query ?? ""}`;
+        const body = request.body === undefined ? {} : { body: JSON.stringify(request.body) };
+        return checker.check(name, await app.request(url, { method, headers: { "content-type": "application/json", ...headers }, ...body }, env), request.body);
+      };
+    },
   };
+  return checker;
 }

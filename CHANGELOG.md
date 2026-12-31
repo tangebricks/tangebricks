@@ -379,6 +379,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PX_CLOUDFLARE_OAUTH_CLIENT_ID` and `PX_CLOUDFLARE_OAUTH_CLIENT_SECRET`; without them nothing changes, and pasting a token
   works as before. It was tested against a stand-in, not yet against the real Cloudflare. See
   [Let people connect Cloudflare by signing in](docs/connect-cloudflare-sign-in.md).
+- **The typed client knows what six bricks' routes take and answer**: core-auth, multi-workspace, public-api-keys, rbac-policy,
+  subscription-plans and checkout-gateway. `api.get("/api/workspaces")` is typed from the path to the last field, so a page for
+  sign-in, workspaces, API keys, roles or plans needs no types of its own ([guide](docs/typed-client.md)).
+  - A brick says it in its manifest: the new optional field `answers` of `httpRoutes`, one JSON Schema for each success status. A
+    brick without it works as before. No route behaves differently, and no MCP tool was added or taken away.
+  - A webhook that a payment provider calls is not in the client's types: it wants the provider's signature.
 - **A created app has a typed client for its own API** (#174). `client/api.ts` is a small `fetch` client with no dependency,
   for a browser, a Worker or a script, with a session cookie or an API key. Its types are made from the app's
   `openapi.json`: a wrong field, path or query parameter does not compile. `npm run add-entity` and an upgrade write them

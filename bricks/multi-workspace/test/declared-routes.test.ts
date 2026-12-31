@@ -35,17 +35,8 @@ it("every route takes and answers what the manifest declares", async () => {
     unseen: { "GET /workspaces/:id/invites 200 answer.invites[].createdBy: null": "only an app's own table behind a view has an invite without a maker" },
   });
   declared.sameAs(routes);
-  /** `name` is the declared route; `values` fills its parameters. */
-  const call = async (user: string, name: string, values: Record<string, string> = {}, body?: unknown) => {
-    const [method, path] = name.split(" ") as [string, string];
-    const init = {
-      method,
-      headers: { "x-test-user": user, "content-type": "application/json" },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    };
-    const res = await app.request(`http://localhost${path.replace(/:(\w+)/g, (_, key: string) => values[key]!)}`, init, { DB: db });
-    return declared.check(name, res, body);
-  };
+  const send = declared.sender(app, { DB: db });
+  const call = (user: string, name: string, values: Record<string, string> = {}, body?: unknown) => send(name, { "x-test-user": user }, { values, body });
 
   const { workspace } = await call("ann", "POST /workspaces", {}, { name: "Acme" });
   const id: string = workspace.id;
