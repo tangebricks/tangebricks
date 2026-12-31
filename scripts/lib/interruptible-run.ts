@@ -6,13 +6,19 @@ import type { LedgerData, LedgerStore, TeardownResult } from "../../packages/dep
 export interface InterruptibleRun {
   /** What the run reaches Cloudflare with: refuses everything once the run is interrupted. */
   cloudflareFetch: (request: Request) => Promise<Response>;
-  /** The run's ledger: what the run writes after the interruption is dropped. */
+  /** The run's ledger: once the teardown has begun, what the run writes is dropped. */
   ledgerStore: LedgerStore;
-  /** Stops the run's own requests, waits for the ones on their way, then removes what the ledger lists. */
-  interrupt: () => Promise<TeardownResult>;
-  /** Waits for that teardown. The stopped run fails at once, and a process that ended then would leave the teardown half done. */
-  teardownDone: () => Promise<void>;
+  /** Stops the run's own requests, waits for the ones on their way, removes what the ledger lists, and says what it did. */
+  interrupt: (log: (line: string) => void) => Promise<TeardownResult>;
+  /**
+   * For the end of the command. The stopped run fails at once, long before the teardown is done: after an interruption this
+   * never settles, so that only the signal's handler ends the process, when it has finished and said how it went.
+   */
+  endOfInterruptedRun: () => Promise<void>;
 }
+
+/** After the last answer: time for the run to note the id in it, and for Cloudflare to list what it has just made. */
+const SETTLE_MS = 2_000;
 
 export function interruptibleRun(deps: {
   credentials: { token: string; accountId: string };
@@ -21,7 +27,8 @@ export function interruptibleRun(deps: {
   sleep?: (ms: number) => Promise<void>;
 }): InterruptibleRun {
   let interrupted = false;
-  let teardown: Promise<unknown> = Promise.resolve();
+  let tearingDown = false;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const onTheirWay = new Set<Promise<unknown>>();
   return {
     cloudflareFetch: (request) => {
@@ -39,27 +46,28 @@ export function interruptibleRun(deps: {
     ledgerStore: {
       read: () => deps.ledgerStore.read(),
       write: (data: LedgerData) => {
-        if (!interrupted) deps.ledgerStore.write(data);
+        if (!tearingDown) deps.ledgerStore.write(data);
       },
     },
-    interrupt() {
+    async interrupt(log) {
       interrupted = true;
+      if (onTheirWay.size > 0) {
+        await Promise.all(onTheirWay);
+        await sleep(SETTLE_MS);
+      }
+      tearingDown = true;
       // A create is in the ledger before it is sent, so one that was on its way is found by its name.
-      const removed = Promise.all(onTheirWay).then(() =>
-        runTeardownOnly({
-          credentials: deps.credentials,
-          cloudflareFetch: deps.cloudflareFetch,
-          ledgerStore: deps.ledgerStore,
-          ...(deps.sleep ? { sleep: deps.sleep } : {}),
-        }),
-      );
-      teardown = removed;
-      return removed;
+      const done = await runTeardownOnly({
+        credentials: deps.credentials,
+        cloudflareFetch: deps.cloudflareFetch,
+        ledgerStore: deps.ledgerStore,
+        ...(deps.sleep ? { sleep: deps.sleep } : {}),
+      });
+      log(`teardown: removed ${done.removed.length}, already gone ${done.alreadyGone.length}, not in the ledger ${done.unledgered.length}`);
+      for (const { kind, name } of done.alreadyGone) log(`  was not there: ${kind} ${name}`);
+      for (const { kind, name } of done.unledgered) log(`  left alone: ${kind} ${name}`);
+      return done;
     },
-    teardownDone: () =>
-      teardown.then(
-        () => undefined,
-        () => undefined, // whoever called interrupt() reports it
-      ),
+    endOfInterruptedRun: () => (interrupted ? new Promise<void>(() => {}) : Promise.resolve()),
   };
 }

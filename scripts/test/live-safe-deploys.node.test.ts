@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import { STUDIO_TEST_NAME_POLICY, memoryStore, openLedger } from "../../packages
 import type { LedgerData } from "../../packages/deploy/src/provisioner/index.ts";
 import { interruptibleRun } from "../lib/interruptible-run.ts";
 import { runTeardownOnly } from "../lib/live-studio.ts";
+import { mayRestore } from "../lib/restore-guard.ts";
 import { createAppFetch } from "../lib/safe-deploys/app-fetch.ts";
 import { SAFE_DEPLOYS_CALLS_FILE, SAFE_DEPLOYS_RESULT_FILE } from "../lib/safe-deploys/run.ts";
 import { installSignalTeardown, nodeBundler, runLiveStudioDeploy } from "../live-studio-deploy.ts";
@@ -99,7 +101,19 @@ const healthy = async () => new Response("{}", { status: 200 });
 describe("the safe-deploys drill, rehearsed with the real app on the fake Cloudflare", () => {
   test("every step passes, the evidence holds no secret, and only what the run made is removed", { timeout: 600_000 }, async () => {
     const { fake, root, lines, deps } = await world();
-    const result = await runLiveStudioDeploy(deps);
+    const made: string[] = [];
+    const randomHex = (n: number) => {
+      const value = deps.randomHex(n);
+      if (n >= 16) made.push(value);
+      return value;
+    };
+    const cookies: string[] = [];
+    const workerFetch = async (request: Request) => {
+      const response = await deps.workerFetch(request);
+      for (const line of response.headers.getSetCookie()) cookies.push(line.split(";")[0]!.split("=").slice(1).join("="));
+      return response;
+    };
+    const result = await runLiveStudioDeploy({ ...deps, randomHex, workerFetch });
     expect(result.stoppedBecause, lines.join("\n")).toBeNull();
     expect(result.completed).toBe(true);
     expect(result.steps).toMatchObject({
@@ -125,8 +139,11 @@ describe("the safe-deploys drill, rehearsed with the real app on the fake Cloudf
     expect(restores).toHaveLength(1);
 
     const written = [SAFE_DEPLOYS_RESULT_FILE, SAFE_DEPLOYS_CALLS_FILE].map((name) => readFileSync(join(root, "evidence", "deployed", name), "utf8"));
-    for (const text of [...written, lines.join("\n")]) for (const secret of [TOKEN, ACCOUNT, ROOT_SECRET]) expect(text).not.toContain(secret);
-    for (const text of written) expect(text).not.toContain("fake-subdomain");
+    for (const text of [...written, lines.join("\n")])
+      for (const secret of [TOKEN, ACCOUNT, ROOT_SECRET, ...made, ...cookies.filter((c) => c.length > 16)]) expect(text).not.toContain(secret);
+    for (const text of [...written, lines.join("\n")]) expect(text).not.toContain("fake-subdomain");
+    expect(made.length).toBeGreaterThan(3);
+    expect(cookies.length).toBeGreaterThan(0);
   });
 });
 
@@ -166,28 +183,57 @@ describe("whatever happens, the run's resources go and nothing else does", () =>
     ["production is being uploaded and preview is there", /\/workers\/scripts\/[^/]+-production$/, "PUT"],
   ])("Ctrl+C while %s", { timeout: 120_000 }, async (_, path, method) => {
     const { fake, store, deps } = await world();
-    let pressed: (() => void) | undefined;
+    // Real signals' emitter: a second press must find the handler still there.
+    const signals = new EventEmitter();
+    const said: string[] = [];
+    let pressed = false;
     let exit!: (code: number) => void;
     const exited = new Promise<number>((resolve) => (exit = resolve));
     const slow = async (request: Request) => {
-      if (pressed && request.method === method && path.test(new URL(request.url).pathname)) {
-        const press = pressed;
-        pressed = undefined;
-        press();
+      if (!pressed && request.method === method && path.test(new URL(request.url).pathname)) {
+        pressed = true;
+        signals.emit("SIGINT");
+        expect(signals.emit("SIGINT")).toBe(true);
         await new Promise((resolve) => setTimeout(resolve, 50)); // Cloudflare makes it after the key was pressed
       }
       return fake.fetch(request);
     };
     const run = interruptibleRun({ credentials, cloudflareFetch: slow, ledgerStore: store, sleep: async () => {} });
-    installSignalTeardown({ once: (signal, handler) => void (signal === "SIGINT" && (pressed = handler)), removeListener() {} }, run.interrupt, exit, () => {});
+    installSignalTeardown(
+      signals,
+      () => run.interrupt((line) => said.push(line)),
+      exit,
+      () => {},
+    );
     const running = runLiveStudioDeploy({ ...deps, bundle: quick, workerFetch: healthy, cloudflareFetch: run.cloudflareFetch, ledgerStore: run.ledgerStore });
-    // The run stops at once. The command waits for the teardown before it ends, and then nothing is left.
+    // The run stops at once. The command must not end with it: only the handler ends the process, after the teardown.
     expect((await running).completed).toBe(false);
-    await run.teardownDone();
-    onlyOthersAreLeft(fake);
+    let ended = false;
+    void run.endOfInterruptedRun().then(() => (ended = true));
     expect(await exited).toBe(130);
+    expect(ended).toBe(false);
+    onlyOthersAreLeft(fake);
+    expect(said[0]).toMatch(/^teardown: removed [1-9]\d*, already gone \d+, not in the ledger 0$/);
     expect(store.snapshot()!.entries.length).toBeGreaterThan(0);
     expect(store.snapshot()!.entries.every((e) => e.status === "removed")).toBe(true);
+  });
+
+  test("a log line about a failed check does not show the account's subdomain", { timeout: 120_000 }, async () => {
+    const { lines, deps } = await world();
+    const result = await runLiveStudioDeploy({ ...deps, bundle: quick, workerFetch: async () => new Response("", { status: 500 }) });
+    expect(result.stoppedBecause).toContain("SMOKE_CHECK_FAILED");
+    expect(lines.join("\n")).toContain("SMOKE_CHECK_FAILED");
+    expect(lines.join("\n")).not.toContain("fake-subdomain");
+  });
+
+  test("only the run's own preview database may be restored, and only in the restore phase", () => {
+    const entry = (name: string, id: string, status: "created" | "removed" = "created") => ({ kind: "d1_database" as const, name, id, status, at: "" });
+    const name = "px-tangebricks-test-0a0a0a0a-preview-db";
+    const entries = [entry(name, "mine"), entry("px-tangebricks-test-0a0a0a0a-production-db", "live"), entry(name, "gone", "removed")];
+    const may = (databaseId: string, phase = "data-restore") => mayRestore({ phase, entries, databaseName: name, databaseId });
+    expect(may("mine")).toBe(true);
+    for (const id of ["live", "gone", "somebody-elses"]) expect(may(id)).toBe(false);
+    expect(may("mine", "data-restore-asks")).toBe(false);
   });
 
   test("a ledger that names something else deletes nothing of it", async () => {

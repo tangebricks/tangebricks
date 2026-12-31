@@ -1,4 +1,5 @@
 // Step 7: Studio's root keys are replaced as docs/running-a-studio.md says. Step 8: a move that would delete data stops.
+import { projectSecrets } from "../../../apps/studio-api/src/project-signing.ts";
 import { TABLE } from "./context.ts";
 import type { AppUser, Drill } from "./context.ts";
 
@@ -42,6 +43,9 @@ export async function replaceTheKeys(d: Drill, user: AppUser) {
   env.PX_TELEMETRY_SECRET = newKey("PX_TELEMETRY_SECRET");
   const access = (p.secrets.newAccessKeyPreview = await d.accessKey("preview"));
   p.secrets.newAccessKeyProduction = await d.accessKey("production");
+  const derived = (await projectSecrets(env, p.project, p.orgId))!;
+  p.secrets.newControlPlane = derived.controlPlane;
+  p.secrets.newWebhook = derived.webhook;
   const waiting = (await keys("GET")).appsToDeploy;
   must("both apps still have secrets of the old root key, and work", waiting === 2 && (await user.signedIn()), { waiting });
 

@@ -168,10 +168,11 @@ import {
 } from "./lib/live-studio.ts";
 import type { CallLine, StudioCall, TeardownRecord } from "./lib/live-studio.ts";
 import { recordLiveIntegrity } from "./lib/live-evidence.ts";
-import { redactWorkersDevSubdomains } from "./lib/redact-subdomain.ts";
+import { redactWorkersDevSubdomains, redactWorkersDevText } from "./lib/redact-subdomain.ts";
 import { secondAgentViaMcp } from "./lib/mcp-second-agent.ts";
 import { createCookieClient } from "./lib/cookie-client.ts";
 import { interruptibleRun } from "./lib/interruptible-run.ts";
+import { mayRestore } from "./lib/restore-guard.ts";
 import { createAppFetch } from "./lib/safe-deploys/app-fetch.ts";
 import { SAFE_DEPLOYS_CALLS_FILE, SAFE_DEPLOYS_RESULT_FILE, runSafeDeploys } from "./lib/safe-deploys/run.ts";
 import { auditCliCheck } from "./lib/app-audit-check.ts";
@@ -701,7 +702,7 @@ export async function runLiveStudioDeploy(deps: LiveStudioDeployDeps): Promise<L
   };
   // secrets grows (brick secrets are generated below), so the redactor is rebuilt from it each time
   const hide = (text: string) => createRedactor(Object.values(secrets))(text);
-  const say = (line: string) => log(hide(line));
+  const say = (line: string) => log(redactWorkersDevText(hide(line)));
 
   let phase = "preflight";
   const calls: CallLine[] = [];
@@ -725,16 +726,7 @@ export async function runLiveStudioDeploy(deps: LiveStudioDeployDeps): Promise<L
     ...(deps.rollbackCheck || safeDeploys
       ? {
           allowD1Restore: (databaseId: string) =>
-            phase === "data-restore" &&
-            ledger
-              .entries()
-              .some(
-                (e) =>
-                  e.kind === "d1_database" &&
-                  e.status !== "removed" &&
-                  e.name === `${ownPrefix}${safeDeploys ? "preview" : "production"}-db` &&
-                  e.id === databaseId,
-              ),
+            mayRestore({ phase, entries: ledger.entries(), databaseName: `${ownPrefix}${safeDeploys ? "preview" : "production"}-db`, databaseId }),
         }
       : {}),
   });
@@ -859,6 +851,7 @@ export async function runLiveStudioDeploy(deps: LiveStudioDeployDeps): Promise<L
       say(`1. token verified by Cloudflare through Studio: ${owner.connect.status}, ${(owner.connect.permissions ?? []).length} permissions granted`);
 
       if (safeDeploys) {
+        Object.assign(secrets, { studioSession: session });
         await runSafeDeploys({
           call,
           studioEnv: studio.env,
@@ -1538,7 +1531,7 @@ export async function readDeployedPreviewEntry(studio: { env: StudioApiEnv }, pr
  * teardown runs is ignored.
  */
 export function installSignalTeardown(
-  proc: { once(signal: "SIGINT" | "SIGTERM", handler: () => void): unknown; removeListener(signal: "SIGINT" | "SIGTERM", handler: () => void): unknown },
+  proc: { on(signal: "SIGINT" | "SIGTERM", handler: () => void): unknown; removeListener(signal: "SIGINT" | "SIGTERM", handler: () => void): unknown },
   teardown: () => Promise<unknown>,
   exit: (code: number) => void,
   log: (line: string) => void = (line) => console.error(line),
@@ -1558,8 +1551,9 @@ export function installSignalTeardown(
   };
   const onInt = handler("SIGINT");
   const onTerm = handler("SIGTERM");
-  proc.once("SIGINT", onInt);
-  proc.once("SIGTERM", onTerm);
+  // `on`: with `once` a second Ctrl+C would find no handler and end the process in the middle of the teardown.
+  proc.on("SIGINT", onInt);
+  proc.on("SIGTERM", onTerm);
   return () => {
     proc.removeListener("SIGINT", onInt);
     proc.removeListener("SIGTERM", onTerm);
@@ -3462,7 +3456,7 @@ async function main(argv: string[]): Promise<number> {
   const removeSignalTeardown = installSignalTeardown(
     process,
     () =>
-      run.interrupt().finally(() => {
+      run.interrupt(console.error).finally(() => {
         try {
           releases?.cleanup();
           removeEjectWorkDir();
@@ -3509,7 +3503,7 @@ async function main(argv: string[]): Promise<number> {
       root: repoRoot,
     });
   } finally {
-    await run.teardownDone();
+    await run.endOfInterruptedRun();
     try {
       releases?.cleanup();
       removeEjectWorkDir();
@@ -3518,7 +3512,9 @@ async function main(argv: string[]): Promise<number> {
     }
   }
   removeSignalTeardown();
-  console.log(result.completed ? "live Studio deploy proof: PASSED" : `live Studio deploy proof: FAILED (${result.stoppedBecause})`);
+  console.log(
+    result.completed ? "live Studio deploy proof: PASSED" : `live Studio deploy proof: FAILED (${redactWorkersDevText(result.stoppedBecause ?? "")})`,
+  );
   return result.completed ? 0 : 1;
 }
 
