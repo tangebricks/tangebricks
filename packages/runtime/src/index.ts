@@ -473,10 +473,10 @@ export function buildExecutorsFromCatalog(
   registerCatalogIntegrations(catalog);
   // Story 6.13: the operations of this catalog (a project's catalog includes its imported integrations), looked up
   // before the isolate-wide shipped registry, so a project's own operations resolve here and nowhere else.
-  const catalogOperations = new Map<string, { manifest: IntegrationManifestFile; operation: IntegrationOperation }>();
+  const catalogOperations = new Map<string, { manifest: IntegrationManifestFile; operation: IntegrationOperation; imported?: boolean }>();
   for (const entry of Object.values(catalog.integrations ?? {})) {
     for (const operation of entry.manifest.operations ?? [])
-      catalogOperations.set(`int:${entry.manifest.app}.${operation.operationId}`, { manifest: entry.manifest, operation });
+      catalogOperations.set(`int:${entry.manifest.app}.${operation.operationId}`, { manifest: entry.manifest, operation, imported: entry.scope === "project" });
   }
   const merged = new Map<string, Executor>(baseExecutors);
   const genericExecutor: Executor = async (ctx) => {
@@ -488,9 +488,13 @@ export function buildExecutorsFromCatalog(
       (typeof ctx.data.app === "string" && typeof ctx.data.operationId === "string" ? `int:${ctx.data.app}.${ctx.data.operationId}` : undefined);
 
     if (nodeType) {
-      const reg = catalogOperations.get(nodeType) ?? getRegisteredIntegrationOperation(nodeType);
+      const own = catalogOperations.get(nodeType);
+      const reg = own ?? getRegisteredIntegrationOperation(nodeType);
       if (reg) {
-        const bound = createIntegrationOperationExecutor(reg.manifest, reg.operation, options?.integration);
+        const bound = createIntegrationOperationExecutor(reg.manifest, reg.operation, {
+          ...options?.integration,
+          ...(own?.imported ? { imported: true } : {}),
+        });
         return bound(ctx);
       }
     }
@@ -534,10 +538,18 @@ export function buildExecutorsFromCatalog(
     for (const operation of integrationEntry.manifest.operations ?? []) {
       const nodeType = `int:${integrationEntry.manifest.app}.${operation.operationId}`;
       if (!merged.has(nodeType)) {
-        merged.set(nodeType, createIntegrationOperationExecutor(integrationEntry.manifest, operation, options?.integration));
+        merged.set(
+          nodeType,
+          createIntegrationOperationExecutor(integrationEntry.manifest, operation, {
+            ...options?.integration,
+            ...(integrationEntry.scope === "project" ? { imported: true } : {}),
+          }),
+        );
       }
     }
   }
   assertNoPlaceholderExecutors(merged, options?.environment);
   return merged;
 }
+
+export { CONNECTION_ADDRESS_CHANGED, SAVED_FOR_CATALOG, SAVED_FOR_NONE, addressText, fitsAddress, otherAddress, savedForApi } from "./saved-address.ts";

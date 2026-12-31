@@ -25,6 +25,15 @@ export interface ConnectionLookupSelector {
   workspaceId?: string;
 }
 
+/** The API a connection is asked for: where its key is about to be sent. */
+export interface ConnectionUse {
+  app: string;
+  /** Imported into the project, not an app of the shipped catalog. */
+  imported: boolean;
+  baseUrl: string;
+  allowedHosts: readonly string[];
+}
+
 /** What an executor is given. Built by the runtime from the node and the manifest, never from the raw env. */
 export interface ExecutionContext {
   nodeId: string;
@@ -55,9 +64,10 @@ export interface ExecutionContext {
   /**
    * Returns an authenticated connection object or credential bundle by name or selector when provided by the host.
    * Supports both synchronous in-memory connections and asynchronous D1 `px_connections` unsealing + OAuth2 auto-refresh.
+   * `use` is the API the connection is for: a stored key saved for another address is refused (story 14.48).
    * Any string values inside the returned connection are automatically tracked for telemetry redaction.
    */
-  connection?<T = Record<string, unknown>>(nameOrSelector: string | ConnectionLookupSelector): T;
+  connection?<T = Record<string, unknown>>(nameOrSelector: string | ConnectionLookupSelector, use?: ConnectionUse): T;
   /**
    * Structured, secret-redacted logger automatically correlated to the active runId, workflowId,
    * revision, nodeId, brickId, workspaceId, and requestId.

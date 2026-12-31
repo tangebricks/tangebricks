@@ -17,6 +17,7 @@ import { recordedAfter } from "./recorded-after.ts";
 import { wasCommittedAs } from "../../../packages/mcp-server/src/repeated-ops.ts";
 import { ACCESS_ENDED_CLOSE_CODE, SOCKET_ID_PATTERN, mayHoldSocket, openSockets, socketSessionTag, socketTokenTag, socketUserTag } from "./socket-access.ts";
 import { InboxPusher } from "./push/send.ts";
+import { API_ADDRESSES_PATH, addressesAtUpgrade, addressesIn, noteAddressesAtUpgrade } from "./key-addresses.ts";
 import { answerBlueprintPart } from "./blueprint-export.ts";
 import { catalog } from "@tangebricks/assembler/catalog";
 
@@ -875,6 +876,7 @@ CREATE TABLE IF NOT EXISTS px_connections (
   refresh_lock_until INTEGER,
   last_checked_at TEXT,
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  saved_for TEXT,
   PRIMARY KEY (project_id, ref)
 );
 CREATE INDEX IF NOT EXISTS idx_px_connections_project_app ON px_connections(project_id, app, status);
@@ -1022,6 +1024,7 @@ export const MEMBER_REMOVED_CLOSE_CODE = ACCESS_ENDED_CLOSE_CODE;
  * client a sign-in began with (14.41).
  */
 const STUDIO_ADDED_COLUMNS: readonly AddedColumn[] = [
+  { table: "px_connections", column: "saved_for", type: "TEXT" },
   { table: "projects", column: "org_id", type: "TEXT NOT NULL DEFAULT 'org_default'" },
   { table: "deployments", column: "rollback_from_deploy_id", type: "TEXT" },
   { table: "studio_mcp_tokens", column: "project_id", type: "TEXT" },
@@ -1165,7 +1168,7 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
     ),
     db.prepare("CREATE INDEX IF NOT EXISTS studio_connection_requests_project_idx ON studio_connection_requests(project_id, status)"),
     db.prepare(
-      "CREATE TABLE IF NOT EXISTS px_connections (ref TEXT NOT NULL, project_id TEXT NOT NULL DEFAULT 'default', env_name TEXT NOT NULL DEFAULT 'preview', workspace_id TEXT NOT NULL DEFAULT 'default', app TEXT NOT NULL, auth_type TEXT NOT NULL DEFAULT 'apiKey', label TEXT NOT NULL DEFAULT '', scopes_json TEXT NOT NULL DEFAULT '[]', ciphertext_b64 TEXT NOT NULL, iv_b64 TEXT NOT NULL, key_hint TEXT NOT NULL DEFAULT '••••', status TEXT NOT NULL DEFAULT 'connected', expires_at INTEGER, refresh_lock_until INTEGER, last_checked_at TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (project_id, ref))",
+      "CREATE TABLE IF NOT EXISTS px_connections (ref TEXT NOT NULL, project_id TEXT NOT NULL DEFAULT 'default', env_name TEXT NOT NULL DEFAULT 'preview', workspace_id TEXT NOT NULL DEFAULT 'default', app TEXT NOT NULL, auth_type TEXT NOT NULL DEFAULT 'apiKey', label TEXT NOT NULL DEFAULT '', scopes_json TEXT NOT NULL DEFAULT '[]', ciphertext_b64 TEXT NOT NULL, iv_b64 TEXT NOT NULL, key_hint TEXT NOT NULL DEFAULT '••••', status TEXT NOT NULL DEFAULT 'connected', expires_at INTEGER, refresh_lock_until INTEGER, last_checked_at TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now')), saved_for TEXT, PRIMARY KEY (project_id, ref))",
     ),
     db.prepare("CREATE INDEX IF NOT EXISTS idx_px_connections_project_app ON px_connections(project_id, app, status)"),
     db.prepare(
@@ -1512,6 +1515,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         }
       }
     }
+    noteAddressesAtUpgrade(this.ctx.storage.sql);
     this.proposalColumnsReady = proposalColumnsReady;
     this.tablesInitialized = proposalColumnsReady;
   }
@@ -3320,6 +3324,11 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
           return Response.json({ error: { code: "PURGE_FAILED", message } }, { status: 503 });
         }
       });
+    }
+
+    if (request.method === "GET" && url.pathname === API_ADDRESSES_PATH) {
+      const { state } = this.getProjectState(url.searchParams.get("project") ?? "");
+      return Response.json({ now: addressesIn(state), atUpgrade: addressesAtUpgrade(this.ctx.storage.sql) });
     }
 
     if (request.method === "GET" && url.pathname === "/state") {

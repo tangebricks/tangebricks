@@ -1,5 +1,8 @@
 // Issue #218: a project's sealed secrets, moved from index.ts: the list (never a value), sealing or rotating one, and
 // deleting one. Only a person writes or deletes a secret; an agent's token is refused.
+import { catalog } from "@tangebricks/assembler/catalog";
+import { fillKeyAddresses } from "../key-addresses.ts";
+import { savedForOther } from "../step-connections.ts";
 import { Hono } from "hono";
 import { z } from "zod";
 import { ofWorkflow, isValidSecretRefHandle, PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
@@ -91,7 +94,7 @@ export function createSecretRoutes() {
 
     const livePxRows = await envDb
       .prepare(
-        `SELECT ref, app, auth_type, label, scopes_json, key_hint, status, expires_at, last_checked_at, updated_at
+        `SELECT ref, app, auth_type, label, scopes_json, key_hint, status, expires_at, last_checked_at, updated_at, saved_for
          FROM px_connections
          WHERE project_id = ?`,
       )
@@ -107,7 +110,9 @@ export function createSecretRoutes() {
         expires_at: string | null;
         last_checked_at: string | null;
         updated_at: string;
+        saved_for: string | null;
       }>();
+    await fillKeyAddresses(c.env, envDb, project, livePxRows.results ?? []);
     const livePxByRef = new Map<
       string,
       {
@@ -120,6 +125,7 @@ export function createSecretRoutes() {
         expires_at: string | null;
         last_checked_at: string | null;
         updated_at: string;
+        saved_for: string | null;
       }
     >();
     for (const r of livePxRows.results ?? []) {
@@ -293,6 +299,11 @@ export function createSecretRoutes() {
       };
     });
 
+    // Story 14.48: a key whose app has another address now.
+    for (const secret of secrets) {
+      const live = livePxByRef.get(String(secret.ref));
+      secret.saveAgain = live ? savedForOther(current.state, { ref: String(secret.ref), ...live }, catalog) : null;
+    }
     return c.json({ project, secrets, connectionRequests }, 200);
   });
 

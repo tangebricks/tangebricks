@@ -82,6 +82,15 @@ export function validateRawPathTemplate(rawPath: string, app: string): void {
   }
 }
 
+/** Whether a URL's path is the API's base path or one below it: one host can serve many customers by path. */
+export function isBelowBase(manifest: Pick<IntegrationManifestFile, "baseUrl">, url: URL): boolean {
+  const base = new URL(manifest.baseUrl).pathname.replace(/\/+$/, "");
+  // A server may read an encoded slash as a slash.
+  const decoded = url.pathname.replace(/%2e/gi, ".").replace(/%2f|%5c/gi, "/");
+  if (decoded.split("/").includes("..")) return false;
+  return url.pathname === base || url.pathname.startsWith(`${base}/`);
+}
+
 export function validateAndBuildTargetUrl(manifest: IntegrationManifestFile, rawPath: string): URL {
   validateRawPathTemplate(rawPath, manifest.app);
 
@@ -113,6 +122,11 @@ export function validateAndBuildTargetUrl(manifest: IntegrationManifestFile, raw
 
   if (targetUrl.protocol !== "https:") {
     throw new Error(`INTEGRATION_HOST_FORBIDDEN: Target URL "${targetUrl.toString()}" must use HTTPS protocol`);
+  }
+
+  // As the URL parser reads it: other spellings of ".." are resolved by now.
+  if (!isBelowBase(manifest, targetUrl)) {
+    throw new Error(`INTEGRATION_HOST_FORBIDDEN: Path "${rawPath}" for integration "${manifest.app}" leaves its base URL ${manifest.baseUrl}`);
   }
 
   if (!manifest.allowedHosts.includes(targetUrl.hostname)) {

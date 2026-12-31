@@ -2,6 +2,7 @@ import { validateGraph } from "@tangebricks/sdk";
 import type {
   BrickManifest,
   ConnectionLookupSelector,
+  ConnectionUse,
   D1Like,
   ExecutionContext,
   Executors,
@@ -184,6 +185,8 @@ export interface RunGraphOptions {
   connectionDb?: D1Like;
   /** Story 14.27: the host's connection table serves several environments (see ResolveCaseAConnectionOptions). Set by the host only. */
   separateProduction?: boolean;
+  /** Every saved key has the address it is for (Studio): one without is not used (story 14.48). */
+  savedAddresses?: boolean;
   /** Studio: the OAuth clients a sign-in is renewed with (ResolveCaseAConnectionOptions). */
   oauthClients?: OAuthClientLookup;
   /**
@@ -789,7 +792,7 @@ export async function runGraph(
                   ? (options.env.__OAUTH_FETCHER as (input: string | URL | Request, init?: RequestInit) => Promise<Response>)
                   : undefined;
 
-          const connection = <T = Record<string, unknown>>(nameOrSelector: string | ConnectionLookupSelector): T | Promise<T> => {
+          const connection = <T = Record<string, unknown>>(nameOrSelector: string | ConnectionLookupSelector, use?: ConnectionUse): T | Promise<T> => {
             const handedIn = handedInConnection(options.connections, nameOrSelector, workspaceId) ?? envConnection(options.env, nameOrSelector);
             if (handedIn) {
               collectSecretStringsFromValue(handedIn, trackedSecrets);
@@ -805,6 +808,7 @@ export async function runGraph(
             if (connectionDb) {
               const inferredApp = node.type.startsWith("int:") ? node.type.slice("int:".length).split(".")[0] : undefined;
               return resolveCaseAConnection(nameOrSelector, {
+                ...(use ? { use } : {}),
                 db: connectionDb,
                 connKey,
                 telemetryWrite,
@@ -817,6 +821,7 @@ export async function runGraph(
                     : {}),
                 envName: options.connectionEnvName ?? (typeof options.env?.PX_ENV === "string" ? options.env.PX_ENV : "preview"),
                 ...(options.separateProduction ? { separateProduction: true } : {}),
+                ...(options.savedAddresses ? { savedAddresses: true } : {}),
                 ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),
                 workspaceId,
                 defaultApp: inferredApp,
@@ -1116,6 +1121,8 @@ export class RuntimeGraphWorkflow {
     connections?: Readonly<Record<string, Record<string, unknown>>>;
     connectionDb?: RunGraphOptions["connectionDb"];
     separateProduction?: boolean;
+    /** Every saved key has the address it is for (Studio): one without is not used (story 14.48). */
+    savedAddresses?: boolean;
     oauthClients?: OAuthClientLookup;
     connectionSteps?: RunGraphOptions["connectionSteps"];
     connectionEnvName?: string;
@@ -1134,6 +1141,7 @@ export class RuntimeGraphWorkflow {
       payload: options.payload,
       ...(options.connectionDb ? { connectionDb: options.connectionDb } : {}),
       ...(options.separateProduction ? { separateProduction: true } : {}),
+      ...(options.savedAddresses ? { savedAddresses: true } : {}),
       ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),
       ...(options.connectionSteps ? { connectionSteps: options.connectionSteps } : {}),
       ...(options.connectionEnvName ? { connectionEnvName: options.connectionEnvName } : {}),

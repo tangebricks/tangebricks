@@ -120,6 +120,11 @@ const READINESS_COPY: Readonly<Record<string, Entry>> = {
     fix: "Open the step to pick a saved connection; add one in Connections first if there is none.",
     action: "Open the step",
   }),
+  CONNECTION_ADDRESS_CHANGED: (s) => ({
+    sentence: `${stepName(s)} calls an app whose address changed after its key was saved.`,
+    fix: "Look at the new address in Connections. If you trust it, save the key again there.",
+    action: "Open the step",
+  }),
   SECRET_MISSING: secretNeed("has no value"),
   SECRET_EXPIRED: secretNeed("has expired"),
   SECRET_REVOKED: secretNeed("was revoked"),

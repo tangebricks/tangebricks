@@ -1,4 +1,7 @@
 // Issue #218: a project's connections and the requests for them, moved from index.ts.
+import { fillKeyAddresses } from "../key-addresses.ts";
+import { savedForOther } from "../step-connections.ts";
+import { catalog } from "@tangebricks/assembler/catalog";
 import { reservedNameRefusal } from "../reserved-secret-names.ts";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -111,9 +114,11 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
 
     const envDb = db;
     await ensureConnectionsTable(envDb);
+    /** Why the key has to be saved again before its app's steps use it, or null (story 14.48). */
+    const saveAgain = (row: { ref: string; app: string; saved_for: string | null } | undefined) => (row ? savedForOther(current.state, row, catalog) : null);
     const livePxRows = await envDb
       .prepare(
-        `SELECT ref, app, auth_type, label, scopes_json, key_hint, status, expires_at, last_checked_at, updated_at
+        `SELECT ref, app, auth_type, label, scopes_json, key_hint, status, expires_at, last_checked_at, updated_at, saved_for
          FROM px_connections
          WHERE project_id = ?
          ORDER BY ref ASC`,
@@ -130,7 +135,9 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
         expires_at: string | null;
         last_checked_at: string | null;
         updated_at: string;
+        saved_for: string | null;
       }>();
+    await fillKeyAddresses(c.env, envDb, project, livePxRows.results ?? []);
     const livePxByRef = new Map<string, (typeof livePxRows.results)[number]>();
     for (const r of livePxRows.results ?? []) {
       livePxByRef.set(r.ref, r);
@@ -193,6 +200,7 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
         updatedAt: livePx?.updated_at ?? meta.updated_at,
         // When a provider sign-in last completed (set only by the OAuth callback); null for a typed value.
         authorizedAt: meta.authorized_at ?? null,
+        saveAgain: saveAgain(livePx),
       });
     }
 
@@ -221,6 +229,7 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
         usedBy: usedByMap.get(ref) ?? [],
         createdBy: "system",
         updatedAt: livePx.updated_at,
+        saveAgain: saveAgain(livePx),
       });
     }
 

@@ -1,7 +1,7 @@
 import type { IntegrationManifestFile, IntegrationOperation } from "@tangebricks/assembler";
 import { IntegrationCallError } from "./errors.ts";
 import { isPlainObject } from "./redaction.ts";
-import { getByDotPath, setByDotPath } from "./request-build.ts";
+import { getByDotPath, isBelowBase, setByDotPath } from "./request-build.ts";
 
 export function parseLinkNextUrl(linkHeader: string | null): string | null {
   if (!linkHeader) return null;
@@ -90,15 +90,35 @@ function checkedPageUrl(manifest: IntegrationManifestFile, state: PaginationStat
 }
 
 /**
+ * A project's own API with a key: a page URL the step gives, or one read from a field its manifest names, stays below the base
+ * URL the key was saved for (story 14.48). A Link header is the API's own word and may lead elsewhere on its hosts.
+ */
+function requireBelowBase(manifest: IntegrationManifestFile, url: URL): void {
+  if (manifest.auth.type === "none" || isBelowBase(manifest, url)) return;
+  throw new IntegrationCallError(
+    `INTEGRATION_HOST_FORBIDDEN: Pagination page URL "${url.origin}${url.pathname}" is not below ${manifest.baseUrl}. Import the API with a shorter base URL to follow it.`,
+    { code: "INTEGRATION_HOST_FORBIDDEN" },
+  );
+}
+
+/**
  * Story 6.14: continue a `link` or `bodyNextUrl` operation from the next URL an earlier run returned as `nextCursor`.
  * The URL passes the same checks as a followed next link before anything is fetched.
  */
-export function continueFromPageUrl(manifest: IntegrationManifestFile, operation: IntegrationOperation, state: PaginationState, pageUrl: string): void {
+export function continueFromPageUrl(
+  manifest: IntegrationManifestFile,
+  operation: IntegrationOperation,
+  state: PaginationState,
+  pageUrl: string,
+  imported = false,
+): void {
   const style = operation.pagination?.style;
   if (style !== "link" && style !== "bodyNextUrl") {
     throw new IntegrationCallError(`INTEGRATION_INVALID_PARAM: pageUrl applies only to link or bodyNextUrl pagination`, { code: "INTEGRATION_INVALID_PARAM" });
   }
-  state.currentPageUrl = checkedPageUrl(manifest, state, pageUrl, "page URL");
+  const url = checkedPageUrl(manifest, state, pageUrl, "page URL");
+  if (imported) requireBelowBase(manifest, url);
+  state.currentPageUrl = url;
 }
 
 export function updatePaginationOnPage(
@@ -108,6 +128,7 @@ export function updatePaginationOnPage(
   status: number,
   parsedBody: unknown,
   headers: Headers,
+  imported = false,
 ): boolean {
   state.lastStatus = status;
   state.lastHeaders = headers;
@@ -211,7 +232,9 @@ export function updatePaginationOnPage(
       state.nextCursor = nextUrlStr;
       return false;
     }
-    state.currentPageUrl = checkedPageUrl(manifest, state, nextUrlStr, "body URL");
+    const nextUrl = checkedPageUrl(manifest, state, nextUrlStr, "body URL");
+    if (imported) requireBelowBase(manifest, nextUrl);
+    state.currentPageUrl = nextUrl;
     return true;
   }
 

@@ -1,5 +1,5 @@
 import { ArrowsClockwiseIcon, CubeIcon, FlowArrowIcon, KeyIcon, PlusIcon, PulseIcon, TrashIcon } from "@phosphor-icons/react";
-import { CONNECTIONS_COPY } from "../../copy/connections.ts";
+import { CONNECTIONS_COPY, STATUS_WORDS } from "../../copy/connections.ts";
 import type { DescribedError } from "../../copy/errors.ts";
 import type { Permission } from "../../data/permissions.ts";
 import type { StudioSecretMetadata, StudioSecretUsedByTarget } from "../../types.ts";
@@ -11,6 +11,7 @@ import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { Tag } from "../../ui/tag.tsx";
 import { relativeAge } from "../../copy/time.ts";
 import { kindWord, typedSecretFace } from "./secret-face.ts";
+import type { Face } from "./secret-face.ts";
 
 // Story 11.10 (EXPERIENCE.md Connections; DESIGN.md: a status is a dot and a word): the secrets Studio keeps sealed. Each
 // row shows the name and handle, the status ("Saved": Studio holds the value; nothing has signed in with it), the kind,
@@ -120,7 +121,7 @@ function SecretRow({
   onOpenTarget,
 }: SecretsSectionProps & { secret: StudioSecretMetadata }) {
   const copy = CONNECTIONS_COPY.secrets;
-  const face = typedSecretFace(secret.status);
+  const face: Face = secret.saveAgain ? { status: "warn", word: STATUS_WORDS.saveAgain } : typedSecretFace(secret.status);
   const missing = secret.status === "missing";
   const checked = relativeAge(secret.lastCheckedAt, now);
   const failure = rowErrors[secret.ref];
@@ -145,6 +146,11 @@ function SecretRow({
             )}
             {checked ? <span className="tabular-nums">{copy.valueRead(checked)}</span> : null}
           </p>
+          {secret.saveAgain ? (
+            <p data-testid={`secret-save-again-${secret.ref}`} className="type-caption text-text-secondary">
+              {CONNECTIONS_COPY.saveAgain(secret.saveAgain)}
+            </p>
+          ) : null}
         </div>
         {gate.allowed ? (
           <div className="flex shrink-0 items-center gap-2">

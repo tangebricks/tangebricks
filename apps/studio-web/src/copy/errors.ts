@@ -499,6 +499,10 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   SECRET_NOT_UNBOUND: { sentence: "The secret is still in use, so Studio didn't delete it.", fix: "Try again in a moment." },
   SECRET_CHANGED_MEANWHILE: { sentence: "Someone else changed this secret at the same moment, so nothing was saved.", fix: "Try again." },
   SECRET_NEEDS_ONE_VALUE: { sentence: "Deploys use this secret as one value, so it can't hold several.", fix: "Save these credentials under another name." },
+  CONNECTION_ADDRESS_CHANGED: {
+    sentence: "This app's address changed after its key was saved, so the key wasn't used and nothing was sent.",
+    fix: "If you trust the new address, save the key again in Connections.",
+  },
   CONNECTION_USES_SIGN_IN: { sentence: "This app is connected by signing in, so a key can't replace it.", fix: "Sign in again from Connections." },
   CONNECTION_HAS_SEVERAL_VALUES: {
     sentence: "This connection holds more than one value, so one key can't replace it.",
