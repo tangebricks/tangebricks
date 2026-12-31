@@ -107,7 +107,7 @@ describe("the address a key is saved for", () => {
 
   it("no spelling of a path leaves the base address", () => {
     const manifest = { app: "pets", baseUrl: home.baseUrl, allowedHosts: ["api.pets.example"] } as never;
-    for (const path of ["/.%2e/v2/pets", "/%2e./v2/pets", "/%2E%2E/v2/pets", "/.\t./v2/pets", "/a/../../v2"])
+    for (const path of ["/.%2e/v2/pets", "/%2e./v2/pets", "/%2E%2E/v2/pets", "/.\t./v2/pets", "/a/../../v2", "/..%2fv2/pets", "/%2e%2E%5Cv2"])
       expect(() => validateAndBuildTargetUrl(manifest, path), path).toThrow("INTEGRATION_HOST_FORBIDDEN");
     expect(validateAndBuildTargetUrl(manifest, "/pets/./1").pathname).toBe("/v1/pets/1");
   });

@@ -66,7 +66,7 @@ export function savedForOther(state: State, row: { ref: string; app: string; sav
   const app = appOfKey(row.app);
   const shipped = catalog.integrations?.[app]?.manifest;
   const manifest = shipped ?? state?.integrations?.[app]?.manifest;
-  if (!manifest) return null;
+  if (!manifest || manifest.auth.type === "none") return null;
   const use = { app, imported: !shipped, baseUrl: manifest.baseUrl, allowedHosts: manifest.allowedHosts };
   return fitsAddress(row.saved_for, use) ? null : otherAddress(row.ref, row.saved_for, use);
 }
@@ -150,7 +150,7 @@ export async function needsWithSavedConnections<N extends Need>(
   // shared ones count first.
   const lastOf = (app: string) => {
     const ofApp = liveRows.filter((row) => row.app === app && !row.production);
-    return rows.get(app) ?? ofApp.find((row) => row.workspace_id === "default") ?? ofApp[0];
+    return ofApp.find((row) => row.ref === app) ?? ofApp.find((row) => row.workspace_id === "default") ?? ofApp[0];
   };
   const moved = [...steps.map((step) => ({ step, row: rows.get(step.ref) })), ...unnamed.map((step) => ({ step, row: lastOf(step.app) }))].flatMap(
     ({ step, row }): Need[] => {

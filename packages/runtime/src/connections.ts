@@ -1,6 +1,6 @@
 import type { ConnectionLookupSelector, ConnectionUse, D1Like, D1Statement } from "@tangebricks/sdk";
 import { collectSecretStringsFromValue, insertStructuredLog } from "@tangebricks/telemetry";
-import { requireSavedFor } from "./saved-address.ts";
+import { addressText, requireSavedFor } from "./saved-address.ts";
 
 const OAUTH_REFRESH_BUFFER_MS = 60_000;
 const REFRESH_LOCK_DURATION_MS = 15_000;
@@ -986,7 +986,7 @@ export async function resolveCaseAConnection(
         }
         const ownTokenUrl = client?.tokenUrl || (typeof decrypted.tokenUrl === "string" && decrypted.tokenUrl.trim());
         // The guess below is for apps of the catalog. An imported API's name says nothing about where it is.
-        if (!ownTokenUrl && options.use?.imported) {
+        if (!ownTokenUrl && (options.use?.imported || addressText(row.saved_for) !== null)) {
           throw new Error(
             `CONNECTION_EXPIRED: Connection "${row.ref}" for app "${row.app}" is expired, and it was saved without the address to renew it at. Save it again.`,
           );

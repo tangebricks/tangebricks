@@ -85,6 +85,9 @@ export function validateRawPathTemplate(rawPath: string, app: string): void {
 /** Whether a URL's path is the API's base path or one below it: one host can serve many customers by path. */
 export function isBelowBase(manifest: Pick<IntegrationManifestFile, "baseUrl">, url: URL): boolean {
   const base = new URL(manifest.baseUrl).pathname.replace(/\/+$/, "");
+  // A server may read an encoded slash as a slash.
+  const decoded = url.pathname.replace(/%2e/gi, ".").replace(/%2f|%5c/gi, "/");
+  if (decoded.split("/").includes("..")) return false;
   return url.pathname === base || url.pathname.startsWith(`${base}/`);
 }
 

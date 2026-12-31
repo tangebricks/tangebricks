@@ -149,7 +149,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Built-in apps are not affected: a new version may change their address.
   - A sign-in for an imported API is renewed only at a token address that was saved with it, and a `pageUrl` that a step gives
     must be below the API's base URL. So must a next page that is read from a field of the answer, for an imported API with a
-    key. If your API's pages are elsewhere on its host, import it with a shorter base URL.
+    key. If your API's pages are elsewhere on its host, import it with a shorter base URL and save its key
+    again.
 - **The runtime keeps the address of a stored connection.** `px_connections` has a new column `saved_for`; the runtime adds it
   to a table that lacks it. An app that writes this table itself can leave it empty, and its connections work as before.
 - **Studio: a key you chose for a workflow step ends with the step.** When a step or its workflow is removed, or its trigger is
