@@ -563,14 +563,15 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 14.46: multi-workspace 3.0.0 (a version bump only, no migration) changes both again.
       // Story 14.47: credit-wallet 3.0.0 (its migration 0006 and its permissions) changes both; the export leaves the invites'
       // token out, which changes privacy.generated.ts here and in the app below.
-      "project.json": "345a5e8cd856e1052b26bb894112cabbd14da91d2ed55e97086f2cbc21284916",
+      // Story 14.50: dynamic-entities 1.2.0 (a version bump only) changes project.json and the entry's BUILD_SHA.
+      "project.json": "7287e6833fd76e76c45fe94eade591532ba8297ba042903ab9f4f3af0c429096",
       "src/entities.json": "5b153446783e693c0ada62b9c2626071e38f3e3e9bb047dd5a3a39c24179ba0a",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 1.10: only the entry changed (purge, including the declared entity's table, and the suspension check).
       // Story 4.17: the entity guards are mounted per entity of entities.json at start (a loop, not one line each).
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
       // Story 14.15: /readyz reads the columns of the entities' tables, so the entry of an app with entities changed.
-      "src/index.ts": "4230c842272716e2d10b5c6296e3642239c52b01bb00905e85869468fafa4c0e",
+      "src/index.ts": "8afbef99f39946e82d4d0a9e9d177c30e57a1b2e8efd1c1783bc65a9378e544c",
       "src/privacy.generated.ts": "a8e15d3528c73b11aa2ad3a721a1a5abe9a23b55c6d6cefcd56b639c4e7ebc7b",
       "wrangler.jsonc": "dce4f2410380b3d6191f87b3800b03e590155dbb167d2bd9a8364dce47c410c3",
     });

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "scripting-sandbox",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "trust": "first-party",
   "provides": [
     "scripting-sandbox"

@@ -113,6 +113,8 @@ function isNonRetryable(error: unknown): boolean {
   if (e === null || typeof e !== "object") return false;
   if (e.retryable === false) return true;
   if (e.code === "INTEGRATION_UNSUPPORTED_FEATURE") return true;
+  // Story 14.50: what is not configured is not configured a few seconds later either.
+  if (e.code === "NOT_CONFIGURED") return true;
   // A 4xx means the request itself is wrong, so repeating it cannot help (408 and 429 are the transient ones).
   return typeof e.status === "number" && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429;
 }

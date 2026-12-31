@@ -399,6 +399,33 @@ describe("edge cases found in review", () => {
     expect(r.out).toContain("follow-up: its npm dependencies changed");
   });
 
+  test("a step that may be retried, or that uses the app's database, is a follow-up; any other change of a step holds (story 14.50)", () => {
+    const NAME = "@tangebricks/in-app-notifications";
+    type Step = Record<string, unknown>;
+    const stepOf = (m: Record<string, unknown>) => (m.nodes as Step[])[0]!;
+    const of = (change: (step: Step, m: Record<string, unknown>) => void) => {
+      current.manifest[NAME] = (m) => {
+        delete stepOf(m).idempotent;
+        delete stepOf(m).bindings;
+      };
+      const release: Release = { version: bump(pinned(NAME), 2), manifest: (m) => change(stepOf(m), m) };
+      try {
+        return run(app(), [], fakeRegistry({ [NAME]: release })).out;
+      } finally {
+        delete current.manifest[NAME];
+      }
+    };
+    const free = of((step) => Object.assign(step, { idempotent: true, bindings: ["DB"] }));
+    expect(free).not.toContain("held back");
+    expect(free).toContain("follow-up: it changes how its workflow steps run");
+
+    const held = "held back: its manifest changes nodes";
+    expect(of((step) => void (step.bindings = ["DB", "FIXTURE_KV"]))).toContain(held); // a binding the app was never asked for
+    expect(of((step) => void (step.executor = "anotherExport"))).toContain(held);
+    expect(of((step) => void (step.sideEffects = "none"))).toContain(held);
+    expect(of((_, m) => void (m.nodes = []))).toContain(held);
+  });
+
   test("wrangler.jsonc with an inline comment and a trailing comma still has its env blocks and binding", () => {
     const dir = app();
     const text = read(dir, "wrangler.jsonc")

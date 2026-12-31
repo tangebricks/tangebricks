@@ -1,5 +1,6 @@
 import { transform } from "sucrase";
 import { IntegrationManifestSchema, PROJECT_INTEGRATIONS_FILE, formatIssues } from "@tangebricks/assembler";
+import { PROJECT_ENTITIES_FILE } from "../project-entities.ts";
 import { offersMcpOAuth, resolvePublicMode } from "../public-mode.ts";
 import { LexError, lexModule, rewriteSpecifiers } from "./lexer.ts";
 import { sha256Hex } from "./manifest.ts";
@@ -209,7 +210,9 @@ export async function compose(input: ComposeInput): Promise<ComposeResult> {
   let usesNode = false;
 
   // 1–2. The app's modules, from src/index.ts outward.
-  const queue = ["src/index.ts"];
+  // The deploy entry imports the declared entities too (story 14.50), also when the app itself does not.
+  const hasEntities = typeof files[PROJECT_ENTITIES_FILE] === "string";
+  const queue = ["src/index.ts", ...(hasEntities ? [PROJECT_ENTITIES_FILE] : [])];
   const seen = new Set<string>();
   while (queue.length > 0) {
     const path = queue.shift()!;
@@ -288,6 +291,7 @@ export async function compose(input: ComposeInput): Promise<ComposeResult> {
   const deployOptions = [
     `environment: ${JSON.stringify(input.environment)}`,
     ...(integrations ? [`projectIntegrations: ${integrations}`] : []),
+    ...(hasEntities ? ["entities"] : []),
     ...(fixtures ? ["fixtures: { manifests: fixtureManifests, executors: fixtureExecutors }"] : []),
   ].join(", ");
   const kitImport = (path: string) => {
@@ -302,6 +306,7 @@ export async function compose(input: ComposeInput): Promise<ComposeResult> {
     `import { createProofRoutes } from ${kitImport(platform.proofRoutes)};`,
     `import { createDeployBricks } from ${kitImport(platform.catalogBricks)};`,
     ...(publicMode ? [] : [`import demoHtml from ${kitImport(platform.demoHtml)};`]),
+    ...(hasEntities ? [`import entities from ${JSON.stringify(relativeSpecifier(MAIN_MODULE, appModuleName(PROJECT_ENTITIES_FILE)))};`] : []),
     ...(fixtures ? [`import { fixtureExecutors, fixtureManifests } from ${kitImport(fixtures)};`] : []),
     `const bricks = createDeployBricks({ ${deployOptions} });`,
     `export class ${manifest.workflowClass} extends createGraphRunner(bricks) {}`,

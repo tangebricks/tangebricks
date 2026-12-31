@@ -4,6 +4,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { gzipSync } from "node:zlib";
 import type { Plugin, PluginBuild } from "esbuild";
 import { findDynamicEvaluation } from "@tangebricks/harness";
+import { PROJECT_ENTITIES_FILE } from "./project-entities.ts";
 import { IntegrationManifestSchema, PROJECT_INTEGRATIONS_FILE, formatIssues } from "@tangebricks/assembler";
 import { STARTUP_LIMIT_MS, WORKER_SIZE_LIMIT_BYTES } from "@tangebricks/sdk";
 import { WORKFLOW_CLASS } from "./worker/graph-run.ts";
@@ -287,9 +288,11 @@ export async function bundleWorker(options: BundleWorkerOptions): Promise<Worker
   const fixtures = options.fixtureBricksModule ? JSON.stringify(slash(resolve(options.fixtureBricksModule))) : null;
   // Story 6.13: the project's imported integrations, written by the assembler, go into this app's Workflow registry.
   const projectIntegrations = readProjectIntegrations(projectDir);
+  const hasEntities = existsSync(join(projectDir, PROJECT_ENTITIES_FILE));
   const deployOptions = [
     ...(options.environment !== undefined ? [`environment: ${JSON.stringify(options.environment)}`] : []),
     ...(projectIntegrations ? [`projectIntegrations: ${projectIntegrations}`] : []),
+    ...(hasEntities ? ["entities"] : []),
     ...(fixtures ? ["fixtures: { manifests: fixtureManifests, executors: fixtureExecutors }"] : []),
   ].join(", ");
   // The Workflow class has to be a top-level export of the script under the name the upload's binding gives, so it is declared here.
@@ -299,6 +302,7 @@ export async function bundleWorker(options: BundleWorkerOptions): Promise<Worker
     `import { createGraphRunner } from ${worker("graph-workflow.ts")};`,
     `import { createProofRoutes } from ${worker("proof-routes.ts")};`,
     `import { createDeployBricks } from ${worker("catalog-bricks.ts")};`,
+    ...(hasEntities ? [`import entities from "./${PROJECT_ENTITIES_FILE}";`] : []),
     ...(fixtures ? [`import { fixtureExecutors, fixtureManifests } from ${fixtures};`] : []),
     `const bricks = createDeployBricks({ ${deployOptions} });`,
     `export class ${WORKFLOW_CLASS} extends createGraphRunner(bricks) {}`,

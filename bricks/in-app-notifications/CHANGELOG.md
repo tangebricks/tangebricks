@@ -1,6 +1,19 @@
 # Changelog
 
-## 3.1.2 — hono 4.13.28
+## 3.2.0 — the send step stores the notification (story 14.50); hono 4.13.28
+
+### Fixed
+
+- **`in-app-notifications.send` stores the notification.** The step answered `delivered: true` and stored nothing; in a
+  deployed app it failed with `NOT_CONFIGURED`. It now stores the notification on its input as `POST /notifications` does,
+  for a member of the run's workspace, once per step of a run. `userId`, `title` and `body` are required. Somebody who is
+  not a member is refused (`NOT_A_MEMBER`).
+  - **Before you deploy**, look at the workflows that have this step: their runs start to notify people.
+  - A run has no signed-in user, so `notifications.send` is not asked. See the README.
+
+### Added
+
+- `createSendInAppNotificationExecutor()`, which makes the step for an app that runs workflows itself.
 
 ### Security
 

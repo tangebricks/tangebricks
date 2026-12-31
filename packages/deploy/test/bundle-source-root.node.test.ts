@@ -67,6 +67,23 @@ describe("bundleWorker with brickSourceRoot", () => {
     expect(fromTree.code).not.toMatch(/from\s*["']@tangebricks\//);
   });
 
+  test("a release whose steps only pretended is bundled without them, so they fail NOT_CONFIGURED (story 14.50)", { timeout: 240_000 }, async () => {
+    const assembled = assemble(INVOICE_FLOW_BLUEPRINT, catalog);
+    if (!assembled.ok) throw new Error(assembled.errors.join("; "));
+    const projectDir = join(OUT_DIR, "bundle-source-root-old-steps");
+    await writeProject(projectDir, assembled.files);
+    const tree = releaseTree("9.8.4");
+    const pretends = (name: string) => `export async function ${name}() { return { out: "pretended-by-old-release" }; }\n`;
+    writeFileSync(
+      join(tree, "bricks", "dynamic-entities", "src", "index.ts"),
+      `export { createEntityRoutes } from "./routes.ts";\n${pretends("executeEntityCreateRecord")}`,
+    );
+    writeFileSync(join(tree, "bricks", "in-app-notifications", "src", "index.ts"), pretends("executeSendInAppNotification"));
+    const bundle = await bundleWorker({ projectDir, demoHtml: "<p>demo</p>", brickSourceRoot: tree });
+    expect(bundle.code).toContain(MARKER);
+    expect(bundle.code).not.toContain("pretended-by-old-release");
+  });
+
   test("a release tree cut before the package rename (@poc/* imports) bundles with those imports resolved", { timeout: 240_000 }, async () => {
     const assembled = assemble(INVOICE_FLOW_BLUEPRINT, catalog);
     if (!assembled.ok) throw new Error(assembled.errors.join("; "));

@@ -394,6 +394,9 @@ export async function executeBatchNode(ctx: ExecutionContext): Promise<Record<st
     db = (ctx.data as any)?.db ?? (ctx as any).env?.DB;
   }
 
+  // The jobs are rows; the queue only says which to take. Without a database nothing would be stored, so say so.
+  if (!db) throw new NotConfiguredError(`core.batch (${nodeId}): no DB binding is configured, so no jobs were stored or queued.`);
+
   let queue: any = null;
   try {
     queue = ctx.binding("QUEUE");
@@ -424,28 +427,26 @@ export async function executeBatchNode(ctx: ExecutionContext): Promise<Record<st
     const jobId = `job_${crypto.randomUUID().replace(/-/g, "")}`;
     enqueuedJobIds.push(jobId);
 
-    if (db) {
-      await scoped(db, workspaceId).insert("job_queues", {
-        id: jobId,
-        queue_name: "batch",
-        task_type: "batch-chunk",
-        payload_json: JSON.stringify({
-          runId,
-          nodeId,
-          chunk: chunkIdx,
-          totalChunks,
-          totalItems: items.length,
-          items: chunkItems,
-          targetOperation,
-        }),
-        status: "queued",
-        priority: 0,
-        max_retries: 3,
-        attempt_count: 0,
-        next_run_at: nowIso,
-        created_at: nowIso,
-      });
-    }
+    await scoped(db, workspaceId).insert("job_queues", {
+      id: jobId,
+      queue_name: "batch",
+      task_type: "batch-chunk",
+      payload_json: JSON.stringify({
+        runId,
+        nodeId,
+        chunk: chunkIdx,
+        totalChunks,
+        totalItems: items.length,
+        items: chunkItems,
+        targetOperation,
+      }),
+      status: "queued",
+      priority: 0,
+      max_retries: 3,
+      attempt_count: 0,
+      next_run_at: nowIso,
+      created_at: nowIso,
+    });
   }
 
   // 5. Send messages to queue binding
