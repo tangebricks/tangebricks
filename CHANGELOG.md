@@ -78,6 +78,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A wider rule of a field reaches a table that is already deployed.** A new enum value or currency, a longer text, wider bounds
+  and a field that is not required any more used to stop at the app: the deploy succeeded and the database refused the row. The
+  deploy now copies the column's values into one with the wider rule; the plan shows it, and nothing is deleted. A stricter rule
+  counts for new values only, and the plan says that the rows that are there are not changed. See `docs/entities.md`.
+- **Moving a sandbox to Production is refused while the app uses the stub identity**, with the code and words of a promotion
+  (`PRODUCTION_IDENTITY_STUB_FORBIDDEN`), before anything is written. A move to Preview works as before.
 - **The workflow steps Create Entity Record and Send In-App Notification do what they say** (dynamic-entities 1.2.0,
   in-app-notifications 3.2.0). In a deployed app they failed with `NOT_CONFIGURED`; the executors of the packages answered
   "created" and "delivered" and stored nothing. Now they store the record or the notification as the brick's route does: with

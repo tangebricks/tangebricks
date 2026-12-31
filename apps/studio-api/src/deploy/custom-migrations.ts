@@ -31,6 +31,17 @@ export async function customMigrations(
   for (const item of input) {
     const sql = item.sql.trim();
     let name = item.name ?? item.migrationName ?? UNNAMED;
+    // The rollback review trusts this name: only Studio writes a migration under it.
+    if (migrationKey(name).startsWith("widen_column__"))
+      return {
+        ok: false,
+        status: 422,
+        error: {
+          code: "CUSTOM_MIGRATION_NAME_USED",
+          message: `The migration name ${name} is kept for Studio's own field changes. Nothing was deployed.`,
+          remediation: "Give the migration a new name, then plan again.",
+        },
+      };
     const isOther = () => taken.has(migrationKey(name)) && taken.get(migrationKey(name)) !== sql;
     // The first one keeps the old name, so a database that has it applied does not run it again.
     if (name === UNNAMED && taken.get(migrationKey(name)) !== null && isOther()) name = `9900_custom_migration_${(await sha256Hex(sql)).slice(0, 12)}.sql`;

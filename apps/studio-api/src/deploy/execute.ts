@@ -2,6 +2,7 @@
 import { recordRestorePoint } from "../restore-points.ts";
 import { recordDeploymentStep, recordOnEnvironment } from "../unrecorded-deployment.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
+import { withRules } from "./field-rule-changes.ts";
 import { recordedAfter } from "../recorded-after.ts";
 import { accountAsSeen } from "../audit-details.ts";
 import { recordStudioAuditLog } from "../auth.ts";
@@ -311,11 +312,7 @@ async function deployHeldEnvironment(params: Execution, claim: EnvironmentClaim,
     graphs: ctx.graphs,
     entities: (ctx.current.state.entities ?? []).map((e) => ({
       name: e.name,
-      fields: e.fields.map((f) => ({
-        name: f.name,
-        type: f.type,
-        required: f.required,
-      })),
+      fields: e.fields.map(withRules),
     })),
     pendingCustomMigrations: [],
     workerUrl: applyResult.url,

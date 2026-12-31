@@ -38,6 +38,35 @@ Every type takes `required` (default `false`). An optional field may be sent as 
 The blueprint also accepts `string` (as `text`), `integer` (as `number`), `json` and `datetime` (both stored as length-checked
 text). They deploy exactly as before.
 
+## Changing a table that has rows
+
+A field's rules are also in the database: a `CHECK` for the values, the length, the bounds or the currencies, and `NOT NULL`
+for a required field. This is what a deploy from Studio does when a field of a deployed entity changes. No row and no value is
+deleted, unless you confirm the removal of a field or an entity.
+
+| Change | What happens |
+| --- | --- |
+| A new field | Its column is added. Rows that are there have no value in it. |
+| A wider rule: another enum value or currency, a longer text, wider bounds, required to optional | The values are copied into a new column with the wider rule, which takes the old one's name. The plan shows it as `widen_column`. |
+| A type that takes more, stored the same way: `enum`, `date` or `relation` to `text`, `text` to `longtext`, `boolean` to `number` | The same. |
+| A stricter rule: a value or currency taken out, a shorter text, narrower bounds, optional to required | The app keeps to it for what is saved from now on. The database and the rows that are there stay as they are; such a row can still be read, listed and changed in its other fields. The plan says so. |
+| A field or an entity removed | Its values are deleted, after you confirm it by name. |
+| A type that is stored another way: text to number, number to money | Refused. Add a field with another name. |
+
+About a wider rule:
+
+- The new column takes what the old rule and the new rule take, so older code still runs after a rollback.
+- The column moves to the end of the table, and it loses `NOT NULL`: from then on only the app asks for a required value. In
+  SQL of your own, name the columns.
+- Its default, and the indexes, triggers and views that read it, are kept. A trigger does not run for the copy.
+- Every row is written once, so a large table takes a while. D1 stops a statement that runs too long; then nothing is changed.
+- A column stays as it is when a custom migration gave it a `CHECK` or a constraint of its own, when another column's `CHECK`
+  reads it, when a trigger uses `SELECT *` or an `INSERT` without column names on the table, or when the table has no room for one more
+  column (D1 allows 100). The plan says so; write a migration of your own.
+
+A Preview sandbox gets new fields and wider rules too, and keeps the columns of removed fields. The CLI's `add-entity` only adds
+tables; see [add-a-table.md](add-a-table.md).
+
 ## Relations
 
 A relation field points at another entity declared in the same project (or at its own entity). The one key is `relation`:

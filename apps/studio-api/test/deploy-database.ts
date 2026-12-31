@@ -1,5 +1,6 @@
 // The fake control plane with a real database behind it (story 14.44): every migration a deploy applies to Preview's
 // entity tables also runs on a local D1, and the account's tables are read back from it, as Cloudflare would give them.
+import { splitStatements } from "@tangebricks/sdk";
 import { expect, vi } from "vitest";
 import { getStudioFakeControlPlane } from "../src/index.ts";
 import { startProject, studioDb, TEST_ENV } from "./promotion-harness.ts";
@@ -19,17 +20,26 @@ export async function withDatabase(name: string) {
   const apply = fake.applyDatabaseMigration.bind(fake);
   vi.spyOn(fake, "applyDatabaseMigration").mockImplementation(async (account, token, databaseId, migration) => {
     if (own(migration.name)) {
-      const statements = migration.sql.split(";").filter((s) => s.replace(/--[^\n]*/g, "").trim());
-      await studioDb.batch(statements.map((s) => studioDb.prepare(s)));
+      await studioDb.batch(splitStatements(migration.sql).map((s) => studioDb.prepare(s)));
     }
     // The fake checks the SQL as well: it has to agree with the database.
     await apply(account, token, databaseId, migration);
     if (own(migration.name)) ran.push(migration.name);
   });
+  // Every index, trigger and view, without those of the Studio that shares this database.
+  const objects = async () =>
+    (
+      await studioDb
+        .prepare("SELECT type || ' ' || name AS name, sql FROM sqlite_master WHERE type <> 'table' AND sql IS NOT NULL")
+        .all<{ name: string; sql: string }>()
+    ).results ?? [];
+  const studios = new Set((await objects()).map((o) => o.name));
   const read = fake.getDatabase.bind(fake);
   vi.spyOn(fake, "getDatabase").mockImplementation(async (...args) => {
     const db = await read(...args);
-    return db && { ...db, tableSql: Object.fromEntries((await tables()).map((t) => [t.name, t.sql])) };
+    // As the real client.
+    const results = (await objects()).filter((o) => !studios.has(o.name));
+    return db && { ...db, tableSql: Object.fromEntries([...results, ...(await tables())].map((t) => [t.name, t.sql])) };
   });
   return {
     p,
