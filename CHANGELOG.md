@@ -136,6 +136,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A new workspace has its plan's free credits on its first use, whatever that is** (subscription-plans 5.0.0 with
+  credit-wallet 3.1.0, and llm-gateway 1.3.0 for AI calls). Until now they came only when something read its plan, so code or an AI agent that made a workspace and
+  asked the AI at once got 402 `INSUFFICIENT_CREDITS`, and `GET /api/wallet` said 0. You can take out a call to
+  `GET /api/subscriptions/current` that was there only for this. Workspaces that have no subscription yet are covered too.
+- **A suspended workspace gets no monthly plan credits while it is suspended** (subscription-plans 5.0.0).
+- **An AI call over a daily limit says which limit it was** (llm-gateway 1.3.0). `429 DAILY_CAP_REACHED` now has `scope`
+  (`app`, `workspace` or `unpaid`, the share of all workspaces that have never paid) and `resetAt`.
 - **A scheduled run that is cut off leaves a trace** (cron-alarms 2.0.0). Its row in the history is written before the target is
   called and begins with `NO_OUTCOME` until the outcome is known. Until now such a run was missing from the history. No time is
   called twice.

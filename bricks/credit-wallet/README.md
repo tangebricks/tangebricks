@@ -239,6 +239,11 @@ to give workspaces that never paid a smaller, shared part of its daily AI cap).
   `getBalanceMilli`, `deduct({ amountMilli })`, `refund({ amountMilli })`, results with `balanceAfterMilli` and
   `creditsMilli`. `walletCharger` likewise: `balanceMilli`, `debit(db, ws, milli, ...)`, `refund(db, ws, milli, ...)`
   and `settled()` returning `{ milli, type }`. A caller written for whole credits fails to compile.
+- **Credits that are due.** When a charge or transfer finds too little in the wallet, and for `GET /wallet`, the wallet first
+  calls the function set with `walletCharger.useCreditSource(source)`, then reads the balance again. subscription-plans sets one
+  that grants the month's plan credits. There is one per Worker. It has to add each credit once (`walletCharger.grant` with a key
+  of its own) and do nothing when none are due. A charge the balance covers never calls it. `walletCharger.balanceMilli(db, ws)` only
+  reads; pass what you need as the third argument, and credits that are due are added when the balance is below it.
 - **Workflow node.** `credit-wallet.deduct` keeps a whole-credit `amount` in its config (the catalog declares it an
   integer) and converts it to thousandths; its output carries `charged`/`balanceAfter` and their `...Milli` pairs.
 - **Top-ups.** The `creditsPerUnit` route option may be a decimal with up to three places (`"2.125"`); it is held as

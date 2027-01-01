@@ -7,6 +7,7 @@ export { createWalletRoutes } from "./routes.ts";
 export type { WalletEnv, WalletRoutesOptions } from "./routes.ts";
 export { createWallet } from "./wallet.ts";
 export { walletCharger } from "./charger.ts";
+export type { CreditSource } from "./credit-source.ts";
 export type { ChargeActionOptions, ChargeResult, GrantOptions, GrantResult, RefundResult, WalletCharger } from "./charger.ts";
 export {
   ACTION_NAME,

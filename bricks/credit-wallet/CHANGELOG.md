@@ -5,7 +5,11 @@
 ### Added
 
 - `@tangebricks/credit-wallet/service` exports `createWallet`, `walletCharger` and their types, without the HTTP routes and without Hono.
-  They are the same functions as in the main import. Nothing else changes: no migration, and the main import is as it was.
+  They are the same functions as in the main import. No migration, and the main import is as it was.
+- `walletCharger.useCreditSource(source)`: a function the wallet calls before it refuses a charge and for `GET /wallet`, to add
+  credits that are due. subscription-plans gives it one, so a new workspace has its plan's credits on its first use. Without a
+  source nothing changes.
+- `walletCharger.balanceMilli` takes an optional third argument, the amount that is needed.
 
 ## 3.0.0 — who can read the whole credit history is a permission (story 14.47)
 

@@ -1,5 +1,5 @@
 import type { D1Like } from "@tangebricks/sdk";
-import { scoped } from "@tangebricks/sdk";
+import { findWorkspaceState, scoped } from "@tangebricks/sdk";
 
 /**
  * Story 1.20: plan credits. A plan (tier) grants a number of whole credits to the workspace's wallet once per credit
@@ -32,6 +32,11 @@ export interface PlanCreditCharger {
    * a wallet older than credit-wallet 2.1.0 has none, and then nothing is recorded.
    */
   markPaid?(db: D1Like, workspaceId: string, key: string): Promise<void>;
+  /**
+   * Takes the function the wallet calls before it refuses a charge (credit-source.ts). Optional: with an older wallet a new
+   * workspace has its credits only after its plan was read.
+   */
+  useCreditSource?(source: (db: D1Like, workspaceId: string) => Promise<void>): void;
 }
 
 export type CreditPeriod = "month" | "year";
@@ -205,6 +210,9 @@ export async function grantPlanCredits(db: D1Like, config: PlanCreditsConfig, su
   const milli = credits * 1000;
   // The marker is only set after a real grant (or a duplicate of one) for this plan and period: nothing to do.
   if (sub.credits_granted_period === period) return { status: "already_granted", period, milli };
+  // A suspended workspace gets nothing while it is, also when it has a wallet already; a deleted one never does.
+  const state = await findWorkspaceState(db, sub.workspace_id);
+  if (!state || state.suspended) return { status: "wallet_not_found", period };
   const result = await config.charger.grant(
     db,
     sub.workspace_id,
@@ -349,8 +357,8 @@ const YEARS_ELAPSED =
  * Story 1.20: the per-minute schedule. Grants the current period's plan credits to workspaces whose active or trialing
  * subscription, on a plan with credits, has not had them yet: at most PLAN_CREDIT_SWEEP_LIMIT per run, never granted
  * ones first, then the oldest subscriptions. It never creates a subscription (a workspace without one is provisioned,
- * and granted, the first time it is read). A workspace whose grant fails (credit-wallet opens no wallet for a workspace
- * that is not live) is left unmarked and skipped for PLAN_CREDIT_RETRY_DELAY_MS, then tried again.
+ * and granted, the first time its plan is read or its wallet is short: credit-source.ts). A workspace whose grant fails (credit-wallet opens no wallet for a workspace
+ * that is not live, and a suspended one gets none) is left unmarked and skipped for PLAN_CREDIT_RETRY_DELAY_MS, then tried again.
  */
 export async function runPlanCreditSweep(context: PlanCreditSweepContext): Promise<PlanCreditSweepResult> {
   const result: PlanCreditSweepResult = { scanned: 0, granted: 0, alreadyGranted: 0, failed: 0, refills: 0 };

@@ -59,6 +59,11 @@
   `other_subscriptions`, the recurring subscriptions (beta) that have not ended and that this payment does not end.
 - Migration 0007 adds two columns and an index to `sub_plan_orders`, and changes no row.
 
+- **A new workspace has its plan's credits on its first use.** They were added only when its plan was read, so an AI call or any
+  other charge before that answered 402 `INSUFFICIENT_CREDITS`, and `GET /wallet` said 0. The wallet now asks for the month's
+  credits before it refuses. Needs credit-wallet 3.1.0, and llm-gateway 1.3.0 for AI calls. A month's credits are still granted once.
+- A suspended workspace gets no plan credits while it is suspended. The sweep used to add them when it had a wallet.
+
 Nobody is charged by the upgrade, and no plan or period that is stored changes. A switch made before it stays as it is.
 
 ## 4.4.0 — past-due plans, dunning emails and plan gates, beta (story 14.11)

@@ -53,7 +53,8 @@ app.post("/api/ai/deep-analysis", requireFeature("deep_ai"), handler); // 403 FE
   paid here. Where a linked subscription that is active and not set to cancel pays for the plan, the answer is 409
   `PLAN_MANAGED_BY_PROVIDER` instead. A plan id with no plan row is 404 `PLAN_NOT_FOUND`.
 - With the `planCredits` setting (`"free:100,pro:1000"`) and credit-wallet enabled, each free plan's credits (a plan
-  priced 0) are granted once per `creditPeriod`, on read and by the per-minute sweep. A priced plan's credits are
+  priced 0) are granted once per `creditPeriod`: when its plan is read, when its wallet is read or is short for a charge (so an AI call can
+  be the first thing a new workspace does), and by the per-minute sweep. A suspended workspace gets none. A priced plan's credits are
   granted only with a verified payment (story 3.7, below).
 
 ## Paid plan changes (story 3.7)
@@ -161,7 +162,7 @@ curl -X POST "$APP/api/subscriptions/checkout" -b cookies.txt -H "Origin: $APP" 
   - The write is conditional on the period end it read, so a renewal applied meanwhile is never undone.
   - No credit is taken back. Getting the plan back needs a new payment.
 - **Free plans.** A new workspace on a plan priced 0 gets its credits once per period (`plan-credits:<plan>:<period>`),
-  at most once even under concurrent reads and repeated sweeps.
+  at most once even under concurrent reads, charges and repeated sweeps.
 - **Free credits and the AI cap.** Free-plan credits are real credits. With llm-gateway's caps, the free users together
   can use up the app's global daily AI call cap (`dailyCallCap`), leaving none for paying workspaces that day. The
   per-workspace cap bounds each one. Its `planDailySpendCaps` setting caps

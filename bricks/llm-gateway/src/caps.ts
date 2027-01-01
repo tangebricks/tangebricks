@@ -83,7 +83,7 @@ export interface CallCaps {
 
 export type SlotOutcome =
   | { ok: true; slot: CallSlot }
-  | { ok: false; reason: "cap_reached"; scope: "global" | "workspace" | "unpaid" }
+  | { ok: false; reason: "cap_reached"; scope: "global" | "workspace" | "unpaid"; /** The UTC day that is full. */ day: string }
   | { ok: false; reason: "error"; error: unknown };
 
 /** The slots one call holds, so they can be given back with the same day they were taken on. */
@@ -111,24 +111,24 @@ async function take(db: D1Like, scope: string, day: string, cap: number): Promis
  * cap reached gives both earlier slots back.
  */
 export async function takeCallSlot(db: D1Like, workspaceId: string, caps: CallCaps, now: Date = new Date()): Promise<SlotOutcome> {
-  if (caps.global < 1) return { ok: false, reason: "cap_reached", scope: "global" };
-  if (caps.workspace < 1) return { ok: false, reason: "cap_reached", scope: "workspace" };
-  if (caps.unpaid !== undefined && caps.unpaid < 1) return { ok: false, reason: "cap_reached", scope: "unpaid" };
   const day = utcDay(now);
+  if (caps.global < 1) return { ok: false, reason: "cap_reached", scope: "global", day };
+  if (caps.workspace < 1) return { ok: false, reason: "cap_reached", scope: "workspace", day };
+  if (caps.unpaid !== undefined && caps.unpaid < 1) return { ok: false, reason: "cap_reached", scope: "unpaid", day };
   const taken: string[] = [];
   try {
-    if (!(await take(db, workspaceScope(workspaceId), day, caps.workspace))) return { ok: false, reason: "cap_reached", scope: "workspace" };
+    if (!(await take(db, workspaceScope(workspaceId), day, caps.workspace))) return { ok: false, reason: "cap_reached", scope: "workspace", day };
     taken.push(workspaceScope(workspaceId));
     if (caps.unpaid !== undefined) {
       if (!(await take(db, UNPAID_SCOPE, day, caps.unpaid))) {
         await giveBackCallSlot(db, { day, scopes: taken });
-        return { ok: false, reason: "cap_reached", scope: "unpaid" };
+        return { ok: false, reason: "cap_reached", scope: "unpaid", day };
       }
       taken.push(UNPAID_SCOPE);
     }
     if (!(await take(db, GLOBAL_SCOPE, day, caps.global))) {
       await giveBackCallSlot(db, { day, scopes: taken });
-      return { ok: false, reason: "cap_reached", scope: "global" };
+      return { ok: false, reason: "cap_reached", scope: "global", day };
     }
     taken.push(GLOBAL_SCOPE);
     return { ok: true, slot: { day, scopes: taken } };

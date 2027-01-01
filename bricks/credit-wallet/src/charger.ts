@@ -1,6 +1,8 @@
 import { findWorkspaceState, hasWorkspaceRegistry, scoped } from "@tangebricks/sdk";
 import { chargeAction, parseDefaultActionCosts } from "./costs.ts";
 import type { ChargeActionResult } from "./costs.ts";
+import { askCreditSource, useCreditSource } from "./credit-source.ts";
+import type { CreditSource } from "./credit-source.ts";
 import type { D1Like } from "./d1.ts";
 import { VERIFIED_PAYMENT_TOPUP, createWallet } from "./wallet.ts";
 
@@ -52,8 +54,16 @@ export interface ChargeActionOptions {
 }
 
 export interface WalletCharger {
-  /** The workspace's balance in thousandths of a credit; 0 when it has no wallet yet. */
-  balanceMilli(db: D1Like, workspaceId: string): Promise<number>;
+  /**
+   * The workspace's balance in thousandths of a credit; 0 when it has no wallet yet. With `neededMilli`, a balance below it is
+   * read again after the app's credit source was asked for what is due (`useCreditSource`), as a debit does before it refuses.
+   */
+  balanceMilli(db: D1Like, workspaceId: string, neededMilli?: number): Promise<number>;
+  /**
+   * Sets the function that adds the credits a workspace has a right to but not yet in its wallet (subscription-plans: this
+   * month's plan credits). The wallet calls it when a charge finds too little, and for `GET /wallet`. One per Worker; the last wins.
+   */
+  useCreditSource(source: CreditSource | undefined): void;
   /**
    * Takes `milli` (a positive whole number of thousandths) once for `idempotencyKey`; `userId` is recorded on the ledger row.
    * Story 2.9: `metadata` (a plain JSON object) is merged into the row's metadata. The operation tag wins over a key of the
@@ -156,9 +166,14 @@ async function settled(db: D1Like, workspaceId: string, idempotencyKey: string):
 }
 
 export const walletCharger: WalletCharger = Object.freeze({
-  async balanceMilli(db: D1Like, workspaceId: string): Promise<number> {
-    return (await createWallet(db, undefined).getBalanceMilli(workspaceId)) ?? 0;
+  async balanceMilli(db: D1Like, workspaceId: string, neededMilli?: number): Promise<number> {
+    const wallet = createWallet(db, undefined);
+    const balance = (await wallet.getBalanceMilli(workspaceId)) ?? 0;
+    if (neededMilli === undefined || balance >= neededMilli || !(await askCreditSource(db, workspaceId))) return balance;
+    return (await wallet.getBalanceMilli(workspaceId)) ?? 0;
   },
+
+  useCreditSource,
 
   async debit(
     db: D1Like,

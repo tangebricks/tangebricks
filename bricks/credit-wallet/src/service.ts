@@ -4,5 +4,6 @@
 export { createWallet } from "./wallet.ts";
 export type { ConfirmResult, DeductResult, IdempotencyMatch, OrderRow, TransferResult, Wallet, WalletOptions } from "./wallet.ts";
 export { walletCharger } from "./charger.ts";
+export type { CreditSource } from "./credit-source.ts";
 export type { ChargeActionOptions, ChargeResult, GrantOptions, GrantResult, RefundResult, WalletCharger } from "./charger.ts";
 export type { ChargeActionResult } from "./costs.ts";

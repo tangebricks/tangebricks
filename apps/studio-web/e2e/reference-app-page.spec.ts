@@ -401,14 +401,33 @@ test.describe("signed in", () => {
   test("a question that gets no answer says why, what it cost and what to do", async ({ page }) => {
     const app = await open(page, signedIn());
     const generate = "POST /api/ai/generate";
+    const resetAt = "2031-05-06T00:00:00.000Z";
+    const clock = await page.evaluate((at) => new Date(at).toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" }), resetAt);
+    const again = `You can ask again from ${clock}\\.$`;
     const cases: Array<[Answer | "offline", RegExp, string?]> = [
       [refused(503, "NOT_CONFIGURED"), /^No AI is connected to this app yet, so nothing was asked or charged/, "How the AI is set up"],
       [refused(502, "PROVIDER_ERROR"), /^The AI did not answer\. You were not charged\. Try again in a minute\.$/],
       [refused(504, "PROVIDER_TIMEOUT", "timeout", { chargedCredits: 1 }), /This call cost 1 credit\./],
       [refused(402, "INSUFFICIENT_CREDITS"), /does not have enough credits/, "How plans and payments work"],
       [
+        refused(429, "DAILY_CAP_REACHED", "limit", { scope: "unpaid", resetAt }),
+        new RegExp(`workspaces that have not paid are used up\\. They share one limit, so others may have used it\\. .*nothing was charged\\. ${again}`),
+        "How the daily limits work",
+      ],
+      [
+        refused(429, "DAILY_CAP_REACHED", "limit", { scope: "workspace", resetAt }),
+        new RegExp(`^This workspace has used its AI answers for today\\. .*${again}`),
+        "How the daily limits work",
+      ],
+      [
+        refused(429, "DAILY_CAP_REACHED", "limit", { scope: "app", resetAt }),
+        new RegExp(`for everybody who uses it\\. .*${again}`),
+        "How the daily limits work",
+      ],
+      // An app with an older llm-gateway, or a limit this page does not know.
+      [
         refused(429, "DAILY_CAP_REACHED"),
-        /nothing was charged\..*workspaces that have not paid share one limit, so others may have used it/,
+        /^Today's AI answers are used up\. This question was not asked and nothing was charged\. You can ask again from \d+:\d\d [AP]M\.$/,
         "How the daily limits work",
       ],
       [
