@@ -215,9 +215,9 @@ summary {
 #role {
   text-transform: capitalize;
 }
-.message:empty,
-.status:empty {
-  display: none;
+/* Empty messages stay in the page, so a screen reader notices when one gets its text. */
+#key-message:empty {
+  margin-top: -0.75rem;
 }
 
 /* The top and the bottom of the page */
@@ -258,7 +258,7 @@ footer {
   font-size: 0.875rem;
   color: var(--muted);
 }
-.status {
+.status:not(:empty) {
   width: fit-content;
   max-width: 100%;
   margin-bottom: 1.5rem;

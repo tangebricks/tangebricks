@@ -67,3 +67,16 @@ export async function whileBusy(button, work) {
     button.removeAttribute("aria-disabled");
   }
 }
+
+/** Runs `work(form)` when a form is sent, once however often Enter is pressed. */
+export function onSubmit(id, work) {
+  $(id).addEventListener("submit", (event) => {
+    event.preventDefault();
+    whileBusy(event.target.querySelector('button[type="submit"]'), () => work(event.target));
+  });
+}
+
+/** Runs `work()` when a button is pressed, once however often it is pressed. */
+export function onClick(id, work) {
+  $(id).addEventListener("click", () => whileBusy($(id), work));
+}

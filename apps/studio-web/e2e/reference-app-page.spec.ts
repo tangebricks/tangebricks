@@ -170,6 +170,9 @@ test.describe("signing in", () => {
     await page.keyboard.press("Enter");
     await expect(page.locator("#code-help-local")).toBeVisible();
     await expect(page.locator("#code-help-deployed")).toBeHidden();
+    await page.getByRole("button", { name: "Use another email" }).click();
+    await page.getByRole("button", { name: "Email me a link instead" }).click();
+    await expect(page.locator("#status")).toContainText("no link is emailed, and the terminal shows only codes");
   });
 
   test("a provider sign-in refused for a user with two-factor on says to link it while signed in", async ({ page }) => {
@@ -261,7 +264,7 @@ test.describe("signing in", () => {
     const app = await open(page);
     await page.locator("#email").fill("ada@example.com");
     await page.getByRole("button", { name: "Email me a link instead" }).click();
-    await expect(page.locator("#status")).toHaveText("If that email has an account, a sign-in link is on its way.");
+    await expect(page.locator("#status")).toHaveText("If that email has an account, a sign-in link is on its way. New here? Ask for a code instead.");
     expect(app.sent("POST", "/api/auth/sign-in/magic-link")[0]!.body).toMatchObject({ email: "ada@example.com" });
   });
 
@@ -331,6 +334,43 @@ test.describe("signing in", () => {
     delete app.on["GET /api/auth/me"];
     await page.getByRole("button", { name: "Try again" }).click();
     await expect(page.locator("#email-code")).toBeVisible();
+    await expect(page.locator("#signed-out h1")).toBeFocused();
+  });
+
+  test("Enter pressed twice sends a code once", async ({ page }) => {
+    const app = await open(page);
+    await page.locator("#email").fill("ada@example.com");
+    await page.getByRole("button", { name: "Email me a code" }).click();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    app.on["POST /api/auth/sign-in/email-otp"] = async () => {
+      await held;
+      app.signedIn = true;
+      return { json: {} };
+    };
+    await page.getByLabel("6-digit code").fill("123456");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    release();
+    await expect(page.locator("#who")).toHaveText("ada@example.com");
+    await expect(page.locator("#status")).toHaveText("Signed in.");
+    expect(app.sent("POST", "/api/auth/sign-in/email-otp")).toHaveLength(1);
+  });
+
+  test("the address of somebody who signed in and out is not there for the next person", async ({ page }) => {
+    const app = new MadeUpApp();
+    app.methods.passwords = true;
+    await open(page, app);
+    await page.locator("#email").fill("ada@example.com");
+    await page.getByRole("button", { name: "Email me a code" }).click();
+    await expect(page.locator("#code-email")).toHaveText("ada@example.com");
+    // A code was asked for, and then the password was used.
+    await page.locator("#sign-in-email").fill("ada@example.com");
+    await page.locator("#sign-in-password").fill("correct horse");
+    await page.getByRole("button", { name: "Sign in with password" }).click();
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.locator("#email-code")).toBeVisible();
+    expect(await everything(page)).not.toContain("ada@example.com");
   });
 });
 
@@ -467,7 +507,27 @@ test.describe("signed in", () => {
     await expect(page.locator("#ask-button")).not.toHaveAttribute("aria-disabled");
     const after = await everything(page);
     for (const late of [KEY, "The answer for Globex.", "7 credits"]) expect(after).not.toContain(late);
+    // The key nobody saw does not stay valid.
+    await expect.poll(() => app.sent("DELETE", "/api/api-keys/key2").map((call) => call.workspace)).toEqual(["ws2"]);
     expect(app.sent("POST", "/api/ai/generate").map((call) => call.workspace)).toEqual(["ws1", "ws2"]);
+  });
+
+  test("an answer that comes after signing out is not shown to the next person in the same workspace", async ({ page }) => {
+    const app = await open(page, signedIn());
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    app.on["POST /api/ai/generate"] = async () => (await held, answered("The answer for Ada."));
+    await ask(page);
+    await expect.poll(() => app.sent("POST", "/api/ai/generate").length).toBe(1);
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.locator("#email").fill("bo@example.com");
+    await page.getByRole("button", { name: "Email me a code" }).click();
+    await page.getByLabel("6-digit code").fill("123456");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.locator("#credits")).toHaveText("100 credits");
+    release();
+    await expect(page.locator("#ask-button")).not.toHaveAttribute("aria-disabled");
+    expect(await everything(page)).not.toContain("The answer for Ada.");
   });
 
   test("when the workspaces cannot be loaded, none is shown", async ({ page }) => {

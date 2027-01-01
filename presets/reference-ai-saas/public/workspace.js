@@ -1,9 +1,11 @@
 // What a signed-in person sees: their workspace, "Ask the AI" and an API key to try. Start here to build your product.
 // Every number on the screen comes from the app's API, and every value is written as text, never as HTML.
-import { $, DOCS, api, errorCode, fields, isLocal, reason, say, status, whileBusy } from "./common.js";
+import { $, DOCS, api, errorCode, fields, isLocal, onClick, onSubmit, reason, say, status, whileBusy } from "./common.js";
 
 let workspaces = [];
 let current = null;
+/** Goes up when everything is cleared, such as by signing out. An answer to a call from before that is dropped. */
+let visit = 0;
 /** The id of the API key shown on the page. The key itself is only ever in the page, and is not stored anywhere. */
 let shownKeyId = null;
 
@@ -11,7 +13,9 @@ const inWords = (credits) => `${credits.toLocaleString("en")} ${credits === 1 ? 
 
 /** Loads the person's workspaces and shows one: `preferredId`, the one already open, or the first. */
 export async function showWorkspaces(preferredId = current?.id) {
+  const asked = visit;
   const res = await api("GET", "/api/workspaces");
+  if (visit !== asked) return;
   if (!res.ok) {
     // What an earlier person or workspace left is not shown in its place.
     clearWorkspaces();
@@ -30,6 +34,7 @@ export async function showWorkspaces(preferredId = current?.id) {
 
 /** Takes everything about the person and their workspaces off the page, as after signing out. */
 export function clearWorkspaces() {
+  visit++;
   workspaces = [];
   current = null;
   clearResults();
@@ -51,7 +56,7 @@ async function openWorkspace(workspace) {
   $("credits").textContent = "Loading…";
   // The plan is read first: a new workspace gets its plan's free credits on the first request that reads its plan.
   const plan = await api("GET", "/api/subscriptions/current", undefined, workspace.id);
-  if (current?.id === workspace.id) $("plan").textContent = plan.data?.subscription?.plan?.name ?? "";
+  if (current === workspace) $("plan").textContent = plan.data?.subscription?.plan?.name ?? "";
   await readCredits(workspace);
 }
 
@@ -59,7 +64,7 @@ async function openWorkspace(workspace) {
 async function readCredits(workspace) {
   const res = await api("GET", "/api/wallet", undefined, workspace.id);
   const balance = res.ok ? res.data.currentBalance : null;
-  if (current?.id === workspace.id) $("credits").textContent = balance === null ? "Could not be read" : inWords(balance);
+  if (current === workspace) $("credits").textContent = balance === null ? "Could not be read" : inWords(balance);
   return balance;
 }
 
@@ -83,21 +88,19 @@ function showCreateForm(show) {
   $("create-title").textContent = first ? "First, create a workspace" : "Create another workspace";
 }
 
-$("create-workspace").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const form = event.target;
-  whileBusy($("create-button"), async () => {
-    const res = await api("POST", "/api/workspaces", fields(form));
-    if (!res.ok) {
-      status(`Could not create the workspace: ${reason(res)}`);
-      return;
-    }
-    const { workspace } = res.data;
-    form.reset();
-    status(`Workspace "${workspace.name}" created.`);
-    await showWorkspaces(workspace.id);
-    $("prompt").focus();
-  });
+onSubmit("create-workspace", async (form) => {
+  const asked = visit;
+  const res = await api("POST", "/api/workspaces", fields(form));
+  if (visit !== asked) return;
+  if (!res.ok) {
+    status(`Could not create the workspace: ${reason(res)}`);
+    return;
+  }
+  const { workspace } = res.data;
+  form.reset();
+  status(`Workspace "${workspace.name}" created.`);
+  await showWorkspaces(workspace.id);
+  $("prompt").focus();
 });
 
 $("create-another").addEventListener("click", () => {
@@ -126,10 +129,11 @@ async function ask(workspace, prompt) {
   $("answer").hidden = true;
   say($("ask-message"), "Waiting for the answer…");
   const before = await readCredits(workspace);
+  if (current !== workspace) return;
   const res = await api("POST", "/api/ai/generate", { prompt }, workspace.id);
   const after = await readCredits(workspace);
   // The person opened another workspace, or signed out, in the meantime.
-  if (current?.id !== workspace.id) return;
+  if (current !== workspace) return;
   if (!res.ok) {
     const problem = askProblem(res);
     say($("ask-message"), problem.text, problem.link);
@@ -156,7 +160,7 @@ function askProblem(res) {
   if (code === "NOT_CONFIGURED") {
     return { text: "No AI is connected to this app yet, so nothing was asked or charged. The rest of the app works without it.", link: AI_GUIDE };
   }
-  if (code === "PROVIDER_ERROR" && isLocal) {
+  if (code === "PROVIDER_ERROR" && isLocal && !res.data.chargedCredits) {
     return { text: "The AI did not answer. It runs on Cloudflare, so npm run dev has none. Everything else here works.", link: AI_SETUP };
   }
   if (code === "PROVIDER_ERROR" || code === "PROVIDER_TIMEOUT") {
@@ -201,14 +205,18 @@ function commonProblem(res, forbidden) {
 
 // ---- An API key to try
 
-$("key-create").addEventListener("click", (event) => whileBusy(event.currentTarget, () => createKey(current)));
+onClick("key-create", () => createKey(current));
 
 async function createKey(workspace) {
   status("");
   say($("key-message"), "");
   const body = { name: "Try it in a terminal", scopes: ["read"], expiresDays: 1 };
   const res = await api("POST", "/api/api-keys", body, workspace.id);
-  if (current?.id !== workspace.id) return;
+  if (current !== workspace) {
+    // Nobody will see this key, so it does not stay. After signing out it cannot be deleted from here: it ends after a day.
+    if (res.ok) await api("DELETE", `/api/api-keys/${encodeURIComponent(res.data.key.id)}`, undefined, workspace.id);
+    return;
+  }
   if (!res.ok) {
     say($("key-message"), commonProblem(res, "Only an owner or admin of this workspace can create API keys."));
     return;
@@ -228,7 +236,7 @@ function clearKey() {
   $("key-result").hidden = true;
 }
 
-$("key-copy").addEventListener("click", async () => {
+onClick("key-copy", async () => {
   try {
     await navigator.clipboard.writeText($("key-command").textContent);
     say($("key-message"), "Copied. Paste it into a terminal.");
@@ -237,17 +245,15 @@ $("key-copy").addEventListener("click", async () => {
   }
 });
 
-$("key-delete").addEventListener("click", (event) =>
-  whileBusy(event.currentTarget, async () => {
-    const workspace = current;
-    const res = await api("DELETE", `/api/api-keys/${encodeURIComponent(shownKeyId)}`, undefined, workspace.id);
-    if (current?.id !== workspace.id) return;
-    if (!res.ok) {
-      say($("key-message"), commonProblem(res, "Only an owner or admin of this workspace can delete API keys."));
-      return;
-    }
-    clearKey();
-    say($("key-message"), "Key deleted. It no longer works.");
-    $("key-create").focus();
-  }),
-);
+onClick("key-delete", async () => {
+  const workspace = current;
+  const res = await api("DELETE", `/api/api-keys/${encodeURIComponent(shownKeyId)}`, undefined, workspace.id);
+  if (current !== workspace) return;
+  if (!res.ok) {
+    say($("key-message"), commonProblem(res, "Only an owner or admin of this workspace can delete API keys."));
+    return;
+  }
+  clearKey();
+  say($("key-message"), "Key deleted. It no longer works.");
+  $("key-create").focus();
+});
