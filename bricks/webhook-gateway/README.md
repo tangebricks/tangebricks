@@ -15,9 +15,10 @@ Each delivery to `/api/webhooks/in/:subscriptionId` is stored once per event id,
 `deduplicated: true`. The id comes from the body:
 
 1. the field named by the subscription's `eventIdPath` (default `id`), when it is a text or a whole number;
-2. otherwise `body:` and the SHA-256 of the whole body.
+2. otherwise `body:` and the SHA-256 of the whole body. When the scheme signs an id header (`{id}`), it is `signed:` and the SHA-256
+   of that id and the body.
 
-Headers never give the id, because signature schemes do not cover them. So when there is no id in the body, two events with exactly
+Other headers never give the id, because the signature does not cover them. So when there is no id in the body, two events with exactly
 the same body are one event, also days apart. If your sender repeats a body on purpose, have it put an id or a time in it.
 
 With `shared-secret` nothing in the request is signed: the secret proves who is calling, not that the body is unchanged. Whoever
@@ -27,20 +28,23 @@ nothing is checked at all. In both, event ids only keep an honest sender's retri
 ### Limits
 
 - A body is at most 256 KB (413 `PAYLOAD_TOO_LARGE`), whether or not the request says how long it is.
-- 300 new events a minute for each subscription and each endpoint (429 `RATE_LIMITED`; change it with `PX_RATE_LIMITS`, buckets
+- 300 new events a minute for each subscription, and 300 correctly signed calls for each endpoint of `/api/webhooks/ingress/:slug`,
+  which does not look for repeats (429 `RATE_LIMITED`; change it with `PX_RATE_LIMITS`, buckets
   `webhook-in` and `webhook-ingress`). A call is counted after its signature is checked, so calls by others do not use up the
-  sender's allowance, and write nothing to the database.
+  sender's allowance, and write nothing to the database. Refused calls have no limit here; for that, use a rate limiting rule in Cloudflare.
 
 ### The signing secret
 
 A subscription has its own `signingSecret`, or names a stored connection with `connectionRef`. The connection must belong to the
-subscription's workspace or be shared by the project (workspace `default`). Any other is treated as one that does not exist.
+subscription's workspace or be shared by the project (workspace `default`), and be of the app's own project
+when the app has `PX_PROJECT_ID`. Any other is treated as one that does not exist.
 
 ### Starting a workflow
 
 The brick stores deliveries. It starts a workflow only through the `onTriggerWorkflow` of an adapter that your own code passes to
 `createWebhookRoutes`; the assembled app passes none, and then `runId` in the answer is `null`. When the adapter throws, the delivery
-is not kept and the sender's retry calls it again, so throw only when nothing was started. If the Worker stops between storing
+is not kept and the sender's retry calls it again, so throw only when nothing was started.
+Answer fast: a retry that arrives while the adapter is still working is answered as a repeat. If the Worker stops between storing
 the delivery and starting the workflow, the delivery stays stored without a run.
 
 ### Development Flag (`PX_WEBHOOK_ALLOW_UNSIGNED`)

@@ -15,6 +15,7 @@ export interface WebhookEnv {
     PX_WEBHOOK_ALLOW_UNSIGNED?: string;
     PX_PROJECT_ID?: string;
     PX_ENV?: string;
+    PX_ENVIRONMENT?: string;
     PX_RATE_LIMITS?: string;
   };
   Variables: {
@@ -108,7 +109,7 @@ export function createWebhookRoutes(options: WebhookRouteOptions = {}): Hono<Web
       connKey: c.env.PX_CONN_KEY,
       adapter: options.adapter,
       projectId: c.env.PX_PROJECT_ID,
-      envName: c.env.PX_ENV,
+      envName: c.env.PX_ENV ?? c.env.PX_ENVIRONMENT,
       admit: () => countWebhook(c.env, WEBHOOK_LIMITS.subscription, subscriptionId),
     });
 

@@ -949,6 +949,9 @@ export const WebhookSignatureSchemeSchema = z
         });
       }
     }
+    if (!val.signedPayload.includes("{body}")) {
+      ctx.addIssue({ code: "custom", path: ["signedPayload"], message: "signedPayload must contain {body}: the signature has to cover the body" });
+    }
     const literalsOnly = val.signedPayload.replace(/\{[^}]+\}/g, "");
     if (literalsOnly.length > 0 && !/^[A-Za-z0-9:._-]*$/.test(literalsOnly)) {
       ctx.addIssue({

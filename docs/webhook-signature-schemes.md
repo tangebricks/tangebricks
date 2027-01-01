@@ -60,6 +60,8 @@ The `signedPayload` template accepts only the following tokens:
 | `{id}` | `idHeader` | The event/delivery identifier header value. |
 | `{url}` | Inbound request | The target request URL. |
 
+The template must contain `{body}`: the signature has to cover the body.
+
 ### Literal Restrictions
 Literals outside token placeholders are strictly limited to `[A-Za-z0-9:._-]`. Any token outside the allowed set fails manifest validation with `WEBHOOK_SCHEME_UNKNOWN_TOKEN`.
 
@@ -153,7 +155,7 @@ Replay protection keeps a signed webhook that is sent again from starting a work
 - The `provider_event_id` is extracted in order:
   1. Configured subscription dot-path (`subscription.event_id_path`, e.g. `id` or `delivery_id`).
   2. **Body hash**: when the body has no id there (a text, or a whole number), `body:` + `sha256Hex(body)`.
-- Headers never give the id: the signature does not cover them. An id that a scheme signs through `{id}` is checked, but is not the event id either.
+- Headers never give the id: the signature does not cover them. When the scheme signs an id header through `{id}`, the id is `signed:` + `sha256Hex` of the signed text without its timestamp.
 - Without an id in the body, two events with exactly the same body are one event. A retry that is signed again with a new timestamp is the same event.
 - `shared-secret` and `none` sign nothing, so there the id only keeps an honest sender's retries apart from new events.
 - Replaying any previously accepted delivery returns HTTP 200 with `{ received: true, deduplicated: true }` and never starts a second workflow run.

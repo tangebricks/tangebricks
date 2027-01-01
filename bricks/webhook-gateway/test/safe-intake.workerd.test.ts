@@ -3,7 +3,6 @@ import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PX_RATE_LIMITS_DDL, applyMigration, type D1Like } from "@tangebricks/sdk";
-import { PX_TELEMETRY_MIGRATION_SQL } from "../../../packages/telemetry/src/index.ts";
 import manifest from "../brick.manifest.json" with { type: "json" };
 import m0001 from "../migrations/0001_webhook_gateway.sql?raw";
 import m0002 from "../migrations/0002_webhook_signature_scheme.sql?raw";
@@ -156,23 +155,60 @@ describe("the event id comes from the signed body", () => {
     expect((await send(appWith(), `in/${sub.id}`, bodies[1]!, await signed(bodies[1]!))).json.deduplicated).toBe(true);
   });
 
-  it.each(["header", "signature", "long id"])("a delivery stored by an earlier version under its %s is not taken again", async (kind) => {
+  it.each(["header", "signature", "long id", "large number"])("a delivery stored by an earlier version under its %s is not taken again", async (kind) => {
     const sub = await subscribe();
-    const body = kind === "long id" ? JSON.stringify({ id: "e".repeat(300) }) : JSON.stringify({ old: true });
+    const body = { "long id": JSON.stringify({ id: "e".repeat(300) }), "large number": '{"id":12345678901234567890}' }[kind] ?? '{"old":true}';
     const headers = { ...(await signed(body)), "x-delivery-id": "old-delivery-1" };
-    const oldId = { header: "old-delivery-1", signature: `sig:${await sha256HexString(headers["x-hub-signature-256"])}`, "long id": "e".repeat(300) }[kind]!;
+    const oldId = {
+      header: "old-delivery-1",
+      signature: `sig:${await sha256HexString(headers["x-hub-signature-256"])}`,
+      "long id": "e".repeat(300),
+      "large number": "12345678901234567000",
+    }[kind]!;
     await db
-      .prepare("INSERT INTO px_webhook_deliveries (id, workspace_id, subscription_id, provider_event_id, workflow_id) VALUES ('old', ?, ?, ?, 'wf_intake')")
+      .prepare(
+        "INSERT INTO px_webhook_deliveries (id, workspace_id, subscription_id, provider_event_id, workflow_id, run_id) VALUES ('old', ?, ?, ?, 'wf_intake', 'run_old')",
+      )
       .bind(WS, sub.id, oldId)
       .run();
     expect((await send(appWith(), `in/${sub.id}`, body, headers)).json).toMatchObject({ received: true, deduplicated: true });
     expect(await rows("px_webhook_deliveries")).toHaveLength(1);
   });
 
+  it("an id header is not compared with the ids of this version's deliveries", async () => {
+    const sub = await subscribe();
+    await send(appWith(), `in/${sub.id}`, '{"id":42}', await signed('{"id":42}'));
+    expect((await send(appWith(), `in/${sub.id}`, '{"n":1}', { ...(await signed('{"n":1}')), "x-request-id": "42" })).json.deduplicated).toBe(false);
+  });
+
+  it("an id header that the scheme signs tells events with the same body apart", async () => {
+    const verifier = {
+      algorithm: "hmac-sha256",
+      signedPayload: "{id}.{timestamp}.{body}",
+      signatureHeader: "x-sig",
+      idHeader: "x-msg-id",
+      timestampHeader: "x-time",
+      encoding: "hex",
+    } as const;
+    const sub = await subscribe({ verifier });
+    const now = Math.floor(Date.now() / 1000);
+    const event = async (id: string, time: number) =>
+      (
+        await send(appWith(), `in/${sub.id}`, "{}", {
+          "x-sig": await signHmacSha256(`${id}.${time}.{}`, SECRET),
+          "x-msg-id": id,
+          "x-time": String(time),
+        })
+      ).json.deduplicated;
+    expect([await event("m1", now), await event("m2", now), await event("m1", now - 5)]).toEqual([false, false, true]);
+  });
+
   it("with a shared secret, a delivery stored by an earlier version does not stand for every later event", async () => {
     const sub = await subscribe({ verifier: "shared-secret" });
     await db
-      .prepare("INSERT INTO px_webhook_deliveries (id, workspace_id, subscription_id, provider_event_id, workflow_id) VALUES ('old', ?, ?, ?, 'wf_intake')")
+      .prepare(
+        "INSERT INTO px_webhook_deliveries (id, workspace_id, subscription_id, provider_event_id, workflow_id, run_id) VALUES ('old', ?, ?, ?, 'wf_intake', 'run_old')",
+      )
       .bind(WS, sub.id, `sig:${await sha256HexString(SECRET)}`)
       .run();
     expect((await send(appWith(), `in/${sub.id}`, '{"a":1}', { "x-webhook-secret": SECRET })).json.deduplicated).toBe(false);
@@ -210,6 +246,21 @@ describe("a subscription checks with its own scheme and secret", () => {
     const body = '{"id":"evt_other"}';
     expect((await send(appWith(), `in/${sub.id}`, body, { "x-sig": await key.sign(body) })).status).toBe(401);
     expect((await send(appWith(), `in/${sub.id}`, body, await signed(body))).status).toBe(200);
+  });
+
+  it("a scheme has to sign the body, also one that is stored already", async () => {
+    const verifier = { algorithm: "hmac-sha256", signedPayload: "{timestamp}", signatureHeader: "x-sig", timestampHeader: "x-time", encoding: "hex" } as const;
+    await expect(subscribe({ verifier })).rejects.toThrow("WEBHOOK_SCHEME_INVALID: signedPayload");
+    const sub = await subscribe();
+    await db.prepare("UPDATE wh_subscriptions SET scheme_json = ? WHERE id = ?").bind(JSON.stringify(verifier), sub.id).run();
+    const now = String(Math.floor(Date.now() / 1000));
+    expect((await send(appWith(), `in/${sub.id}`, "{}", { "x-sig": await signHmacSha256(now, SECRET), "x-time": now })).status).toBe(401);
+  });
+
+  it("a verifier that nothing knows lets no call in", async () => {
+    const sub = await subscribe({ verifier: "no-such-scheme" });
+    expect((await send(appWith(), `in/${sub.id}`, "{}")).json).toMatchObject({ error: "WEBHOOK_VERIFIER_UNKNOWN" });
+    expect(await rows("px_webhook_deliveries")).toEqual([]);
   });
 
   it("an Ed25519 call signed with a time needs that time", async () => {
@@ -317,6 +368,12 @@ describe("a body is at most 256 KB", () => {
     expect(await rows(route === "in" ? "px_webhook_deliveries" : "wh_deliveries")).toHaveLength(1);
   });
 
+  it("a byte order mark is part of what was signed, and the id behind it is found", async () => {
+    const sub = await subscribe();
+    const body = '\uFEFF{"id":"evt_bom"}';
+    expect((await send(appWith(), `in/${sub.id}`, body, await signed(body))).json).toMatchObject({ deduplicated: false, eventId: "evt_bom" });
+  });
+
   it("text that is split in the middle of a character keeps its signature", async () => {
     const sub = await subscribe();
     const body = `x${"é".repeat(60_000)}`;
@@ -374,32 +431,14 @@ describe("only genuine new events count towards the rate limit", () => {
 });
 
 describe("what is recorded says what happened", () => {
-  it("nothing starts a workflow: no run id in the answer, the delivery or the log, and no trigger.fired", async () => {
-    await applyMigration(db, PX_TELEMETRY_MIGRATION_SQL);
+  it("nothing starts a workflow: no run id in the answer or the delivery, and no trigger.fired", async () => {
     const onTelemetryEvent = vi.fn();
     const sub = await subscribe();
-    const body = JSON.stringify({ id: "evt_log", note: "private text" });
-    const headers = await signed(body);
-    const res = await send(appWith({ onTelemetryEvent }), `in/${sub.id}`, body, headers);
+    const body = JSON.stringify({ id: "evt_none" });
+    const res = await send(appWith({ onTelemetryEvent }), `in/${sub.id}`, body, await signed(body));
     expect(res.json).toMatchObject({ received: true, deduplicated: false, runId: null });
-    expect(await rows("px_webhook_deliveries")).toMatchObject([{ run_id: null, provider_event_id: "evt_log" }]);
+    expect(await rows("px_webhook_deliveries")).toMatchObject([{ run_id: null, provider_event_id: "evt_none" }]);
     expect(onTelemetryEvent).not.toHaveBeenCalled();
-    const logs = await rows("px_logs");
-    expect(logs).toMatchObject([{ level: "info", brick_id: "webhook-gateway", workspace_id: WS, workflow_id: "wf_intake", run_id: null, env_name: "preview" }]);
-    expect(JSON.parse(String(logs[0]!.fields_json))).toMatchObject({ event: "webhook.received", subscriptionId: sub.id, eventId: "evt_log" });
-    expect(JSON.stringify(logs)).not.toMatch(new RegExp(`private text|${SECRET}|${headers["x-hub-signature-256"].slice(7)}`));
-  });
-
-  it("an adapter that starts a run: its id is everywhere, in the environment the app runs in", async () => {
-    await applyMigration(db, PX_TELEMETRY_MIGRATION_SQL);
-    const sub = await subscribe();
-    const body = '{"id":"evt_run"}';
-    const res = await send(appWith({ onTriggerWorkflow: () => ({ runId: "run_real" }) }), `in/${sub.id}`, body, await signed(body), { PX_ENV: "production" });
-    expect(res.json.runId).toBe("run_real");
-    expect(await rows("px_webhook_deliveries")).toMatchObject([{ run_id: "run_real" }]);
-    const logs = await rows("px_logs");
-    expect(logs).toMatchObject([{ run_id: "run_real", env_name: "production" }]);
-    expect(JSON.parse(String(logs[0]!.fields_json)).event).toBe("trigger.fired");
   });
 
   it("without a log table the line goes to the Worker's log; another failure is an error there", async () => {

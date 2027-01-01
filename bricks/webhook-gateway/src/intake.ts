@@ -28,7 +28,8 @@ export async function readWebhookBody(req: { raw: Request; text(): Promise<strin
   }
   if (!req.raw.body) return "";
   const reader = (req.raw.body as ReadableStream<Uint8Array>).getReader();
-  const decoder = new TextDecoder();
+  // A byte order mark stays: the sender signed it too.
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   let size = 0;
   let text = "";
   for (;;) {

@@ -597,12 +597,14 @@ export class WebhookService {
             reason: "WEBHOOK_SIGNATURE_MISMATCH",
           };
         }
+      } else {
+        return { ok: false, status: 401, error: "WEBHOOK_VERIFIER_UNKNOWN", reason: "WEBHOOK_VERIFIER_UNKNOWN" };
       }
     }
 
     let parsedPayload: unknown = rawBody;
     try {
-      parsedPayload = rawBody.trim().length > 0 ? JSON.parse(rawBody) : {};
+      parsedPayload = rawBody.trim().length > 0 ? JSON.parse(rawBody.replace(/^\uFEFF/, "")) : {};
     } catch {
       parsedPayload = { rawBody };
     }
@@ -612,17 +614,17 @@ export class WebhookService {
       rawBody,
       headers,
       eventIdPath: subscription.event_id_path,
-      signatureHeader: scheme && subscription.verifier !== "none" ? scheme.signatureHeader : null,
+      scheme: subscription.verifier === "none" ? undefined : scheme,
     });
 
     const s = scoped(this.db, subscription.workspace_id);
 
     // Check deduplication in px_webhook_deliveries
-    const knownIds = [eventId, ...earlierIds];
+    // Versions before 2.0.0 gave every row a run id, so a row without one is never an old one.
     const existingDelivery = await s.first<{ id: string; run_id: string | null }>(
       "px_webhook_deliveries",
-      `subscription_id = ? AND provider_event_id IN (${knownIds.map(() => "?").join(", ")})`,
-      [subscription.id, ...knownIds],
+      `subscription_id = ? AND (provider_event_id = ? OR (run_id IS NOT NULL AND provider_event_id IN (${earlierIds.map(() => "?").join(", ") || "NULL"})))`,
+      [subscription.id, eventId, ...earlierIds],
     );
 
     if (existingDelivery) {
@@ -693,7 +695,12 @@ export class WebhookService {
         triggerRes = await options.adapter.onTriggerWorkflow(dispatch);
       } catch (err) {
         // Nothing was started: without the row, the sender's retry is a new event.
-        await s.delete("px_webhook_deliveries", "id = ?", [deliveryId]);
+        try {
+          await s.delete("px_webhook_deliveries", "id = ?", [deliveryId]);
+        } catch (deleteErr) {
+          const reason = deleteErr instanceof Error ? deleteErr.message : String(deleteErr);
+          console.error(`webhook-gateway: delivery ${deliveryId} was not started and could not be removed, so a retry is a duplicate: ${reason}`);
+        }
         throw err;
       }
       if (triggerRes && typeof triggerRes.runId === "string" && triggerRes.runId) {

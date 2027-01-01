@@ -8,6 +8,10 @@
 - An entry of a manifest's `rateLimits` may have `"countedBy": "brick"`: the brick's route counts after it has checked the caller,
   so the entry mounts no limiter for it. The app still gets the `px_rate_limits` table. webhook-gateway 2.0.0 uses it.
 
+## Story 14.15 — a webhook signature covers the body
+
+- `WebhookSignatureSchemeSchema` refuses a `signedPayload` without `{body}`.
+
 ## Story 14.15 — `/readyz` after a field change
 
 - The generated `/readyz` judges the migration of an entity by the columns of its table, not by its sha256

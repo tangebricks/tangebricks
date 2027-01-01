@@ -5,8 +5,8 @@
 ### Breaking
 
 - **The event id of a delivery comes from the body.** It is the field of the subscription's `eventIdPath`; when the body has none
-  there, it is `body:` and the SHA-256 of the whole body. `X-Webhook-Delivery`, `X-Delivery-Id`, `X-Event-Id` and `X-Request-Id`
-  are no longer used.
+  there, it is `body:` and the SHA-256 of the whole body (`signed:` and that of id and body, when the
+  scheme signs an id header). `X-Webhook-Delivery`, `X-Delivery-Id`, `X-Event-Id` and `X-Request-Id` are no longer used.
   - What to change: if your sender puts an id only in a header, set `eventIdPath` to a field of the body that is different for
     each event. Without one, two events with exactly the same body are one event.
   - An id is a text or a whole number. An id of more than 255 characters is stored as `id:` and its SHA-256.
@@ -16,6 +16,8 @@
 - **`connectionRef` finds only a connection of the subscription's own workspace, or one the project shares** (workspace `default`),
   as a workflow step does. In an app that knows its project (`PX_PROJECT_ID`) the connection must be of that project. Any other
   is treated as one that does not exist.
+- **A signature scheme of your own must sign the body:** its `signedPayload` has to contain `{body}`. One without it is refused, and so are
+  the calls of a subscription that has one.
 - **`runId` is `null` when no workflow was started**, in the answer of `/webhooks/in/:subscriptionId` and in
   `px_webhook_deliveries`. A deployed app does not start workflows from webhooks yet, so there it is always `null`. It was an
   id of a run that did not exist. Telemetry events of an adapter can have `runId: null` too, and `trigger.fired` is sent only when
@@ -23,14 +25,14 @@
 
 ### Security
 
-- A subscription is always checked with the signature scheme that is stored for it.
+- The signature scheme of a subscription is read from its own row. A verifier that nothing knows refuses the call.
 - The text that is checked against a signature holds the body exactly as it was sent. A body with `$$`, `$&` or `{timestamp}` in
-  it was refused although its signature was right.
+  it, or a byte order mark before it, was refused although its signature was right.
 
 ### Fixed
 
-- **Only genuine new events count towards the rate limit** of 300 a minute. Calls with a wrong signature and repeats of a known
-  event do not. The buckets are still `webhook-in` and `webhook-ingress` in `PX_RATE_LIMITS`. An app that mounts the SDK's
+- **Only correctly signed calls count towards the rate limit** of 300 a minute, and on `/webhooks/in/:subscriptionId` only new events:
+  a repeat does not count. The buckets are still `webhook-in` and `webhook-ingress` in `PX_RATE_LIMITS`. An app that mounts the SDK's
   limiter on these routes itself can take it out.
 - With a shared secret, events without an id in the body are told apart. They all counted as one event.
 - When an adapter's `onTriggerWorkflow` throws, the delivery is not kept, so the sender's retry starts the workflow. The retry was
