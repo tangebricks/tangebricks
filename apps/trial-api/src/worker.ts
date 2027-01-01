@@ -1,6 +1,6 @@
 // The trial backend's HTTP interface. README.md documents it for the Try page.
 import { addressGroup, addressHash, hex } from "./address.ts";
-import { CLOUDFLARE_TERMS, TURNSTILE_ACTION, allowedOrigins, log, trialsOn } from "./env.ts";
+import { CLOUDFLARE_TERMS, TRIAL_TERMS_VERSION, TURNSTILE_ACTION, allowedOrigins, log, trialsOn } from "./env.ts";
 import type { TrialEnv } from "./env.ts";
 import { TEMPLATES } from "./trial-do.ts";
 import type { TemplateId } from "./trial-do.ts";
@@ -14,6 +14,7 @@ type Refusal =
   | "trials_off"
   | "bad_request"
   | "terms_not_accepted"
+  | "terms_changed"
   | "origin_not_allowed"
   | "bot_check_failed"
   | "address_limit"
@@ -26,7 +27,8 @@ type Refusal =
 const REFUSALS: Record<Refusal, [status: number, message: string]> = {
   trials_off: [503, "Trials are switched off right now."],
   bad_request: [400, "The request is not one this service understands."],
-  terms_not_accepted: [400, "Accept Cloudflare's terms and privacy policy to start a trial."],
+  terms_not_accepted: [400, "Accept the trial terms and Cloudflare's terms and privacy policy to start a trial."],
+  terms_changed: [409, "The trial terms have changed. Load the page again to read them."],
   origin_not_allowed: [403, "This page may not use this service."],
   bot_check_failed: [403, "The bot check did not pass. Please try it again."],
   address_limit: [429, "You have started as many trials as one address may in an hour. Please try again later."],
@@ -53,12 +55,17 @@ async function readStart(request: Request): Promise<{ template: TemplateId; turn
   } catch {
     return "bad_request";
   }
-  if (typeof body !== "object" || body === null || Object.keys(body).some((k) => !["template", "turnstileToken", "acceptCloudflareTerms"].includes(k)))
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    Object.keys(body).some((k) => !["template", "turnstileToken", "acceptCloudflareTerms", "acceptTrialTerms"].includes(k))
+  )
     return "bad_request";
   const template = TEMPLATES.find((id) => id === body.template);
   const { turnstileToken } = body;
   if (!template || typeof turnstileToken !== "string" || turnstileToken.length < 1 || turnstileToken.length > 2048) return "bad_request";
-  if (body.acceptCloudflareTerms !== true) return "terms_not_accepted";
+  if (body.acceptCloudflareTerms !== true || typeof body.acceptTrialTerms !== "string") return "terms_not_accepted";
+  if (body.acceptTrialTerms !== TRIAL_TERMS_VERSION) return "terms_changed";
   return { template, turnstileToken };
 }
 

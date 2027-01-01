@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import type { Template } from "../../src/deploy-template.ts";
+import { TRIAL_TERMS_VERSION } from "../../src/env.ts";
 import { fakeCloudflare } from "./fake-cloudflare.ts";
 
 export const ORIGIN = "https://try.example.test";
@@ -75,7 +76,13 @@ export async function startBackend(vars: Record<string, string> = {}, options: {
     call("POST", "/v1/trial", {
       key,
       ...(init.ip ? { ip: init.ip } : {}),
-      body: { template: "reference-ai-saas", acceptCloudflareTerms: true, turnstileToken: `good-${tokens++}`, ...init.body },
+      body: {
+        template: "reference-ai-saas",
+        acceptCloudflareTerms: true,
+        acceptTrialTerms: TRIAL_TERMS_VERSION,
+        turnstileToken: `good-${tokens++}`,
+        ...init.body,
+      },
     });
   const until = async (key: string, done: (view: any) => boolean, ms = 15_000) => {
     for (const end = Date.now() + ms; ; await new Promise((r) => setTimeout(r, 25))) {

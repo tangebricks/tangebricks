@@ -3,7 +3,7 @@ import { sealJson, unsealJson } from "@tangebricks/sdk";
 import { passedBotCheck } from "./bot-check.ts";
 import { STEPS, TIMING, TrialFailure, deployTemplate } from "./deploy-template.ts";
 import type { DeployedTrial, FailureCode, StepId, Template } from "./deploy-template.ts";
-import { CLOUDFLARE_TERMS, log, trialsOn } from "./env.ts";
+import { CLOUDFLARE_TERMS, TRIAL_TERMS_VERSION, log, trialsOn } from "./env.ts";
 import type { TrialEnv } from "./env.ts";
 import { readJson } from "./http.ts";
 
@@ -89,7 +89,12 @@ export class TrialDO extends DurableObject<TrialEnv> {
     if (!(await passedBotCheck(this.env, input.turnstileToken, input.ip))) return { ok: false, reason: "bot_check_failed" };
     let slot: "ok" | "address_limit" | "hourly_limit" | "key_used";
     try {
-      slot = await this.env.GATE.get(this.env.GATE.idFromName("gate")).reserve({ address: input.address, trial: this.ctx.id.toString(), ...CLOUDFLARE_TERMS });
+      slot = await this.env.GATE.get(this.env.GATE.idFromName("gate")).reserve({
+        address: input.address,
+        trial: this.ctx.id.toString(),
+        trialTerms: TRIAL_TERMS_VERSION,
+        ...CLOUDFLARE_TERMS,
+      });
     } catch {
       return { ok: false, reason: "unavailable" };
     }

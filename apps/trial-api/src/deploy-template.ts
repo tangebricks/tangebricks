@@ -60,12 +60,12 @@ export interface Timing {
   /** The address is ready after this long without one miss. */
   quietMs: number;
   pollMs: number;
-  /** Give up on the address after this long. */
+  /** Give up on the address after this long. A new address can refuse TLS for more than a minute before its first answer. */
   readyWithinMs: number;
   /** The whole run ends as failed after this long: less than the 15 minutes Cloudflare lets an alarm take. */
   runWithinMs: number;
 }
-export const TIMING: Timing = { settleMs: 30_000, retryMs: 1_000, quietMs: 10_000, pollMs: 300, readyWithinMs: 120_000, runWithinMs: 600_000 };
+export const TIMING: Timing = { settleMs: 30_000, retryMs: 1_000, quietMs: 10_000, pollMs: 500, readyWithinMs: 300_000, runWithinMs: 600_000 };
 
 export interface DeployedTrial {
   appUrl: string;
@@ -158,13 +158,16 @@ const migrationSql = (migrations: Template["migrations"]): string =>
     ...migrations.map((m) => `${m.sql.trim().replace(/;?\s*$/, ";")}\nINSERT INTO d1_migrations (name) VALUES ('${m.name.replaceAll("'", "''")}');`),
   ].join("\n");
 
-/** Waits until the address has answered without one miss for `quietMs`. A new address alternates with 404s at first. */
-async function waitUntilSteady(url: string, timing: Timing, deadline: number): Promise<void> {
+/**
+ * Waits until the address has answered without one miss for `quietMs`. A new address alternates with 404s at first, and
+ * before that it may have no certificate yet: every request then throws.
+ */
+export async function waitUntilSteady(url: string, timing: Timing, deadline: number): Promise<void> {
   const until = Math.min(Date.now() + timing.readyWithinMs, deadline);
   for (let since: number | null = null; Date.now() < until; await sleep(timing.pollMs)) {
     let good = false;
     try {
-      const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(8_000) });
+      const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(Math.max(1, Math.min(8_000, until - Date.now()))) });
       good = response.status === 200;
       await response.body?.cancel();
     } catch {

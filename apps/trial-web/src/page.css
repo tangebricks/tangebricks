@@ -1,0 +1,4 @@
+/* The fonts and the styles of all three pages: the app imports this file, and terms.html and privacy.html link it. */
+@import "@fontsource-variable/inter/opsz.css";
+@import "@fontsource-variable/geist-mono";
+@import "./styles.css";

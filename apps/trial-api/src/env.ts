@@ -31,6 +31,12 @@ export const CLOUDFLARE_TERMS = {
   privacyPolicy: "https://www.cloudflare.com/privacypolicy/",
 } as const;
 
+/**
+ * The version of our own terms for trials (apps/trial-web/src/legal.ts), recorded with each acceptance. The page sends the
+ * version it showed, and a start with any other is refused: what is recorded is what the visitor could read.
+ */
+export const TRIAL_TERMS_VERSION = "2027-01-01";
+
 export const TURNSTILE_ACTION = "start-trial";
 
 export const allowedOrigins = (env: TrialEnv): string[] =>
