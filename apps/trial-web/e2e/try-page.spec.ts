@@ -55,7 +55,7 @@ test("who is responsible, our terms and the privacy notice: on the page's own ad
   }
   await page.goto("/terms");
   await expect(page.locator("main")).toContainText(`Version ${TERMS_VERSION}.`);
-  await page.getByRole("link", { name: "Back to the Try page" }).click();
+  await page.getByRole("link", { name: "Open the Try page", exact: true }).click();
   await expect(heading(page, "Try a real app, no account needed")).toBeVisible();
   expect(new Set(trial.requests.map((r) => new URL(r.url()).origin))).toEqual(new Set([PAGE, API]));
 });
@@ -356,6 +356,17 @@ test("a double click starts once, storage may be refused, and AI may be missing"
   await page.getByRole("button", { name: "I have claimed it" }).click();
   await page.getByRole("button", { name: "Yes, delete your copies" }).click();
   await expect(page.getByText("AI replies. Cloudflare did not allow them")).toBeVisible();
+});
+
+test("terms that changed while the page was open: said in words, and nothing starts", async ({ page, trial }) => {
+  await page.route(`${API}/v1/trial`, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const body = { ...(route.request().postDataJSON() as Record<string, unknown>), acceptTrialTerms: "2020-01-01" };
+    await route.continue({ postData: JSON.stringify(body) });
+  });
+  await start(page);
+  await expect(page.getByRole("heading", { name: "Our terms have changed" })).toBeVisible();
+  expect(trial.cloudflare.seen.creates).toBe(0);
 });
 
 test("a start answered 'unavailable' is looked up, not dropped", async ({ page, trial }) => {

@@ -126,7 +126,7 @@ function Working({ trial, trouble }: { trial: Trial; trouble: ReactNode }) {
     <>
       <Heading
         tab={`${done} of ${trial.steps.length} done`}
-        lead="This takes one to two minutes, sometimes a few more. You can look at another tab meanwhile. If you reload this page, the setup carries on."
+        lead="This usually takes one to two minutes, sometimes a few more. You can look at another tab meanwhile. If you reload this page, the setup carries on."
       >
         Setting up your app
       </Heading>
@@ -141,8 +141,8 @@ function Working({ trial, trouble }: { trial: Trial; trouble: ReactNode }) {
           </div>
           <Steps steps={trial.steps} />
           <p className="note">
-            The last step can take a while. A new address may not answer at all for the first minute or two, and then it misses some requests. We wait until it
-            has answered for 10 seconds without a miss, and give up after five minutes.
+            The last step can take a while. A new address may not answer at all for a minute or more, and then it misses some requests. We wait until it has
+            answered for 10 seconds without a miss, and give up after five minutes.
           </p>
         </section>
         <aside>

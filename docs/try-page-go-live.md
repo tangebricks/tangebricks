@@ -8,7 +8,9 @@ before step 7.
 You need Workers Paid and the domain `tangebricks.com` in the same account. To use other addresses, change `routes` in both
 `wrangler.jsonc` files and `ALLOWED_ORIGINS` in the backend's.
 
-Run every command in the root of this repository, on an up-to-date `main` with its packages installed (`pnpm install`). Values in
+Run every command in the root of this repository, on an up-to-date `main` with Node.js 24 or later and the
+packages installed (`pnpm install`). On Windows, use Command Prompt: PowerShell may refuse `npx` and `pnpm`, and its `curl` is another
+program. Values in
 `<...>` are yours. Never commit them.
 
 ## 1. Sign in
@@ -49,7 +51,7 @@ npx wrangler secret put TURNSTILE_SECRET_KEY --config apps/trial-api/wrangler.js
 ```
 
 Paste the random value for `TRIAL_SEAL_KEY` and the widget's secret key for `TURNSTILE_SECRET_KEY`. Nobody needs the random value again.
-A new `TRIAL_SEAL_KEY` makes running trials unreadable, so change it only while trials are off.
+A new `TRIAL_SEAL_KEY` makes ready trials unreadable, so before you change it, switch trials off and wait an hour.
 
 ## 5. Add the rate limiting rule
 
@@ -91,7 +93,8 @@ It makes the Worker `tangebricks-try`, which holds only static files, and the DN
 `--dry-run` works here too.
 
 Open `https://try.tangebricks.com`. It must say "Trials are switched off right now". Read `/terms` and `/privacy`: your name, contact and country must
-be right.
+be right. Look at the source of `/privacy` in the browser too: your contact must be there in plain text, and no script. If Cloudflare
+hid it, switch off Email Address Obfuscation for the domain, and Web Analytics for this host if it added a script.
 
 The page sets its own Content-Security-Policy from `VITE_TRIAL_API`: it may load its own files and Cloudflare's bot check, and talk to
 the backend. The backend answers only the origins in `ALLOWED_ORIGINS`, which is `https://try.tangebricks.com`. You set neither by hand.
@@ -133,7 +136,16 @@ temporary accounts one service may make, so raise them slowly. Many trials that 
 ## Switch it off
 
 The fastest way: in the dashboard, open `tangebricks-trial-api`, then Settings, then the variables, set `TRIALS_ENABLED` to `false` and
-deploy. Or run step 3 again. New trials stop at once. Trials that are ready stay readable until their hour is over.
+deploy. Or run step 3 again. New trials stop at once. Both ways deploy the Worker, so a trial that is being set up at that moment
+can end as "interrupted". Trials that are ready stay readable until their hour is over.
+
+## Update it
+
+1. Switch trials off (step 3) and wait 15 minutes, so that nobody's setup is running.
+2. Deploy the page (the last command of step 6).
+3. Switch trials on (step 7), which also deploys the new backend.
+
+Always deploy both. When the terms have changed and only one side is new, every start is refused with "Our terms have changed".
 
 ## Remove everything
 

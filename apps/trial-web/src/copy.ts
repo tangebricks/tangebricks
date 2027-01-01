@@ -66,7 +66,8 @@ export const FAILED: Record<string, { title: string; text: string }> = {
  * The privacy notice. Every line states what apps/trial-api really does; test/privacy-notice.node.test.ts fails when the
  * times in its code change. Change both together.
  */
-export const PRIVACY_INTRO = "We do not ask for your name or email address, and this page sets no cookies of ours and has no analytics.";
+export const PRIVACY_INTRO =
+  "This page does not ask for your name or email address. The app asks for an email address when you sign in to it. This page sets no cookies of ours and has no analytics.";
 export const PRIVACY: Array<[what: string, text: string]> = [
   [
     "Your network address",

@@ -1,12 +1,22 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { TERMS, TERMS_VERSION, legalHtml } from "../src/legal.ts";
+import { NOTICE_DATE, TERMS, TERMS_VERSION, legalHtml, privacySections } from "../src/legal.ts";
 
 const OPERATOR = { name: 'Example & "Sons"', contact: "help@example.com", country: "Exampleland" };
 
-it("the terms of a version never change: new words need a new version here and in the backend", () => {
-  const published: Record<string, string> = { "2027-01-01": "65a799b1951c4e36" };
-  expect(createHash("sha256").update(JSON.stringify(TERMS)).digest("hex").slice(0, 16)).toBe(published[TERMS_VERSION]);
+const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
+
+it("the words of a version never change: new ones need a new version, for the terms in the backend too", () => {
+  const terms: Record<string, string> = { "2027-01-01": "cc5da41c507b6e47" };
+  const notice: Record<string, string> = { "2027-01-01": "74810a5b4ca5aecc" };
+  expect(hash(TERMS)).toBe(terms[TERMS_VERSION]);
+  expect(hash(privacySections("x"))).toBe(notice[NOTICE_DATE]);
+});
+
+it("a deploy always builds for the internet", () => {
+  const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string> };
+  expect(scripts.deploy).toMatch(/^vite build --mode live && /);
 });
 
 it.each(["terms", "privacy"] as const)("the %s page names who is responsible, and links safely", (page) => {

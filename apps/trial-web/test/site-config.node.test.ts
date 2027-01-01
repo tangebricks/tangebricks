@@ -18,6 +18,11 @@ describe("site config", () => {
       expect(() => siteConfig({ VITE_TRIAL_API: API, ...OPERATOR, [setting]: value }), String(value)).toThrow(setting);
     }
   });
+  it("takes a company's name with parentheses", () => {
+    expect(siteConfig({ VITE_TRIAL_API: API, ...OPERATOR, VITE_TRIAL_OPERATOR_NAME: "Example (Land) Private Limited" }).operator.name).toBe(
+      "Example (Land) Private Limited",
+    );
+  });
   it("names every missing setting at once, and never a value", () => {
     expect(() => siteConfig({ VITE_TRIAL_API: API })).toThrow(/OPERATOR_NAME[\s\S]*OPERATOR_CONTACT[\s\S]*OPERATOR_COUNTRY/);
     expect(() => siteConfig({ VITE_TRIAL_API: API, ...OPERATOR, VITE_TRIAL_OPERATOR_CONTACT: "private words" })).toThrow(/^(?![\s\S]*private words)/);
@@ -42,6 +47,7 @@ it("the policy allows our own files, the backend and the bot check, and nothing 
   const policy = contentSecurityPolicy(API);
   const origins = policy.match(/https?:\/\/[^\s;]+/g);
   expect(new Set(origins)).toEqual(new Set([API, "https://challenges.cloudflare.com"]));
+  expect(headersFile({ api: API, search: false })).toContain("no-transform");
   expect(policy).toContain("default-src 'none'");
   expect(policy).not.toMatch(/unsafe|\*|data:|blob:/);
   expect(headersFile({ api: API, search: false })).toContain(`Content-Security-Policy: ${policy}; frame-ancestors 'none'`);

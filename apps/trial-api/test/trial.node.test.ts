@@ -408,6 +408,7 @@ describe("a new address, with the waits that ship", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
   /** The address refuses TLS (the request throws) until `answersAfter`, then answers 200. */
   const wait = async (answersAfter: number, deadline = TIMING.runWithinMs) => {
@@ -439,6 +440,26 @@ describe("a new address, with the waits that ship", () => {
     expect(took).toBeLessThan(TIMING.readyWithinMs + 1_000);
     vi.useRealTimers();
     expect(await wait(Infinity, 60_000)).toEqual(["address_not_ready", 60_000]);
+  });
+
+  it("is given up in time even when requests hang instead of failing", async () => {
+    const waits: number[] = [];
+    vi.useFakeTimers();
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      waits.push(ms);
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    });
+    vi.stubGlobal(
+      "fetch",
+      (_url: string, { signal }: { signal: AbortSignal }) => new Promise((_, no) => signal.addEventListener("abort", () => no(new Error("timeout")))),
+    );
+    const began = Date.now();
+    const end = waitUntilSteady("https://app.example.test/readyz", TIMING, began + TIMING.runWithinMs).catch(() => Date.now() - began);
+    await vi.advanceTimersByTimeAsync(TIMING.runWithinMs);
+    expect(await end).toBeLessThan(TIMING.readyWithinMs + 1_000);
+    expect(Math.max(...waits)).toBe(8_000);
   });
 });
 

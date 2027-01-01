@@ -124,7 +124,7 @@ function Form(props: { config: Config; refused?: string | undefined; onStart(ses
     <>
       <Heading
         tab="Try a real app"
-        lead="We set up a working app for you in a temporary Cloudflare account. It takes one to two minutes. The app is yours for up to 60 minutes, and you can keep it if you like it."
+        lead="We set up a working app for you in a temporary Cloudflare account. It usually takes one to two minutes. The app is yours for up to 60 minutes, and you can keep it if you like it."
       >
         Try a real app, no account needed
       </Heading>

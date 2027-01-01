@@ -14,13 +14,13 @@ export interface SiteConfig {
 export const LOCAL_OPERATOR: Operator = { name: "EXAMPLE OPERATOR (local build)", contact: "operator@example.invalid", country: "EXAMPLE COUNTRY" };
 
 const OPERATOR = {
-  name: ["VITE_TRIAL_OPERATOR_NAME", "the name of the person or company responsible for the page", /^[^<>[\]()\p{Cc}]{2,100}$/u],
+  name: ["VITE_TRIAL_OPERATOR_NAME", "the name of the person or company responsible for the page, without < > [ ]", /^[^<>[\]\p{Cc}]{2,100}$/u],
   contact: [
     "VITE_TRIAL_OPERATOR_CONTACT",
     "an email address or an https address where people reach you",
     /^(?:[\w.+-]+@[\w-]+(?:\.[\w-]+)+|https:\/\/[\w.-]+(?:\/[\w./~-]*)?)$/,
   ],
-  country: ["VITE_TRIAL_OPERATOR_COUNTRY", "the country you are in", /^[^<>[\]()\p{Cc}]{2,60}$/u],
+  country: ["VITE_TRIAL_OPERATOR_COUNTRY", "the country you are in, without < > [ ]", /^[^<>[\]\p{Cc}]{2,60}$/u],
 } as const;
 
 function operatorOf(env: Record<string, string | undefined>, local: boolean): Operator {
@@ -67,9 +67,13 @@ export const contentSecurityPolicy = (api: string): string =>
     "form-action 'none'",
   ].join("; ");
 
-/** The `_headers` file, which Cloudflare's static hosting reads. The page also carries the policy itself, for any other host. */
+/**
+ * The `_headers` file, which Cloudflare's static hosting reads. `no-transform` keeps Cloudflare from rewriting the pages: it would
+ * hide the contact address behind a script, which the policy blocks. The page also carries the policy itself, for any other host.
+ */
 export const headersFile = ({ api, search }: Pick<SiteConfig, "api" | "search">): string => `/*
   Content-Security-Policy: ${contentSecurityPolicy(api)}; frame-ancestors 'none'
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
   Referrer-Policy: strict-origin
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY

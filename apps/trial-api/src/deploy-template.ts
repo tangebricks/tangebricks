@@ -167,7 +167,7 @@ export async function waitUntilSteady(url: string, timing: Timing, deadline: num
   for (let since: number | null = null; Date.now() < until; await sleep(timing.pollMs)) {
     let good = false;
     try {
-      const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(8_000) });
+      const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(Math.max(1, Math.min(8_000, until - Date.now()))) });
       good = response.status === 200;
       await response.body?.cancel();
     } catch {
