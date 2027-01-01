@@ -57,6 +57,7 @@ async function loadMethods() {
   for (const provider of methods.social || []) {
     const button = document.createElement("button");
     button.type = "button";
+    button.className = "secondary";
     button.textContent = PROVIDER_NAMES[provider] || provider;
     button.addEventListener("click", async () => {
       const started = await api("POST", "/api/auth/sign-in/social", { provider, callbackURL: "/", errorCallbackURL: "/" });
@@ -94,6 +95,8 @@ async function refresh({ moveFocus = true } = {}) {
     return show("signed-out", moveFocus);
   }
   $("who").textContent = user.email || user.displayName || user.id;
+  // No password or address stays in the page for the next person.
+  for (const form of $("signed-out").querySelectorAll("form")) form.reset();
   await Promise.all([showWorkspaces(), showPasskeys()]);
   show("signed-in", moveFocus);
 }
@@ -249,6 +252,7 @@ async function showPasskeys() {
     item.textContent = `${key.name || "Passkey"} (added ${String(key.createdAt || "").slice(0, 10)}) `;
     const remove = document.createElement("button");
     remove.type = "button";
+    remove.className = "quiet";
     remove.textContent = "Remove";
     remove.addEventListener("click", async () => {
       const removed = await api("POST", "/api/auth/passkey/delete-passkey", { id: key.id });
@@ -344,6 +348,10 @@ $("passkey-sign-in-button").addEventListener("click", async () => {
 
 $("sign-out").addEventListener("click", async () => {
   const res = await api("POST", "/api/auth/sign-out", {});
+  if (res.ok) {
+    clearWorkspaces();
+    $("who").textContent = "";
+  }
   status(res.ok ? "Signed out." : `Could not sign you out: ${reason(res)}`);
   await refresh();
 });

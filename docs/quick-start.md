@@ -98,6 +98,10 @@ port 8788 instead of 8787, an old one is still running: see
 `BETTER_AUTH_SECRET`) a random value. `.gitignore` lists `.dev.vars`: never commit it. `.dev.vars.example` lists every
 setting the app reads.
 
+`reference-ai-saas` has a page at <http://localhost:8787>: sign in with any email address, and it lets you create a workspace,
+ask the AI (see above for what that needs locally) and create a one-day API key with a `curl` command to try it.
+The page is yours to change: the files are in `public/`, and `public/workspace.js` is what a signed-in person sees.
+
 ## Add a table
 
 `npm run add-entity notes title:text! done:boolean` adds a table named `notes` to the app: its declaration in

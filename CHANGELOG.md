@@ -625,6 +625,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The starter app's first screen shows what the app does.** An app from `npm create @tangebricks` (the template
+  `reference-ai-saas`) opens on a page that says what is already built. After signing in, a person creates a workspace, asks the AI,
+  sees the credits before and after the answer, and can make a one-day, read-only API key with a `curl` command that uses it.
+  When the AI cannot answer, the page says why and whether anything was charged. It works on a phone, with the keyboard alone
+  and in dark mode. It is plain HTML, CSS and JavaScript in `public/`: start with `public/workspace.js` to make it yours, and
+  set your brand colour at the top of `public/styles.css`. An app you already made keeps its own page.
 - **People connect an MCP client to your app by signing in** (the new brick mcp-oauth, beta). Until now an agent needed an API key. The
   person signs in to the app, sees what the client asks for and allows it for one workspace, to read or to read and write, and can
   end it at any time. Add `mcp-oauth` to the app's bricks and set `MCP_OAUTH_SECRET`; API keys keep working. See

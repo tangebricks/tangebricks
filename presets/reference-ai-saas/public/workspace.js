@@ -13,7 +13,9 @@ const inWords = (credits) => `${credits.toLocaleString("en")} ${credits === 1 ? 
 export async function showWorkspaces(preferredId = current?.id) {
   const res = await api("GET", "/api/workspaces");
   if (!res.ok) {
-    status(`Could not load your workspaces: ${reason(res)}`);
+    // What an earlier person or workspace left is not shown in its place.
+    clearWorkspaces();
+    status(`Your workspaces could not be loaded. Reload the page to try again. What happened: ${reason(res)}`);
     return;
   }
   workspaces = res.data.workspaces;
@@ -26,11 +28,16 @@ export async function showWorkspaces(preferredId = current?.id) {
   await openWorkspace(workspaces.find((ws) => ws.id === preferredId) ?? workspaces[0]);
 }
 
-/** Forgets everything about the person who signed out. */
+/** Takes everything about the person and their workspaces off the page, as after signing out. */
 export function clearWorkspaces() {
   workspaces = [];
   current = null;
   clearResults();
+  $("create-workspace").hidden = true;
+  $("workspace").hidden = true;
+  $("workspace-select").replaceChildren();
+  for (const id of ["role", "plan", "credits"]) $(id).textContent = "";
+  $("create-workspace").reset();
   $("prompt").value = $("prompt").defaultValue;
 }
 
@@ -56,9 +63,11 @@ async function readCredits(workspace) {
   return balance;
 }
 
+/** Takes off the page what belongs to one workspace: the answer and the API key. */
 function clearResults() {
   say($("ask-message"), "");
   $("answer").hidden = true;
+  for (const id of ["answer-text", "answer-model", "credits-before", "answer-cost", "credits-after"]) $(id).textContent = "";
   say($("key-message"), "");
   clearKey();
 }
@@ -107,6 +116,8 @@ $("workspace-select").addEventListener("change", (event) => openWorkspace(worksp
 
 $("ask").addEventListener("submit", (event) => {
   event.preventDefault();
+  // Only one question at a time, also after switching to another workspace.
+  if ($("ask-button").getAttribute("aria-disabled") === "true") say($("ask-message"), "Still waiting for the answer to your last question…");
   whileBusy($("ask-button"), () => ask(current, $("prompt").value));
 });
 
@@ -136,6 +147,7 @@ async function ask(workspace, prompt) {
 
 const AI_SETUP = { href: `${DOCS}docs/quick-start.md#run-it-locally`, label: "How to turn the AI on locally" };
 const AI_GUIDE = { href: `${DOCS}bricks/llm-gateway/README.md`, label: "How the AI is set up" };
+const LIMITS_GUIDE = { href: `${DOCS}bricks/llm-gateway/README.md#cost-caps-story-35`, label: "How the daily limits work" };
 const PAYMENTS_GUIDE = { href: `${DOCS}bricks/subscription-plans/README.md`, label: "How plans and payments work" };
 
 /** What went wrong when asking the AI, and what to do about it. */
@@ -157,9 +169,24 @@ function askProblem(res) {
       link: PAYMENTS_GUIDE,
     };
   }
-  // The app's own message says whose daily limit it is and when it starts again.
-  if (code === "DAILY_CAP_REACHED" || code === "SPEND_CAP_REACHED") return { text: `${reason(res)}. Nothing was charged.` };
+  // The limits count per day in UTC. The one that people who did nothing wrong meet is the share of everybody who has not paid.
+  if (code === "DAILY_CAP_REACHED") {
+    return {
+      text:
+        "Today's AI answers are used up, so this question was not asked and nothing was charged. The app limits them to keep its costs down, and " +
+        `workspaces that have not paid share one limit, so others may have used it. You can ask again from ${nextUtcDay()}.`,
+      link: LIMITS_GUIDE,
+    };
+  }
+  if (code === "SPEND_CAP_REACHED") return { text: `${reason(res)}. Nothing was charged.` };
   return { text: commonProblem(res, "You do not have permission to ask the AI in this workspace. Ask its owner or an admin.") };
+}
+
+/** When the next day starts in UTC, as the person's own time, such as "5:30 AM". */
+function nextUtcDay() {
+  const day = new Date();
+  day.setUTCHours(24, 0, 0, 0);
+  return day.toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" });
 }
 
 /** The problems any call for a workspace can have. */
