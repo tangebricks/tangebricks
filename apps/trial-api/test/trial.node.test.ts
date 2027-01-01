@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { addressGroup } from "../src/address.ts";
-import { TIMING } from "../src/deploy-template.ts";
+import { TIMING, waitUntilSteady } from "../src/deploy-template.ts";
+import { TRIAL_TERMS_VERSION } from "../src/env.ts";
 import { ORIGIN, nameOf, newKey, startBackend } from "./support/harness.ts";
 import { SECRET } from "./support/fake-cloudflare.ts";
 
@@ -253,6 +254,14 @@ describe("the visitor's acceptance and input", () => {
       const answer = await b.start(newKey(), { body: { acceptCloudflareTerms } });
       expect([answer.status, answer.json.error.code]).toEqual([400, "terms_not_accepted"]);
     }
+    for (const acceptTrialTerms of [undefined, true, null]) {
+      const answer = await b.start(newKey(), { body: { acceptTrialTerms } });
+      expect([answer.status, answer.json.error.code]).toEqual([400, "terms_not_accepted"]);
+    }
+    // A page that showed other terms than the ones in force: nothing is recorded that the visitor did not see.
+    const old = await b.start(newKey(), { body: { acceptTrialTerms: "2020-01-01" } });
+    expect([old.status, old.json.error.code]).toEqual([409, "terms_changed"]);
+    expect((await b.inside("GATE", "rows", "gate")).acceptances).toEqual([]);
     expect(b.cloudflare.seen.urls).toEqual([]);
     let atCreate: unknown[] = [];
     b.cloudflare.options.onCreate = async () => void (atCreate = (await b.inside("GATE", "rows", "gate")).acceptances);
@@ -265,6 +274,7 @@ describe("the visitor's acceptance and input", () => {
         at: expect.any(Number),
         terms_of_service: "https://www.cloudflare.com/terms/",
         privacy_policy: "https://www.cloudflare.com/privacypolicy/",
+        trial_terms: TRIAL_TERMS_VERSION,
       },
     ]);
   });
@@ -379,6 +389,77 @@ describe("what ships", () => {
     expect(config).toMatch(/"cpu_ms": 300000\b/);
     expect(TIMING.quietMs).toBeGreaterThanOrEqual(10_000);
     expect(TIMING.runWithinMs).toBeLessThan(15 * 60_000);
+    // Only behind the domain that the rate limiting rule protects.
+    expect(config).toContain('"workers_dev": false');
+    expect(config).toContain('"preview_urls": false');
+  });
+
+  it("leaves a slow address four minutes and more, and the visitor most of the hour", () => {
+    expect(TIMING.readyWithinMs - TIMING.quietMs).toBeGreaterThanOrEqual(240_000);
+    // The steps before the address take about 20 s, and up to about a minute at the puzzle's ceiling.
+    expect(TIMING.runWithinMs - TIMING.readyWithinMs).toBeGreaterThanOrEqual(240_000);
+    expect(3_600_000 - TIMING.runWithinMs).toBeGreaterThanOrEqual(45 * 60_000);
+    // One run may not make more than 1,000 requests, whatever plan it runs on.
+    expect(TIMING.readyWithinMs / TIMING.pollMs).toBeLessThan(900);
+  });
+});
+
+describe("a new address, with the waits that ship", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  /** The address refuses TLS (the request throws) until `answersAfter`, then answers 200. */
+  const wait = async (answersAfter: number, deadline = TIMING.runWithinMs) => {
+    vi.useFakeTimers();
+    const began = Date.now();
+    vi.stubGlobal("fetch", async () => {
+      if (Date.now() - began < answersAfter) throw new TypeError("TLS handshake failed");
+      return new Response("ok");
+    });
+    const end = waitUntilSteady("https://app.example.test/readyz", TIMING, began + deadline).then(
+      () => ["ready", Date.now() - began] as const,
+      (error: { code?: string }) => [error.code, Date.now() - began] as const,
+    );
+    await vi.advanceTimersByTimeAsync(TIMING.runWithinMs);
+    return end;
+  };
+
+  it("is waited for when it refuses TLS for over two minutes and then works", async () => {
+    const [result, took] = await wait(150_000);
+    expect(result).toBe("ready");
+    expect(took).toBeGreaterThanOrEqual(150_000 + TIMING.quietMs);
+    expect(took).toBeLessThan(150_000 + TIMING.quietMs + 5_000);
+  });
+
+  it("is given up when it never answers, and at the end of the run if that comes first", async () => {
+    const [result, took] = await wait(Infinity);
+    expect(result).toBe("address_not_ready");
+    expect(took).toBeGreaterThanOrEqual(TIMING.readyWithinMs);
+    expect(took).toBeLessThan(TIMING.readyWithinMs + 1_000);
+    vi.useRealTimers();
+    expect(await wait(Infinity, 60_000)).toEqual(["address_not_ready", 60_000]);
+  });
+
+  it("is given up in time even when requests hang instead of failing", async () => {
+    const waits: number[] = [];
+    vi.useFakeTimers();
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      waits.push(ms);
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    });
+    vi.stubGlobal(
+      "fetch",
+      (_url: string, { signal }: { signal: AbortSignal }) => new Promise((_, no) => signal.addEventListener("abort", () => no(new Error("timeout")))),
+    );
+    const began = Date.now();
+    const end = waitUntilSteady("https://app.example.test/readyz", TIMING, began + TIMING.runWithinMs).catch(() => Date.now() - began);
+    await vi.advanceTimersByTimeAsync(TIMING.runWithinMs);
+    expect(await end).toBeLessThan(TIMING.readyWithinMs + 1_000);
+    expect(Math.max(...waits)).toBe(8_000);
   });
 });
 

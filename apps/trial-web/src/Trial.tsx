@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { forgetTrial, getCodes, getTrial, httpsUrl } from "./api.ts";
 import type { Code, Trial } from "./api.ts";
-import { FAILED, STEP_TEXT } from "./copy.ts";
+import { AFTER_CLAIM, FAILED, STEP_TEXT } from "./copy.ts";
 import { CannotDo, Locally, Steps } from "./parts.tsx";
 import type { Session } from "./session.ts";
 import { Unreachable } from "./Start.tsx";
@@ -126,7 +126,7 @@ function Working({ trial, trouble }: { trial: Trial; trouble: ReactNode }) {
     <>
       <Heading
         tab={`${done} of ${trial.steps.length} done`}
-        lead="This takes about a minute. You can look at another tab meanwhile. If you reload this page, the setup carries on."
+        lead="This usually takes one to two minutes, sometimes a few more. You can look at another tab meanwhile. If you reload this page, the setup carries on."
       >
         Setting up your app
       </Heading>
@@ -140,7 +140,10 @@ function Working({ trial, trouble }: { trial: Trial; trouble: ReactNode }) {
             </p>
           </div>
           <Steps steps={trial.steps} />
-          <p className="note">The last step takes a while on purpose. A new address misses some requests at first, so we wait for 10 seconds without a miss.</p>
+          <p className="note">
+            The last step can take a while. A new address may not answer at all for a minute or more, and then it misses some requests. We wait until it has
+            answered for 10 seconds without a miss, and give up after five minutes.
+          </p>
         </section>
         <aside>
           <CannotDo />
@@ -193,6 +196,9 @@ function Ended({ onRestart, onClaimed }: { onRestart(): void; onClaimed(): void 
           I claimed it in time
         </button>
       </div>
+      <p>
+        The steps for a claimed app are also in <Out href={AFTER_CLAIM}>this guide</Out>.
+      </p>
       <div className="narrow panel">
         <Locally tried />
       </div>
@@ -382,7 +388,8 @@ function Keep(props: { trialKey: string; claimUrl: string; endsAt: number; onEnd
           </Out>
           <p>
             Cloudflare asks you to sign in or make an account. Finish every step there before the time is up. Opening the page is not enough. Then come back to
-            this tab: it shows how to sign in from then on. Anyone who has this link can take the app, so do not share it.
+            this tab: it shows how to sign in from then on. If you lose the tab, the same steps are in <Out href={AFTER_CLAIM}>this guide</Out>. Anyone who has
+            this link can take the app, so do not share it.
           </p>
           <button ref={opener} type="button" className="button" onClick={() => setAsking(true)}>
             I have claimed it
@@ -393,7 +400,10 @@ function Keep(props: { trialKey: string; claimUrl: string; endsAt: number; onEnd
           <h3 ref={question} tabIndex={-1}>
             Is the app in your Cloudflare account now?
           </h3>
-          <p>We cannot see this ourselves. Check that Cloudflare says it is done. When you confirm:</p>
+          <p>
+            We cannot see this ourselves. Check that Cloudflare says it is done. If its dashboard says “No access” at first, wait a minute and refresh. When you
+            confirm:
+          </p>
           <ul className="plain">
             <li>We delete our copies of the app's address, its codes key and the link to keep it.</li>
             <li>This page stops showing sign-in codes. The next page shows how to read them yourself.</li>

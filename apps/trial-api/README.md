@@ -19,7 +19,7 @@ cannot be recovered: keep it in `sessionStorage`, never in an address. A new tri
 | Request | Answer |
 | --- | --- |
 | `GET /v1/config` | `{ enabled, templates, cloudflareTerms: { termsOfService, privacyPolicy }, turnstile: { siteKey, action } }` |
-| `POST /v1/trial` with `{ template, turnstileToken, acceptCloudflareTerms: true }` | `202` and the trial. Sent again with the same key, it answers the trial that is there |
+| `POST /v1/trial` with `{ template, turnstileToken, acceptCloudflareTerms: true, acceptTrialTerms: "<version>" }` | `202` and the trial. Sent again with the same key, it answers the trial that is there |
 | `GET /v1/trial` | The trial. Ask about once a second while `state` is `working` |
 | `GET /v1/trial/codes` | `{ codes: [{ email, code, sentAt }] }`, newest first. The app allows about 30 reads a minute, so ask every 3 seconds at most |
 | `POST /v1/trial/forget` | The person has claimed the app, or is done with it: our copies of its link and key are deleted now. The trial then answers `claimed` |
@@ -45,11 +45,12 @@ The trial:
 
 `error.code` is `trials_off`, `busy`, `deploy_failed`, `address_not_ready` or `interrupted`. A refused request answers
 `{ error: { code, message } }`: `bad_request` and `terms_not_accepted` (400), `origin_not_allowed` and `bot_check_failed`
-(403), `not_found` (404, also for a wrong key), `not_ready` and `key_used` (409: that trial is over, make a new key), `address_limit` and `hourly_limit` (429),
+(403), `not_found` (404, also for a wrong key), `not_ready`, `terms_changed` and `key_used` (409: that trial is over, make a new key), `address_limit` and `hourly_limit` (429),
 `app_unreachable` (502), `trials_off` and `unavailable` (503).
 
 The page must link both of Cloudflare's documents from `/v1/config` and send `acceptCloudflareTerms: true` only after the
-visitor accepts them. The Turnstile widget must use the given `action`.
+visitor accepts them. `acceptTrialTerms` is the version of our own terms that the page showed (`src/legal.ts` in the
+[Try page](../trial-web/README.md)); any other than `TRIAL_TERMS_VERSION` is refused. The Turnstile widget must use the given `action`.
 
 Cloudflare does not tell us when an app is claimed. The page must call `/v1/trial/forget` when the visitor says they have
 claimed it; otherwise our copies stay, sealed, until the hour is over.
@@ -66,19 +67,19 @@ claimed it; otherwise our copies stay, sealed, until the hour is over.
   copy of the storage does not open them. They are deleted at expiry, at `forget`, and after a failure nothing was written.
 - **Limits.** One Durable Object counts trials for the last hour, in all and per address (an IPv6 /48 counts as one), in one
   synchronous transaction. It stores a keyed hash of the address, for an hour. If it cannot answer, the trial is refused.
-- **Acceptance.** The same transaction records when the visitor accepted Cloudflare's terms, for which trial, and the two
-  addresses. It is kept for 90 days.
+- **Acceptance.** The same transaction records when the visitor accepted, for which trial, the version of our terms and
+  the addresses of Cloudflare's two documents. It is kept for 90 days.
 - **Logs** hold fixed words, step names, status numbers and Cloudflare's error numbers. Request logging is off.
-- **Ready** means the address answered for 10 seconds without one miss. A new address alternates with 404s at first.
+- **Ready** means the address answered for 10 seconds without one miss. A new address can refuse TLS for more than a minute,
+  then alternates with 404s. It is given up after five minutes, and the whole run after ten.
 
 ## Deploying
 
 It needs **Workers Paid**. The proof of work takes about 2 seconds of CPU at today's difficulty and up to about 35 at
 Cloudflare's ceiling; the Free plan allows 10 ms. `limits.cpu_ms` is set to 300000.
 
-Set `ALLOWED_ORIGINS` and `TURNSTILE_SITE_KEY` in `wrangler.jsonc`, then run `pnpm run deploy`, which builds the template from this
-commit first. Set `TRIAL_SEAL_KEY` (32 or more random characters) and `TURNSTILE_SECRET_KEY` with `wrangler secret put`. Turn on
-`TRIALS_ENABLED` last. Before that,
-add a Cloudflare rate limiting rule in front of it: nothing in the code limits reads with made-up keys.
+[Putting the Try page live](../../docs/try-page-go-live.md) has every step: the secrets, the bot check, the rate limiting rule
+(nothing in the code limits reads with made-up keys), the switch, a check, and how to remove it all. The switch and the site key are
+given with `--var`, so a plain `pnpm run deploy`, which builds the template from this commit first, always leaves trials off.
 
 `test/` runs it in workerd against a fake of Cloudflare's API. It has not been run against the real one from a Worker.
