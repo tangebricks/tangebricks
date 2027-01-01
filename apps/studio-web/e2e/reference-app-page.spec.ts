@@ -12,7 +12,7 @@ test.use({ extraHTTPHeaders: {} });
 
 // https, because browsers offer passkeys and the clipboard only to a secure page. Nothing is sent: page.route answers.
 const APP = "https://reference-app.test";
-const LOCAL = "http://localhost:8787";
+const LOCAL = "http://localhost";
 const TYPES: Record<string, string> = { html: "text/html", js: "text/javascript", css: "text/css" };
 const KEY = "sk_live_made_up_for_this_test";
 
