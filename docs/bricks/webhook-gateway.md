@@ -50,8 +50,8 @@ Cross-tenant attack suite: 70 cases over 9 routes, 0 failures. What it attacks: 
 | Method | Route | Cases | Failures |
 | :-- | :-- | --: | :-- |
 | POST | `/api/webhooks/in/:subscriptionId` | 9 | 0 |
-| POST | `/api/webhooks/ingress/:slug` | 8 | 0 |
 | POST | `/api/webhooks/subscriptions` | 8 | 0 |
+| POST | `/api/webhooks/ingress/:slug` | 8 | 0 |
 | GET | `/api/webhooks/endpoints` | 6 | 0 |
 | POST | `/api/webhooks/endpoints` | 7 | 0 |
 | POST | `/api/webhooks/endpoints/:id/rotate` | 10 | 0 |
