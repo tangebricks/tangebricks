@@ -1,4 +1,5 @@
 import { scoped, toMilli } from "@tangebricks/sdk";
+import { askCreditSource } from "./credit-source.ts";
 import type { D1Like } from "./d1.ts";
 import { createWallet } from "./wallet.ts";
 
@@ -172,21 +173,24 @@ export async function chargeAction(db: D1Like, workspaceId: string, input: Charg
     // A free action takes nothing, but it still records a zero-amount deduction under its key (the ledger's CHECKs allow
     // it), so a retry after the price has changed is a duplicate, not a new charge at the new price.
     try {
-      const inserted = await db
-        .prepare(
-          "INSERT INTO credit_ledger (id, workspace_id, user_id, type, amount_milli, balance_after_milli, reason, metadata, idempotency_key) " +
-            "SELECT ?, workspace_id, ?, 'deduction', 0, balance_milli, ?, ?, ? FROM credit_wallets WHERE workspace_id = ?",
-        )
-        .bind(
-          crypto.randomUUID(),
-          userId,
-          (input.reason ?? "").slice(0, 200) || action,
-          JSON.stringify({ action, quantity, cost_milli: 0, cost_source: cost.source, op: "action" }),
-          idempotencyKey,
-          workspaceId,
-        )
-        .run();
-      if ((inserted.meta.changes ?? 0) === 0) return { ok: false, code: "WALLET_NOT_FOUND" };
+      const record = () =>
+        db
+          .prepare(
+            "INSERT INTO credit_ledger (id, workspace_id, user_id, type, amount_milli, balance_after_milli, reason, metadata, idempotency_key) " +
+              "SELECT ?, workspace_id, ?, 'deduction', 0, balance_milli, ?, ?, ? FROM credit_wallets WHERE workspace_id = ?",
+          )
+          .bind(
+            crypto.randomUUID(),
+            userId,
+            (input.reason ?? "").slice(0, 200) || action,
+            JSON.stringify({ action, quantity, cost_milli: 0, cost_source: cost.source, op: "action" }),
+            idempotencyKey,
+            workspaceId,
+          )
+          .run();
+      // No wallet yet: it is opened when credits are due.
+      const recorded = ((await record()).meta.changes ?? 0) > 0 || ((await askCreditSource(db, workspaceId)) && ((await record()).meta.changes ?? 0) > 0);
+      if (!recorded) return { ok: false, code: "WALLET_NOT_FOUND" };
     } catch (error) {
       if (/UNIQUE constraint failed/.test(error instanceof Error ? error.message : String(error))) {
         return (await earlier()) ?? { ok: false, code: "IDEMPOTENCY_KEY_REUSED" };

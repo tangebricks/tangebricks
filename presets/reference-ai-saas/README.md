@@ -31,10 +31,6 @@ call caps, whatever the credits: 200 calls a day for the app (`dailyCallCap`), 5
 the app's). When the 40 are used, every free workspace waits until 00:00 UTC, also one that has asked nothing yet; the
 page tells people so. Raise the caps before you invite more people than that.
 
-A new workspace's 100 credits are there once its plan has been read: `GET /api/subscriptions/current`. The page does that
-first. Code of yours that creates a workspace and then asks the AI without the page should do the same, or the first
-question answers `402 INSUFFICIENT_CREDITS`.
-
 When a `pro` workspace's paid month ends without a renewal (or after it was set to cancel), it is back on `free` from
 its next request; its credits stay.
 

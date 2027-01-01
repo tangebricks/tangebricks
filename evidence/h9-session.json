@@ -10,9 +10,9 @@
     "toolCalls": 4,
     "conversationTokens": 3501,
     "modelVisibleTokens": 3093,
-    "firstPartySourceTokens": 85985,
+    "firstPartySourceTokens": 86861,
     "generatedFilesOnlyTokens": 23223,
-    "ratioPercent": 4.1,
+    "ratioPercent": 4,
     "ratioAgainstGeneratedFilesOnlyPercent": 15.1,
     "modelVisibleRatioPercent": 3.6,
     "projectHash": "bf21ec2292c3a19e859b093667ddc9783493a48d0d8e78f996aa2adbff53b4d8",
@@ -109,11 +109,15 @@
       },
       {
         "path": "bricks/credit-wallet/src/charger.ts",
-        "tokens": 3851
+        "tokens": 4064
       },
       {
         "path": "bricks/credit-wallet/src/costs.ts",
-        "tokens": 2866
+        "tokens": 2929
+      },
+      {
+        "path": "bricks/credit-wallet/src/credit-source.ts",
+        "tokens": 285
       },
       {
         "path": "bricks/credit-wallet/src/d1.ts",
@@ -129,7 +133,7 @@
       },
       {
         "path": "bricks/credit-wallet/src/index.ts",
-        "tokens": 604
+        "tokens": 616
       },
       {
         "path": "bricks/credit-wallet/src/migrate.ts",
@@ -141,15 +145,15 @@
       },
       {
         "path": "bricks/credit-wallet/src/routes.ts",
-        "tokens": 9477
+        "tokens": 9502
       },
       {
         "path": "bricks/credit-wallet/src/service.ts",
-        "tokens": 170
+        "tokens": 182
       },
       {
         "path": "bricks/credit-wallet/src/wallet.ts",
-        "tokens": 7754
+        "tokens": 8020
       },
       {
         "path": "bricks/credit-wallet/migrations/0001_credit_wallet.sql",
@@ -295,14 +299,14 @@
       "session": "the whole invoices project with filtered list_bricks ({ query: 'workspace' })",
       "toolCalls": 4,
       "conversationTokens": 3413,
-      "firstPartySourceTokens": 85985,
-      "ratioPercent": 4
+      "firstPartySourceTokens": 86861,
+      "ratioPercent": 3.9
     },
     "tenBricks": {
       "session": "ten bricks and the invoices table in four calls",
       "toolCalls": 4,
       "conversationTokens": 3830,
-      "firstPartySourceTokens": 190561,
+      "firstPartySourceTokens": 191437,
       "filesBuilt": 0,
       "ratioPercent": 2
     },
@@ -331,8 +335,8 @@
     }
   },
   "provenance": {
-    "generatedAt": "2027-01-01T18:56:48.582Z",
-    "gitSha": "d36b0cd7005c0c7114af06504bca5f078a6fccfd",
+    "generatedAt": "2027-01-01T19:56:52.199Z",
+    "gitSha": "6bf80eec746cd94f1e4ac65eda16d93de7d5af5c",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"

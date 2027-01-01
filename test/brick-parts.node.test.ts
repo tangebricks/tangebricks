@@ -34,13 +34,14 @@ const PARTS: Part[] = [
   {
     brick: "credit-wallet",
     subpath: "./service",
-    files: ["charger.ts", "costs.ts", "service.ts", "wallet.ts"],
+    files: ["charger.ts", "costs.ts", "credit-source.ts", "service.ts", "wallet.ts"],
     values: ["createWallet", "walletCharger"],
     types: [
       "ChargeActionOptions",
       "ChargeActionResult",
       "ChargeResult",
       "ConfirmResult",
+      "CreditSource",
       "DeductResult",
       "GrantOptions",
       "GrantResult",

@@ -10,6 +10,7 @@ import {
   withD1Retry,
 } from "@tangebricks/sdk";
 import type { PaymentMismatchField } from "@tangebricks/sdk";
+import { askCreditSource } from "./credit-source.ts";
 import type { D1Like } from "./d1.ts";
 import type { PaymentGateway } from "./gateway.ts";
 
@@ -252,6 +253,50 @@ export function createWallet(db: D1Like, gateway: PaymentGateway | undefined, op
     }
   }
 
+  async function deductOnce({
+    workspaceId,
+    userId,
+    amountMilli,
+    reason,
+    metadata = {},
+    idempotencyKey,
+    match,
+    onlyOwnRetry,
+  }: Parameters<Wallet["deduct"]>[0]): Promise<DeductResult> {
+    if (!isWholeAmount(amountMilli)) throw new RangeError("amountMilli must be a positive whole number of thousandths");
+    // Every deduction records who made it (an operation tag, "wallet" by default), and a retry is honoured only when the
+    // row under its key carries the same tags: one caller's key can never be answered with another caller's deduction.
+    const tags: IdempotencyMatch = { op: "wallet", ...match };
+    const recorded = { ...metadata, ...tags };
+    const ledgerId = crypto.randomUUID();
+    try {
+      const [debit] = await db.batch([
+        // Raises (CHECK balance_milli >= 0) when the wallet cannot cover the amount; that rolls the whole batch back.
+        db.prepare("UPDATE credit_wallets SET balance_milli = balance_milli - ? WHERE workspace_id = ?").bind(amountMilli, workspaceId),
+        // balance_after_milli is read here, inside the batch, after the debit and before anything else can run.
+        // No wallet row means no ledger row: a refusal leaves no trace.
+        db
+          .prepare(
+            "INSERT INTO credit_ledger (id, workspace_id, user_id, type, amount_milli, balance_after_milli, reason, metadata, idempotency_key) " +
+              "SELECT ?, workspace_id, ?, 'deduction', ?, balance_milli, ?, ?, ? FROM credit_wallets WHERE workspace_id = ?",
+          )
+          .bind(ledgerId, userId, -amountMilli, reason, JSON.stringify(recorded), idempotencyKey ?? null, workspaceId),
+      ]);
+      if (debit!.meta.changes === 0) return { ok: false, reason: "wallet_not_found", balanceMilli: null };
+      const own = await ownLedgerRow(workspaceId, ledgerId);
+      return { ok: true, balanceAfterMilli: own!.balance_after_milli, duplicate: false };
+    } catch (error) {
+      // The balance is checked before the key, so an overdraw may hide a retry whose first attempt committed.
+      if (idempotencyKey && (isOverdraw(error) || isDuplicateKey(error))) {
+        const earlier = await sameOperation(workspaceId, idempotencyKey, "deduction", -amountMilli, tags, onlyOwnRetry ? userId : undefined);
+        if (earlier.verdict === "same") return { ok: true, balanceAfterMilli: earlier.balanceAfterMilli, duplicate: true };
+        if (earlier.verdict === "different") return { ok: false, reason: "idempotency_key_reused", balanceMilli: null };
+      }
+      if (isOverdraw(error)) return { ok: false, reason: "insufficient_balance", balanceMilli: await getBalanceMilli(workspaceId) };
+      throw error;
+    }
+  }
+
   return {
     getBalanceMilli,
 
@@ -272,39 +317,12 @@ export function createWallet(db: D1Like, gateway: PaymentGateway | undefined, op
       await db.prepare("INSERT OR IGNORE INTO credit_wallets (workspace_id, balance_milli) VALUES (?, ?)").bind(workspaceId, initialBalanceMilli).run();
     },
 
-    async deduct({ workspaceId, userId, amountMilli, reason, metadata = {}, idempotencyKey, match, onlyOwnRetry }) {
-      if (!isWholeAmount(amountMilli)) throw new RangeError("amountMilli must be a positive whole number of thousandths");
-      // Every deduction records who made it (an operation tag, "wallet" by default), and a retry is honoured only when the
-      // row under its key carries the same tags: one caller's key can never be answered with another caller's deduction.
-      const tags: IdempotencyMatch = { op: "wallet", ...match };
-      const recorded = { ...metadata, ...tags };
-      const ledgerId = crypto.randomUUID();
-      try {
-        const [debit] = await db.batch([
-          // Raises (CHECK balance_milli >= 0) when the wallet cannot cover the amount; that rolls the whole batch back.
-          db.prepare("UPDATE credit_wallets SET balance_milli = balance_milli - ? WHERE workspace_id = ?").bind(amountMilli, workspaceId),
-          // balance_after_milli is read here, inside the batch, after the debit and before anything else can run.
-          // No wallet row means no ledger row: a refusal leaves no trace.
-          db
-            .prepare(
-              "INSERT INTO credit_ledger (id, workspace_id, user_id, type, amount_milli, balance_after_milli, reason, metadata, idempotency_key) " +
-                "SELECT ?, workspace_id, ?, 'deduction', ?, balance_milli, ?, ?, ? FROM credit_wallets WHERE workspace_id = ?",
-            )
-            .bind(ledgerId, userId, -amountMilli, reason, JSON.stringify(recorded), idempotencyKey ?? null, workspaceId),
-        ]);
-        if (debit!.meta.changes === 0) return { ok: false, reason: "wallet_not_found", balanceMilli: null };
-        const own = await ownLedgerRow(workspaceId, ledgerId);
-        return { ok: true, balanceAfterMilli: own!.balance_after_milli, duplicate: false };
-      } catch (error) {
-        // The balance is checked before the key, so an overdraw may hide a retry whose first attempt committed.
-        if (idempotencyKey && (isOverdraw(error) || isDuplicateKey(error))) {
-          const earlier = await sameOperation(workspaceId, idempotencyKey, "deduction", -amountMilli, tags, onlyOwnRetry ? userId : undefined);
-          if (earlier.verdict === "same") return { ok: true, balanceAfterMilli: earlier.balanceAfterMilli, duplicate: true };
-          if (earlier.verdict === "different") return { ok: false, reason: "idempotency_key_reused", balanceMilli: null };
-        }
-        if (isOverdraw(error)) return { ok: false, reason: "insufficient_balance", balanceMilli: await getBalanceMilli(workspaceId) };
-        throw error;
-      }
+    async deduct({ workspaceId, amountMilli, ...rest }) {
+      const first = await deductOnce({ workspaceId, amountMilli, ...rest });
+      if (first.ok || first.reason === "idempotency_key_reused") return first;
+      // Too little, or no wallet yet: credits may be due that nobody has asked for. The whole charge again, not only the balance:
+      // another attempt with this key may have gone through meanwhile.
+      return (await askCreditSource(db, workspaceId)) ? deductOnce({ workspaceId, amountMilli, ...rest }) : first;
     },
 
     async refund({ workspaceId, userId, amountMilli, reason, metadata = {}, idempotencyKey, match, paid = false }) {
@@ -347,7 +365,13 @@ export function createWallet(db: D1Like, gateway: PaymentGateway | undefined, op
       // otherwise refuse a retry that the first attempt left too little for.
       const earlier = await earlierTransfer(fromWorkspaceId, toWorkspaceId, amountMilli, idempotencyKey, by);
       if (earlier) return earlier;
-      const sourceBalance = await getBalanceMilli(fromWorkspaceId);
+      let sourceBalance = await getBalanceMilli(fromWorkspaceId);
+      if ((sourceBalance ?? 0) < amountMilli && (await askCreditSource(db, fromWorkspaceId))) {
+        sourceBalance = await getBalanceMilli(fromWorkspaceId);
+        // Still short: another attempt with this key may have gone through meanwhile.
+        const settled = (sourceBalance ?? 0) < amountMilli ? await earlierTransfer(fromWorkspaceId, toWorkspaceId, amountMilli, idempotencyKey, by) : null;
+        if (settled) return settled;
+      }
       if (sourceBalance === null) return { ok: false, reason: "source_wallet_not_found", balanceMilli: null };
       // Sufficiency first, so a caller who cannot cover the amount learns nothing about the destination (402 whatever it
       // is). The batch below still enforces it atomically.

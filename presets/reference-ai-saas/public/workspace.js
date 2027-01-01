@@ -54,10 +54,12 @@ async function openWorkspace(workspace) {
   $("role").textContent = workspace.role;
   $("plan").textContent = "";
   $("credits").textContent = "Loading…";
-  // The plan is read first: a new workspace gets its plan's free credits on the first request that reads its plan.
+  await Promise.all([readPlan(workspace), readCredits(workspace)]);
+}
+
+async function readPlan(workspace) {
   const plan = await api("GET", "/api/subscriptions/current", undefined, workspace.id);
   if (current === workspace) $("plan").textContent = plan.data?.subscription?.plan?.name ?? "";
-  await readCredits(workspace);
 }
 
 /** Reads the workspace's credits, shows them and returns them, or null when they could not be read. */
@@ -173,12 +175,10 @@ function askProblem(res) {
       link: PAYMENTS_GUIDE,
     };
   }
-  // The limits count per day in UTC. The one that people who did nothing wrong meet is the share of everybody who has not paid.
   if (code === "DAILY_CAP_REACHED") {
+    const why = LIMIT_REACHED[res.data.scope] ?? LIMIT_REACHED.unknown;
     return {
-      text:
-        "Today's AI answers are used up, so this question was not asked and nothing was charged. The app limits them to keep its costs down, and " +
-        `workspaces that have not paid share one limit, so others may have used it. You can ask again from ${nextUtcDay()}.`,
+      text: `${why} This question was not asked and nothing was charged. You can ask again from ${clockTime(res.data.resetAt)}.`,
       link: LIMITS_GUIDE,
     };
   }
@@ -186,11 +186,22 @@ function askProblem(res) {
   return { text: commonProblem(res, "You do not have permission to ask the AI in this workspace. Ask its owner or an admin.") };
 }
 
-/** When the next day starts in UTC, as the person's own time, such as "5:30 AM". */
-function nextUtcDay() {
-  const day = new Date();
-  day.setUTCHours(24, 0, 0, 0);
-  return day.toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" });
+/** The app's daily limits on AI answers, by the `scope` of the answer that refused one. */
+const LIMIT_REACHED = {
+  workspace: "This workspace has used its AI answers for today.",
+  unpaid: "Today's AI answers for workspaces that have not paid are used up. They share one limit, so others may have used it.",
+  app: "This app's AI answers for today are used up, for everybody who uses it.",
+  unknown: "Today's AI answers are used up.",
+};
+
+/** When the limits start again, as the person's own time, such as "5:30 AM". Without a time in the answer: the next day in UTC. */
+function clockTime(resetAt) {
+  let when = new Date(resetAt ?? NaN);
+  if (Number.isNaN(when.getTime())) {
+    when = new Date();
+    when.setUTCHours(24, 0, 0, 0);
+  }
+  return when.toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" });
 }
 
 /** The problems any call for a workspace can have. */

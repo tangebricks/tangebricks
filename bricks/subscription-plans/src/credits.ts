@@ -1,5 +1,5 @@
 import type { D1Like } from "@tangebricks/sdk";
-import { scoped } from "@tangebricks/sdk";
+import { hasWorkspaceRegistry, scoped, systemScope } from "@tangebricks/sdk";
 
 /**
  * Story 1.20: plan credits. A plan (tier) grants a number of whole credits to the workspace's wallet once per credit
@@ -32,6 +32,11 @@ export interface PlanCreditCharger {
    * a wallet older than credit-wallet 2.1.0 has none, and then nothing is recorded.
    */
   markPaid?(db: D1Like, workspaceId: string, key: string): Promise<void>;
+  /**
+   * Takes the function the wallet calls before it refuses a charge (credit-source.ts). Optional: with an older wallet a new
+   * workspace has its credits only after its plan was read.
+   */
+  useCreditSource?(source: (db: D1Like, workspaceId: string) => Promise<void>): void;
 }
 
 export type CreditPeriod = "month" | "year";
@@ -349,8 +354,8 @@ const YEARS_ELAPSED =
  * Story 1.20: the per-minute schedule. Grants the current period's plan credits to workspaces whose active or trialing
  * subscription, on a plan with credits, has not had them yet: at most PLAN_CREDIT_SWEEP_LIMIT per run, never granted
  * ones first, then the oldest subscriptions. It never creates a subscription (a workspace without one is provisioned,
- * and granted, the first time it is read). A workspace whose grant fails (credit-wallet opens no wallet for a workspace
- * that is not live) is left unmarked and skipped for PLAN_CREDIT_RETRY_DELAY_MS, then tried again.
+ * and granted, the first time its plan is read or its wallet is short: credit-source.ts). A workspace whose grant fails (credit-wallet opens no wallet for a workspace
+ * that is not live, and a suspended one gets none) is left unmarked and skipped for PLAN_CREDIT_RETRY_DELAY_MS, then tried again.
  */
 export async function runPlanCreditSweep(context: PlanCreditSweepContext): Promise<PlanCreditSweepResult> {
   const result: PlanCreditSweepResult = { scanned: 0, granted: 0, alreadyGranted: 0, failed: 0, refills: 0 };
@@ -388,9 +393,19 @@ export async function runPlanCreditSweep(context: PlanCreditSweepContext): Promi
   // few such rows can never fill every run's window.
   const retryLater = (row: SubscriptionForCredits) =>
     scoped(db, row.workspace_id).update("sub_subscriptions", { credits_retry_after: retryAt }, "plan_id = ?", [row.plan_id]);
+  const live = await liveWorkspaces(
+    db,
+    rows.map((row) => row.workspace_id),
+  );
   for (const row of rows) {
     result.scanned += 1;
     try {
+      // A suspended workspace gets nothing while it is, also when it has a wallet already.
+      if (live && !live.has(row.workspace_id)) {
+        result.failed += 1;
+        await retryLater(row);
+        continue;
+      }
       const outcome = await grantPlanCredits(db, config, row, nowMs);
       if (outcome.status === "granted") result.granted += 1;
       else if (outcome.status === "already_granted") result.alreadyGranted += 1;
@@ -408,6 +423,15 @@ export async function runPlanCreditSweep(context: PlanCreditSweepContext): Promi
   }
   result.refills = await retryPaidRefills(db, config, nowMs);
   return result;
+}
+
+/** Which of these workspaces exist and are not suspended, in one query for all; null in an app without a workspace registry. */
+async function liveWorkspaces(db: D1Like, ids: string[]): Promise<Set<string> | null> {
+  if (ids.length === 0 || !(await hasWorkspaceRegistry(db))) return null;
+  const found = await systemScope(db, "plan credit sweep")
+    .raw(`SELECT id FROM mw_workspaces WHERE suspended = 0 AND id IN (${ids.map(() => "?").join(", ")})`, ids)
+    .all<{ id: string }>();
+  return new Set(found.results.map((row) => row.id));
 }
 
 /**

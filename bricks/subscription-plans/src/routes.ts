@@ -17,6 +17,7 @@ import { createPlanEntitlementMiddleware } from "./middleware.ts";
 import type { PlanEnv } from "./middleware.ts";
 import { paidPlanCredits } from "./credits.ts";
 import type { CreditPeriod, PlanAuditRecorder, PlanCreditCharger, PlanCreditsConfig } from "./credits.ts";
+import { planCreditSource } from "./credit-source.ts";
 import { parsePlanCatalog, planCatalogEnsurer } from "./catalog.ts";
 import { WEBHOOK_SECRET_NAME } from "./payment-request.ts";
 import type { PaymentGatewayResolver } from "./payment-request.ts";
@@ -152,6 +153,8 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
   if (pricedDefault)
     throw new RangeError(`defaultTier "${defaultTier}" is priced ${pricedDefault.priceCents} in planCatalog; the default tier must be a free plan (price 0)`);
   const ensurePlanCatalog = planCatalogEnsurer(catalog);
+  // A new workspace has its credits on its first use, whatever that is: the wallet asks here before it refuses a charge.
+  if (credits.planCredits) credits.charger?.useCreditSource?.(planCreditSource(planService, credits, defaultTier, ensurePlanCatalog));
 
   // Story 3.7: payments need a gateway (a host's own, or one built from configuration) and a currency; either missing
   // is NOT_CONFIGURED, never a guessed default.

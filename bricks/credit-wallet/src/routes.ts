@@ -25,6 +25,7 @@ import {
   parseDefaultActionCosts,
   setActionCost,
 } from "./costs.ts";
+import { askCreditSource } from "./credit-source.ts";
 import type { PaymentGateway } from "./gateway.ts";
 import { WALLET_PERMISSIONS } from "./permissions.ts";
 import { createWallet } from "./wallet.ts";
@@ -256,6 +257,7 @@ export function createWalletRoutes(options: WalletRoutesOptions): Hono<WalletEnv
     if ("failure" in ctx) return ctx.failure;
     try {
       const wallet = walletFor(c);
+      await askCreditSource(c.env.DB, ctx.workspace.id);
       await wallet.openWallet(ctx.workspace.id);
       const balanceMilli = (await wallet.getBalanceMilli(ctx.workspace.id)) ?? 0;
       return c.json({

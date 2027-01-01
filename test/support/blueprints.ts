@@ -76,6 +76,22 @@ export const PLAN_CREDITS_BLUEPRINT = {
 } as const;
 
 /**
+ * The billing side of the starter app with the stub identity: plan credits beside llm-gateway, API keys and audit-trail, for
+ * packages/assembler/test/first-credits.attack.test.ts (a new workspace has its credits on its first use).
+ */
+export const FIRST_CREDITS_BLUEPRINT = {
+  project: "first-credits",
+  bricks: [
+    "multi-workspace",
+    "audit-trail",
+    "credit-wallet",
+    "llm-gateway",
+    "public-api-keys",
+    { id: "subscription-plans", config: { planCredits: "free:100,pro:1000", planCatalog: "free:0:month,pro:100:month" } },
+  ],
+} as const;
+
+/**
  * Story 14.6: llm-gateway with a daily spend cap per plan, beside subscription-plans (left out of max-compatible) and
  * audit-trail, for packages/assembler/test/ai-spend-caps.attack.test.ts. Prices are 1 micro-unit per token.
  */

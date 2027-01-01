@@ -162,6 +162,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const nextUtcDay = () => new Date(new Date().setUTCHours(24, 0, 0, 0)).toISOString();
+
 describe("defaults (story 3.5)", () => {
   it("allow exactly one small Workers AI text model, a 256-token ceiling and caps of 200 per app and 50 per workspace per UTC day", () => {
     expect(parseModelRates(DEFAULT_MODELS)).toEqual([{ id: "@cf/ibm-granite/granite-4.0-h-micro", promptCreditsPer1k: 0.1, completionCreditsPer1k: 0.5 }]);
@@ -274,6 +276,7 @@ describe("Workers AI, charged to the wallet (story 3.5)", () => {
     const over = await generate(appWith(options), { prompt: PROMPT }, { AI: ai });
     expect(over.status, over.text).toBe(429);
     expect(over.json.code).toBe("DAILY_CAP_REACHED");
+    expect(over.json).toMatchObject({ scope: "workspace", resetAt: nextUtcDay() });
     expect(ai.runs).toHaveLength(2);
     expect(charger.debits).toHaveLength(2);
     expect(await counter(`ws:${WS_A}`)).toBe(2);
@@ -291,6 +294,7 @@ describe("Workers AI, charged to the wallet (story 3.5)", () => {
       const res = await generate(appWith({ charger, dailyCallCap: 3 }, ws), { prompt: PROMPT }, { AI: ai });
       expect(res.status, res.text).toBe(429);
       expect(res.json.code).toBe("DAILY_CAP_REACHED");
+      expect(res.json).toMatchObject({ scope: "app", resetAt: nextUtcDay() });
     }
     expect(ai.runs).toHaveLength(0);
     expect(charger.debits).toHaveLength(0);
@@ -794,6 +798,7 @@ describe("the unpaid pool (story 6.9)", () => {
       const over = await generate(appWith(options, ws), { prompt: PROMPT }, { AI: ai });
       expect(over.status, over.text).toBe(429);
       expect(over.json.code).toBe("DAILY_CAP_REACHED");
+      expect(over.json).toMatchObject({ scope: "unpaid", resetAt: nextUtcDay() });
       expect(over.json.error).toMatch(/have not paid/);
     }
     expect(ai.runs).toHaveLength(2);

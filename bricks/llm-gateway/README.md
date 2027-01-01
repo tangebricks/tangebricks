@@ -49,8 +49,9 @@ is: with `none`, nothing is charged to wallets, but every Workers AI call is sti
 - A call then takes one slot from its workspace's counter and then one from today's app-wide counter **before** the
   model is called (table `ai_daily_call_counters`, one row per scope and UTC day). Taking a slot is a single conditional
   upsert (`calls = calls + 1 WHERE calls < cap`), so parallel calls can never go past a cap.
-- Over a cap the call answers `429 DAILY_CAP_REACHED`: nothing is charged and the model is not called. The counters
-  start again at 00:00 UTC.
+- Over a cap the call answers `429 { code: "DAILY_CAP_REACHED", scope, resetAt }`: nothing is charged and the model is not
+  called. `scope` says which limit it was: `workspace`, `unpaid` (the share of all workspaces that have never paid, below) or
+  `app`. `resetAt` is when the counters start again, 00:00 UTC.
 - A cap of `0` turns generation off completely: every call answers `429`.
 - **Fail closed:** if the counter cannot be read or updated, the call is refused (`503 DAILY_CAP_UNAVAILABLE`).
 - A call refused before it reaches the model (for example `402 INSUFFICIENT_CREDITS`) gives its slots back. A call that
@@ -289,7 +290,7 @@ prompt passes that limit, so a template with many placeholders and a large varia
 
 - **Provider timeout** (story 3.5, the last provider ran out of time): `504 { code: "PROVIDER_TIMEOUT", error: "The AI
   provider did not answer in time", correlationId }`. Refunded like a provider failure.
-- **Daily cap reached:** `429 { code: "DAILY_CAP_REACHED" }`; counter unavailable: `503 { code: "DAILY_CAP_UNAVAILABLE",
+- **Daily cap reached:** `429 { code: "DAILY_CAP_REACHED", scope, resetAt }`; counter unavailable: `503 { code: "DAILY_CAP_UNAVAILABLE",
   correlationId }`.
 - **Spend cap reached:** `429 { code: "SPEND_CAP_REACHED", scope, resetAt }`; spend counters unavailable: `503 { code:
   "SPEND_CAP_UNAVAILABLE", correlationId }`; no price for the model while a cap is set: `503 { code: "MODEL_PRICE_UNKNOWN" }`.

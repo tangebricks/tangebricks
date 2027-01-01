@@ -3,7 +3,7 @@
 // and from the per-minute sweep. The ledger key plan-credits:<plan>:<period> is the guard; the column only spares rescans.
 import { env } from "cloudflare:workers";
 import { Hono } from "hono";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyMigration } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import { walletCharger } from "@tangebricks/credit-wallet";
@@ -372,5 +372,44 @@ describe("the per-minute sweep (story 1.20)", () => {
       r: null,
     });
     expect(await balance("ws_late")).toBe(100_000);
+  });
+});
+
+describe("the wallet asks for due plan credits before it refuses a charge", () => {
+  afterEach(() => walletCharger.useCreditSource(undefined));
+  const debit = (ws: string) => walletCharger.debit(db, ws, 1_000, `k-${ws}`, "host");
+  const subscriptions = async () => (await db.prepare("SELECT workspace_id, plan_id FROM sub_subscriptions").all()).results;
+
+  it("a workspace with no subscription gets the default plan and its credits, once under parallel charges", async () => {
+    createPlanRoutes(CREDITS);
+    const answers = await Promise.all(Array.from({ length: 8 }, (_, i) => walletCharger.debit(db, WS_A, 1_000, `k${i}`, "host")));
+    expect(answers.every((a) => a.ok)).toBe(true);
+    expect(await ledgerKeys(WS_A).then((keys) => keys.filter((k) => k.startsWith("plan-credits")))).toEqual(["plan-credits:free:0"]);
+    expect(await balance(WS_A)).toBe(92_000);
+    expect(await marker(WS_A)).toBe(0);
+  });
+
+  it("with no credits for the default plan nothing is made, also when that plan is a priced one", async () => {
+    createPlanRoutes({ ...CREDITS, planCredits: "pro:1000" });
+    expect(await debit(WS_A)).toMatchObject({ ok: false });
+    await new PlanService(db).createPlan("enterprise", "Enterprise", 500, "month");
+    createPlanRoutes({ ...CREDITS, planCredits: "enterprise:10", defaultTier: "enterprise" });
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(await debit(WS_A)).toMatchObject({ ok: false });
+    log.mockRestore();
+    expect(await subscriptions()).toEqual([]);
+  });
+
+  it("routes without plan credits leave the wallet as it was", async () => {
+    createPlanRoutes({ charger });
+    expect(await debit(WS_A)).toMatchObject({ ok: false });
+    expect(await subscriptions()).toEqual([]);
+  });
+
+  it("the default tier of the setting counts, and a wallet without the hook still works", async () => {
+    createPlanRoutes({ ...CREDITS, planCredits: "pro:7", defaultTier: "pro" });
+    expect(await debit(WS_A)).toMatchObject({ ok: true, balanceAfterMilli: 6_000 });
+    const { useCreditSource: _none, ...older } = walletCharger;
+    expect(() => createPlanRoutes({ ...CREDITS, charger: older })).not.toThrow();
   });
 });

@@ -9,6 +9,7 @@
   Amounts are whole micro-units (migration 0004). The call caps are unchanged.
 - The most a call can cost is reserved before the provider is called and settled after, so parallel calls cannot pass a
   cap. A call that failed, timed out or reported no usage keeps its reservation.
+- `429 DAILY_CAP_REACHED` says which limit was reached and until when: `scope` (`app`, `workspace` or `unpaid`) and `resetAt`.
 - New answers: `429 SPEND_CAP_REACHED` with `scope` and `resetAt`, `503 SPEND_CAP_UNAVAILABLE`, and `503
   MODEL_PRICE_UNKNOWN` for a model without a price while a cap is set.
 - Alerts `spend_cap_near` (80%) and `spend_cap_reached`, once per counter and day, as log lines and, with audit-trail, in

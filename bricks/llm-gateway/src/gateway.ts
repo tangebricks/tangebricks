@@ -2,7 +2,7 @@ import type { D1Like } from "@tangebricks/sdk";
 import { MILLI_PER_CREDIT, isProductionEnvironment, scoped } from "@tangebricks/sdk";
 import { DEFAULT_DAILY_CALL_CAP, DEFAULT_WORKSPACE_DAILY_CALL_CAP, checkCap, checkUnpaidCap, giveBackCallSlot, takeCallSlot } from "./caps.ts";
 import type { CallCaps, CallSlot, SlotOutcome } from "./caps.ts";
-import { SpendLimits } from "./spend.ts";
+import { SpendLimits, spendResetAt } from "./spend.ts";
 import type { CallSpend, SpendOptions, SpendRefusal, SpendScope } from "./spend.ts";
 import { ProviderEmptyAnswerError, ProviderTimeoutError } from "./workers-ai.ts";
 
@@ -65,7 +65,8 @@ export type ChargeOutcome = { ok: true } | { ok: false; code: string };
  * recorded. `settled` reports the ledger entry under a key, or null.
  */
 export interface CreditCharger extends PaidStatusLookup {
-  balanceMilli(db: D1Like, workspaceId: string): Promise<number>;
+  /** `neededMilli`: the wallet first adds credits that are due when the balance is below it. An older wallet ignores it. */
+  balanceMilli(db: D1Like, workspaceId: string, neededMilli?: number): Promise<number>;
   debit(db: D1Like, workspaceId: string, milli: number, idempotencyKey: string, reason: string, userId?: string): Promise<ChargeOutcome>;
   refund(db: D1Like, workspaceId: string, milli: number, idempotencyKey: string, againstKey: string, reason: string, userId?: string): Promise<ChargeOutcome>;
   settled(db: D1Like, workspaceId: string, idempotencyKey: string): Promise<{ milli: number } | null>;
@@ -244,8 +245,8 @@ export type CompleteErrorCode =
 
 /**
  * What complete() answers. Story 3.5: a refused replay carries the original call's `logId`; a failed call that was
- * still charged (its attempt may have been paid for by the account) says how much in `chargedCredits`. Story 14.6: a call
- * refused by a money cap says whose cap it is (`scope`) and when the day's spend starts again (`resetAt`).
+ * still charged (its attempt may have been paid for by the account) says how much in `chargedCredits`. A call
+ * refused by a daily cap, on calls or in money, says whose cap it is (`scope`) and when the day's count starts again (`resetAt`).
  */
 export type CompleteOutcome =
   | { ok: true; result: LlmResult }
@@ -257,7 +258,7 @@ export type CompleteOutcome =
       correlationId?: string;
       logId?: string;
       chargedCredits?: number;
-      scope?: SpendScope;
+      scope?: SpendScope | "unpaid";
       resetAt?: string;
     };
 
@@ -642,7 +643,7 @@ export class LlmGatewayService {
       if (charger) {
         let balanceMilli: number | undefined;
         try {
-          balanceMilli = await charger.balanceMilli(this.db, workspaceId);
+          balanceMilli = await charger.balanceMilli(this.db, workspaceId, reserved * MILLI_PER_CREDIT);
         } catch {
           balanceMilli = undefined;
         }
@@ -1133,6 +1134,8 @@ const CAP_REACHED_MESSAGES = {
   workspace: "This workspace's daily limit on AI calls is reached; try again after 00:00 UTC",
   unpaid: "The daily limit on AI calls for workspaces that have not paid is reached; try again after 00:00 UTC",
 } as const;
+/** The `scope` of each limit in an answer: the app's is called `app`, as for the money caps. */
+const CAP_SCOPES = { global: "app", workspace: "workspace", unpaid: "unpaid" } as const;
 
 /** Story 3.5: the answer for a call that could not take a daily slot (a cap reached, or the counter unavailable). */
 function slotRefusal(outcome: Exclude<SlotOutcome, { ok: true }>): CompleteOutcome {
@@ -1142,6 +1145,8 @@ function slotRefusal(outcome: Exclude<SlotOutcome, { ok: true }>): CompleteOutco
       error: CAP_REACHED_MESSAGES[outcome.scope],
       code: 429,
       errorCode: "DAILY_CAP_REACHED",
+      scope: CAP_SCOPES[outcome.scope],
+      resetAt: spendResetAt(outcome.day),
     };
   }
   const correlationId = newCorrelationId();
