@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "webhook-gateway",
-  "version": "1.0.2",
+  "version": "2.0.0",
   "trust": "first-party",
   "provides": [
     "webhook-gateway"
@@ -24,7 +24,8 @@
       "bucket": "webhook-in",
       "limit": 300,
       "windowSeconds": 60,
-      "key": "param:subscriptionId"
+      "key": "param:subscriptionId",
+      "countedBy": "brick"
     },
     {
       "method": "POST",
@@ -32,7 +33,8 @@
       "bucket": "webhook-ingress",
       "limit": 300,
       "windowSeconds": 60,
-      "key": "param:slug"
+      "key": "param:slug",
+      "countedBy": "brick"
     }
   ],
   "bindings": [

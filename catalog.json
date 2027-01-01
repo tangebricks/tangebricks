@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "1ea5452d8bf4c351b3b0b67eb0879e1aabbe31d4b00e621a3e198c2890b46e18",
+  "catalogVersion": "79667d1fc6b2374bedf8ab6d7e7061087a99403f47aa575555e67b2baac5ffcd",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -11437,7 +11437,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "webhook-gateway",
-        "version": "1.0.2",
+        "version": "2.0.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -11506,7 +11506,8 @@
             "bucket": "webhook-in",
             "limit": 300,
             "windowSeconds": 60,
-            "key": "param:subscriptionId"
+            "key": "param:subscriptionId",
+            "countedBy": "brick"
           },
           {
             "method": "POST",
@@ -11514,7 +11515,8 @@
             "bucket": "webhook-ingress",
             "limit": 300,
             "windowSeconds": 60,
-            "key": "param:slug"
+            "key": "param:slug",
+            "countedBy": "brick"
           }
         ],
         "privacy": {
@@ -11627,6 +11629,7 @@
         "migrations/0002_webhook_signature_scheme.sql": "-- projectx: phase=contract expands=migrations/0001_webhook_gateway.sql\n-- webhook-gateway 0002: Declarative webhook signature scheme column and dropped verifier enum CHECK constraint (UC4.5)\n\nCREATE TABLE IF NOT EXISTS wh_subscriptions_v2 (\n  id TEXT PRIMARY KEY,\n  workspace_id TEXT NOT NULL DEFAULT 'default',\n  workflow_id TEXT NOT NULL,\n  connection_ref TEXT,\n  app TEXT NOT NULL,\n  trigger_id TEXT NOT NULL,\n  verifier TEXT NOT NULL,\n  signature_header TEXT NOT NULL DEFAULT 'X-Webhook-Signature',\n  event_id_path TEXT,\n  signing_secret TEXT,\n  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  scheme_json TEXT NOT NULL,\n  disabled_reason TEXT\n);\n\nINSERT INTO wh_subscriptions_v2 (\n  id,\n  workspace_id,\n  workflow_id,\n  connection_ref,\n  app,\n  trigger_id,\n  verifier,\n  signature_header,\n  event_id_path,\n  signing_secret,\n  enabled,\n  created_at,\n  scheme_json,\n  disabled_reason\n)\nSELECT\n  id,\n  workspace_id,\n  workflow_id,\n  connection_ref,\n  app,\n  trigger_id,\n  verifier,\n  signature_header,\n  event_id_path,\n  signing_secret,\n  CASE\n    WHEN verifier = 'none' THEN 0\n    WHEN verifier = 'ed25519' THEN 0\n    ELSE enabled\n  END,\n  created_at,\n  CASE\n    WHEN verifier = 'hmac-sha256' THEN\n      CASE\n        WHEN lower(signature_header) = 'x-hub-signature-256' THEN '{\"preset\":\"github-hmac-sha256\"}'\n        ELSE json_object('preset', 'github-hmac-sha256', 'signatureHeader', signature_header)\n      END\n    WHEN verifier = 'stripe-signature' THEN\n      CASE\n        WHEN lower(signature_header) = 'stripe-signature' THEN '{\"preset\":\"stripe-signature\"}'\n        ELSE json_object('preset', 'stripe-signature', 'signatureHeader', signature_header)\n      END\n    WHEN verifier = 'shared-secret' THEN\n      CASE\n        WHEN lower(signature_header) = 'x-webhook-secret' THEN '{\"preset\":\"shared-secret\"}'\n        ELSE json_object('preset', 'shared-secret', 'signatureHeader', signature_header)\n      END\n    WHEN verifier = 'none' THEN '{\"preset\":\"none\"}'\n    WHEN verifier = 'ed25519' THEN '{\"preset\":\"discord-ed25519\"}'\n    ELSE json_object('preset', verifier)\n  END,\n  CASE\n    WHEN verifier = 'none' THEN 'WEBHOOK_VERIFIER_NONE_FORBIDDEN'\n    WHEN verifier = 'ed25519' THEN 'WEBHOOK_ED25519_PUBLIC_KEY_REQUIRED'\n    ELSE NULL\n  END\nFROM wh_subscriptions;\n\nDROP TABLE wh_subscriptions;\n\nALTER TABLE wh_subscriptions_v2 RENAME TO wh_subscriptions;\n\nCREATE INDEX IF NOT EXISTS wh_subscriptions_workspace_idx ON wh_subscriptions(workspace_id, workflow_id);\n"
       },
       "changelog": {
+        "2.0.0": "what counts as one event, and limits for the public routes\n\n### Breaking\n\n- **The event id of a delivery comes from the body.** It is the field of the subscription's `eventIdPath`; when the body has none\n  there, it is `body:` and the SHA-256 of the whole body. `X-Webhook-Delivery`, `X-Delivery-Id`, `X-Event-Id` and `X-Request-Id`\n  are no longer used.\n  - What to change: if your sender puts an id only in a header, set `eventIdPath` to a field of the body that is different for\n    each event. Without one, two events with exactly the same body are one event.\n  - An id is a text or a whole number. An id of more than 255 characters is stored as `id:` and its SHA-256.\n  - A delivery stored before the upgrade is still known when the sender repeats it as it was.\n- **A body can be at most 256 KB** on `/webhooks/in/:subscriptionId` and `/webhooks/ingress/:slug`. A larger one gets 413\n  `PAYLOAD_TOO_LARGE`.\n- **`connectionRef` finds only a connection of the subscription's own workspace, or one the project shares** (workspace `default`),\n  as a workflow step does. In an app that knows its project (`PX_PROJECT_ID`) the connection must be of that project. Any other\n  is treated as one that does not exist.\n- **`runId` is `null` when no workflow was started**, in the answer of `/webhooks/in/:subscriptionId` and in\n  `px_webhook_deliveries`. A deployed app does not start workflows from webhooks yet, so there it is always `null`. It was an\n  id of a run that did not exist. Telemetry events of an adapter can have `runId: null` too, and `trigger.fired` is sent only when\n  the adapter has `onTriggerWorkflow`.\n\n### Security\n\n- A subscription is always checked with the signature scheme that is stored for it.\n- The text that is checked against a signature holds the body exactly as it was sent. A body with `$$`, `$&` or `{timestamp}` in\n  it was refused although its signature was right.\n\n### Fixed\n\n- **Only genuine new events count towards the rate limit** of 300 a minute. Calls with […]",
         "1.0.2": "hono 4.13.28\n\n### Changed\n\n- The summary of the Inbound Webhook step says what the step is. It no longer says that a webhook starts a workflow, which\n  it does not do in a deployed app yet.\n- A privacy export lists `wh_endpoints` without `signing_secret` and `previous_secret`, and `wh_subscriptions` without\n  `signing_secret`: the keys that sign and check webhooks.\n- A privacy export lists `px_connections` without `ciphertext_b64` and `iv_b64`, the encrypted key, and says so under\n  `$omitted_columns` with the reason. An erasure still deletes the whole row.\n\n### Security\n\n- hono 4.13.28 (from 4.13.20), with Hono's security fixes up to that version (AWS Lambda adapters, `app.mount()`,\n  `validator()`, patterns in route parameters, JSX streaming). This brick uses none of these; no code change. A `HEAD`\n  request to a route that streams its answer now ends the stream at once. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises\n  the app's own `hono` in `package.json` with it.",
         "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"

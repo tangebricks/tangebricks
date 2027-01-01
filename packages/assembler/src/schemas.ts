@@ -341,6 +341,11 @@ const rateLimitDefinition = z.strictObject({
   windowSeconds: z.number().int().positive().max(86_400),
   key: z.union([z.enum(["ip", "global", "workspace", "user"]), z.string().regex(RATE_LIMIT_FIELD_OR_PARAM_KEY)]),
   failClosed: z.boolean().optional(),
+  /**
+   * `brick`: the route counts by itself, once it knows that the caller is genuine, so the assembler mounts no limiter for it.
+   * The app still gets the limiter's table, and the bucket can be changed with PX_RATE_LIMITS as any other.
+   */
+  countedBy: z.literal("brick").optional(),
 });
 export type BrickRateLimitDefinition = z.infer<typeof rateLimitDefinition>;
 

@@ -159,18 +159,10 @@ export async function verifyWithScheme(
   }
 
   // 6. Build signed payload from template
-  let signedPayload = scheme.signedPayload;
-  signedPayload = signedPayload.replace(/\{body\}/g, request.rawBody);
-  if (signedPayload.includes("{timestamp}")) {
-    signedPayload = signedPayload.replace(/\{timestamp\}/g, timestampStr ?? "");
-  }
-  if (signedPayload.includes("{url}")) {
-    signedPayload = signedPayload.replace(/\{url\}/g, request.url ?? "");
-  }
-  if (signedPayload.includes("{id}")) {
-    const idVal = scheme.idHeader ? getHeader(request.headers, scheme.idHeader) : undefined;
-    signedPayload = signedPayload.replace(/\{id\}/g, idVal ?? "");
-  }
+  // One pass with a function: what a token stands for goes in as it is, also when it looks like a token or has a `$` in it.
+  const idValue = scheme.idHeader ? getHeader(request.headers, scheme.idHeader) : undefined;
+  const tokens: Record<string, string> = { body: request.rawBody, timestamp: timestampStr ?? "", url: request.url ?? "", id: idValue ?? "" };
+  const signedPayload = scheme.signedPayload.replace(/\{(body|timestamp|url|id)\}/g, (_token, name: string) => tokens[name]!);
 
   // 7. Compute signature using WebCrypto SubtleCrypto
   if (scheme.algorithm === "ed25519") {

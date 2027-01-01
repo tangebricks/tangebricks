@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { applyMigration } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import migration from "../migrations/0001_webhook_gateway.sql?raw";
-import { createWebhookRoutes, WebhookService } from "../src/index.ts";
+import { createWebhookRoutes, sha256HexString, WebhookService } from "../src/index.ts";
 import type { WebhookEnv } from "../src/routes.ts";
 import { verifyWithScheme } from "../src/signature-scheme.ts";
 import { WEBHOOK_PRESETS, getPreset } from "../src/presets.ts";
@@ -275,7 +275,7 @@ describe("Story UC4.4 — Replay protection for every scheme", () => {
     expect(workflowRunCount).toBe(1);
   });
 
-  it("Task 1(d): A delivery with no extractable event id is deduped on sig: + sha256(signature header value)", async () => {
+  it("Task 1(d): A delivery with no extractable event id is deduped on body: + sha256(body)", async () => {
     const service = new WebhookService(db);
     const secret = "secret_for_no_event_id_test";
 
@@ -322,14 +322,14 @@ describe("Story UC4.4 — Replay protection for every scheme", () => {
     expect(json1.deduplicated).toBe(false);
     expect(workflowRunCount).toBe(1);
 
-    // Verify in D1 that px_webhook_deliveries record uses sig: prefix with sha256(sigHeader)
+    // Verify in D1 that px_webhook_deliveries record uses the body: prefix with sha256(body)
     const deliveryRow = await db
       .prepare("SELECT provider_event_id FROM px_webhook_deliveries WHERE subscription_id = ?")
       .bind(sub.id)
       .first<{ provider_event_id: string }>();
 
     expect(deliveryRow).toBeDefined();
-    expect(deliveryRow?.provider_event_id).toMatch(/^sig:[0-9a-f]{64}$/);
+    expect(deliveryRow?.provider_event_id).toBe(`body:${await sha256HexString(body)}`);
 
     // Second request: same payload and signature
     const res2 = await makeRequest(app, `/api/webhooks/in/${sub.id}`, {

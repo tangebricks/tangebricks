@@ -1,10 +1,11 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import type { D1Like, RequestContext } from "@tangebricks/sdk";
+import type { D1Like, RateLimitResult, RequestContext } from "@tangebricks/sdk";
 import { WORKSPACE_ADMIN_ROLES, refuseApiKeyCaller, workspaceRoleRefusal } from "@tangebricks/sdk";
 import { WebhookSignatureSchemeSchema } from "@tangebricks/assembler";
 import { WebhookService } from "./gateway.ts";
 import type { WebhookGatewayAdapter } from "./gateway.ts";
+import { WEBHOOK_LIMITS, countWebhook, readWebhookBody } from "./intake.ts";
 import { getPreset } from "./presets.ts";
 
 export interface WebhookEnv {
@@ -12,6 +13,9 @@ export interface WebhookEnv {
     DB: D1Like;
     PX_CONN_KEY?: string;
     PX_WEBHOOK_ALLOW_UNSIGNED?: string;
+    PX_PROJECT_ID?: string;
+    PX_ENV?: string;
+    PX_RATE_LIMITS?: string;
   };
   Variables: {
     user?: { uid: string; email?: string };
@@ -64,6 +68,23 @@ const CreateSubscriptionDevSchema = CreateSubscriptionSchema.extend({
   verifier: PresetOrSchemeDevSchema,
 });
 
+const BODY_TOO_LARGE = { error: "The body is larger than 256 KB", code: "PAYLOAD_TOO_LARGE" };
+
+/** The answer over the limit, as the SDK's `rateLimit` gives it. */
+const limitedAnswer = (limited: RateLimitResult) =>
+  Response.json(
+    { error: "Too many requests", code: "RATE_LIMITED", retryAfter: limited.retryAfter },
+    {
+      status: 429,
+      headers: {
+        "Retry-After": String(limited.retryAfter),
+        "RateLimit-Limit": String(limited.limit),
+        "RateLimit-Remaining": "0",
+        "RateLimit-Reset": String(limited.reset),
+      },
+    },
+  );
+
 export function createWebhookRoutes(options: WebhookRouteOptions = {}): Hono<WebhookEnv> {
   const app = new Hono<WebhookEnv>();
 
@@ -71,7 +92,8 @@ export function createWebhookRoutes(options: WebhookRouteOptions = {}): Hono<Web
   // Mounted at /api/webhooks/in/:subscriptionId
   app.post("/webhooks/in/:subscriptionId", async (c) => {
     const subscriptionId = c.req.param("subscriptionId");
-    const rawBody = await c.req.text();
+    const rawBody = await readWebhookBody(c.req);
+    if (rawBody === null) return c.json(BODY_TOO_LARGE, 413);
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(c.req.header())) {
       if (typeof v === "string") headers[k] = v;
@@ -85,9 +107,13 @@ export function createWebhookRoutes(options: WebhookRouteOptions = {}): Hono<Web
     const result = await service.ingestSubscriptionWebhook(subscriptionId, rawBody, headers, {
       connKey: c.env.PX_CONN_KEY,
       adapter: options.adapter,
+      projectId: c.env.PX_PROJECT_ID,
+      envName: c.env.PX_ENV,
+      admit: () => countWebhook(c.env, WEBHOOK_LIMITS.subscription, subscriptionId),
     });
 
     if (!result.ok) {
+      if (result.status === 429) return limitedAnswer(result.limited);
       return c.json(
         {
           error: result.error,
@@ -187,7 +213,8 @@ export function createWebhookRoutes(options: WebhookRouteOptions = {}): Hono<Web
     const slug = c.req.param("slug");
     const signature = c.req.header("X-Signature-SHA256") || c.req.header("X-Hub-Signature-256") || c.req.header("Stripe-Signature") || "";
 
-    const text = await c.req.text();
+    const text = await readWebhookBody(c.req);
+    if (text === null) return c.json(BODY_TOO_LARGE, 413);
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(c.req.header())) {
       if (typeof v === "string") headers[k] = v;
@@ -198,9 +225,12 @@ export function createWebhookRoutes(options: WebhookRouteOptions = {}): Hono<Web
       rotationGraceHours: options.rotationGraceHours,
       allowUnsignedForDev: allowUnsigned,
     });
-    const result = await service.ingestWebhook(slug, text, headers, signature);
+    const result = await service.ingestWebhook(slug, text, headers, signature, {
+      admit: () => countWebhook(c.env, WEBHOOK_LIMITS.endpoint, slug.toLowerCase().trim()),
+    });
 
     if (!result.ok) {
+      if (result.limited) return limitedAnswer(result.limited);
       return c.json({ error: result.error }, result.status as 401 | 404 | 500);
     }
 

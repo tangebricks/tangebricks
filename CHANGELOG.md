@@ -77,6 +77,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Going back to a version from before this release leaves the jobs off again. A queue handler of an app is still not called in a Studio deploy.
 - **cron-alarms 2.0.0: all five fields of a cron expression count.** Until now only the minute did: `0 9 * * *` ran every hour. It now
   runs once a day at 09:00 UTC. Look at your schedules that have an hour, day, month or weekday.
+- **webhook-gateway 2.0.0: the event id of a webhook comes from its body.** It is the field of the subscription's `eventIdPath`, or
+  else the SHA-256 of the whole body; headers such as `X-Request-Id` no longer give it. If a sender has its id only in a header,
+  set `eventIdPath` to a field that is different for each event: without one, two events with exactly the same body are one event.
+  - A body can be at most 256 KB; a larger one gets 413.
+  - `connectionRef` finds a connection of the subscription's own workspace or a shared one, and no other.
+  - `runId` is `null` when no workflow was started, as in every deployed app for now.
+  - A subscription is always checked with its own stored signature scheme, over the body exactly as it was sent.
 - **What a deployed app fetches goes over the public internet, also on its own zone.** An app gets Cloudflare's flag
   `global_fetch_strictly_public`: from Studio with the next deploy that uploads code, and in a new or ejected app in `wrangler.jsonc`.
   Until now a schedule, webhook or workflow step that called the app's own `workers.dev` address, or another one of your account, got 404.
@@ -131,6 +138,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A scheduled run that is cut off leaves a trace** (cron-alarms 2.0.0). Its row in the history is written before the target is
   called and begins with `NO_OUTCOME` until the outcome is known. Until now such a run was missing from the history. No time is
   called twice.
+- **Only genuine new webhooks count towards a sender's rate limit** (webhook-gateway 2.0.0). Calls with a wrong signature and
+  repeats do not. Each delivery has a line in the app's log, and a delivery whose workflow an adapter could not start is taken
+  again when the sender retries.
 - **Emails about a failed renewal reach large workspaces on Workers Free** (rbac-policy 4.0.0). With rbac-policy, a workspace with more
   than about 30 members got none, because each member took a database query of its own. All are read in one now; who may manage
   billing is decided as before. [What still limits them on Free](docs/workers-free-vs-paid.md).

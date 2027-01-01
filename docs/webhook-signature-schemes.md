@@ -140,7 +140,7 @@ Verification semantics for Ed25519:
 
 ## Replay Protection Policy (UC4.4)
 
-Replay protection prevents an adversary from capturing a validly signed webhook and resending it to re-trigger workflows or duplicate actions. tangebricks enforces a two-tier defense:
+Replay protection keeps a signed webhook that is sent again from starting a workflow or an action twice. tangebricks enforces a two-tier defense:
 
 ### 1. Timestamp Tolerance Window
 - For every scheme that defines a `timestampHeader` or a `signatureFormat` containing a timestamp key, the gateway enforces `|now - timestamp| <= toleranceSec`.
@@ -152,17 +152,19 @@ Replay protection prevents an adversary from capturing a validly signed webhook 
 - Every accepted webhook delivery is recorded in SQLite table `px_webhook_deliveries` with a `UNIQUE(subscription_id, provider_event_id)` constraint.
 - The `provider_event_id` is extracted in order:
   1. Configured subscription dot-path (`subscription.event_id_path`, e.g. `id` or `delivery_id`).
-  2. Standard provider delivery headers (`X-Webhook-Delivery`, `X-GitHub-Delivery`, `X-Stripe-Event-Id`).
-  3. **Signature Hash Fallback**: When no event ID is present in payload or headers, the gateway derives the key as `sig:` + `sha256Hex(signatureHeaderValue)`.
-- Replaying any previously accepted delivery returns HTTP 200 with `{ received: true, deduplicated: true }` and never starts a subsequent workflow run.
+  2. **Body hash**: when the body has no id there (a text, or a whole number), `body:` + `sha256Hex(body)`.
+- Headers never give the id: the signature does not cover them. An id that a scheme signs through `{id}` is checked, but is not the event id either.
+- Without an id in the body, two events with exactly the same body are one event. A retry that is signed again with a new timestamp is the same event.
+- `shared-secret` and `none` sign nothing, so there the id only keeps an honest sender's retries apart from new events.
+- Replaying any previously accepted delivery returns HTTP 200 with `{ received: true, deduplicated: true }` and never starts a second workflow run.
 
 ### 3. Presets Reference Table (UC4.3)
 
 | Preset Name | Aliases | Algorithm | Signature Header | Timestamp Header / Format | Encoding | Prefix | Replay Tolerance |
 |---|---|---|---|---|---|---|---|
 | `stripe-signature` | `stripe-v1` | `hmac-sha256` | `stripe-signature` | `kv-list` (`t=<ts>,v1=<sig>`) | `hex` | None | ±300s |
-| `github-hmac-sha256` | `hmac-sha256` | `hmac-sha256` | `x-hub-signature-256` | N/A (Event-ID dedupe) | `hex` | `sha256=` | N/A (`sig:` dedupe) |
-| `meta-hub-signature-256` | `meta-sha256` | `hmac-sha256` | `x-hub-signature-256` | N/A (Event-ID dedupe) | `hex` | `sha256=` | N/A (`sig:` dedupe) |
+| `github-hmac-sha256` | `hmac-sha256` | `hmac-sha256` | `x-hub-signature-256` | N/A (Event-ID dedupe) | `hex` | `sha256=` | N/A (`body:` dedupe) |
+| `meta-hub-signature-256` | `meta-sha256` | `hmac-sha256` | `x-hub-signature-256` | N/A (Event-ID dedupe) | `hex` | `sha256=` | N/A (`body:` dedupe) |
 | `slack-v0` | | `hmac-sha256` | `x-slack-signature` | `x-slack-request-timestamp` | `hex` | `v0=` | ±300s |
 | `discord-ed25519` | `ed25519` | `ed25519` | `x-signature-ed25519` | `x-signature-timestamp` | `hex` | None | ±300s |
 | `hmac-sha256-timestamp-body-base64` | `timestamp-body-base64` | `hmac-sha256` | `x-signature` | `x-timestamp` | `base64` | None | ±300s |

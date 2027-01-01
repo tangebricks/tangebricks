@@ -1,7 +1,8 @@
-import { scoped, systemScope, type D1Like } from "@tangebricks/sdk";
+import { scoped, systemScope, type D1Like, type RateLimitResult } from "@tangebricks/sdk";
 import { WebhookSignatureSchemeSchema, type IntegrationManifestFile, type WebhookVerifierPreset } from "@tangebricks/assembler";
 import { catalog } from "@tangebricks/assembler/catalog";
-import { generateWebhookSecret, sha256HexString, unsealPxConnectionSecret, verifySharedSecret } from "./crypto.ts";
+import { generateWebhookSecret, unsealPxConnectionSecret, verifySharedSecret } from "./crypto.ts";
+import { getHeaderCaseInsensitive, webhookEventId } from "./event-id.ts";
 import { verifyWithScheme, type WebhookSignatureScheme } from "./signature-scheme.ts";
 import { getDefaultSignatureHeader, getPreset, mapToDbVerifier, PRESETS, type PresetName } from "./presets.ts";
 
@@ -90,7 +91,8 @@ export interface WebhookGatewayTelemetryEvent {
   triggerId: string;
   eventId: string;
   providerEventId: string;
-  runId: string;
+  /** Null when the adapter started nothing, or did not say which run it started. */
+  runId: string | null;
   timestamp: string;
 }
 
@@ -99,6 +101,10 @@ export interface WebhookGatewayAdapter {
   connKey?: string;
   integrations?: Record<string, { manifest: IntegrationManifestFile }>;
   schemes?: Record<string, WebhookSignatureScheme>;
+  /**
+   * Starts the workflow. An error means that nothing was started: the delivery is then forgotten, so the sender's retry calls
+   * this again with the same `eventId`.
+   */
   onTriggerWorkflow?: (ctx: WebhookTriggerDispatchContext) => Promise<{ runId?: string } | void> | { runId?: string } | void;
   onTelemetryEvent?: (event: WebhookGatewayTelemetryEvent) => Promise<void> | void;
   onEmitTelemetry?: (event: WebhookGatewayTelemetryEvent) => Promise<void> | void;
@@ -106,30 +112,11 @@ export interface WebhookGatewayAdapter {
 
 const MAX_PAYLOAD_STORE_BYTES = 16384; // 16KB max stored in D1
 
-function extractByDotPath(obj: unknown, dotPath: string | null | undefined): string | null {
-  if (!dotPath || !dotPath.trim()) return null;
-  const cleaned = dotPath.trim().replace(/^\$\.?/, "");
-  const parts = cleaned.split(".").filter(Boolean);
-  let cur: unknown = obj;
-  for (const part of parts) {
-    if (part === "__proto__" || part === "constructor" || part === "prototype") return null;
-    if (typeof cur !== "object" || cur === null || Array.isArray(cur)) return null;
-    cur = (cur as Record<string, unknown>)[part];
-  }
-  if (typeof cur === "string" && cur.trim().length > 0) return cur.trim();
-  if (typeof cur === "number" && Number.isFinite(cur)) return String(cur);
-  return null;
-}
+/** The workspace of connections that every workspace of the project may use (packages/runtime/src/connections.ts). */
+const SHARED_CONNECTION_WORKSPACE = "default";
 
-function getHeaderCaseInsensitive(headers: Record<string, string>, headerName: string): string | undefined {
-  const lower = headerName.toLowerCase();
-  for (const [k, v] of Object.entries(headers)) {
-    if (k.toLowerCase() === lower && typeof v === "string" && v.trim().length > 0) {
-      return v;
-    }
-  }
-  return undefined;
-}
+/** Called for a genuine new event, before it is stored. Null, or an allowed result, lets it in. */
+export type WebhookAdmission = () => Promise<RateLimitResult | null>;
 
 export interface WebhookServiceOptions {
   rotationGraceHours?: number;
@@ -140,8 +127,8 @@ export class WebhookService {
   private readonly db: D1Like;
   private readonly rotationGraceHours: number;
   readonly allowUnsignedForDev: boolean;
-  private readonly subscriptionSchemes = new Map<string, WebhookSignatureScheme>();
-  private static readonly globalSubscriptionSchemes = new Map<string, WebhookSignatureScheme>();
+  /** Schemes of subscriptions in a database without migration 0002, which has no column for them. Filled after the write. */
+  private static readonly schemesWithoutColumn = new Map<string, WebhookSignatureScheme>();
 
   constructor(db: D1Like, optionsOrGrace: number | WebhookServiceOptions = 24, allowUnsignedForDev = false) {
     this.db = db;
@@ -237,11 +224,6 @@ export class WebhookService {
       schemeJson = JSON.stringify({ preset: defaultPresetKey });
     }
 
-    if (resolvedScheme) {
-      this.subscriptionSchemes.set(id, resolvedScheme);
-      WebhookService.globalSubscriptionSchemes.set(id, resolvedScheme);
-    }
-
     const verifier: string = verifierInput ?? (rawScheme ? rawScheme.algorithm : "hmac-sha256");
 
     const signatureHeader = input.signatureHeader?.trim() || resolvedScheme?.signatureHeader || getDefaultSignatureHeader(verifierInput, rawScheme);
@@ -281,6 +263,7 @@ export class WebhookService {
         if (err?.message?.includes("no column named scheme_json")) {
           const fallbackVerifier = mapToDbVerifier(verifierInput, rawScheme);
           await s.update("wh_subscriptions", { ...baseRow, verifier: fallbackVerifier }, "id = ?", [id]);
+          if (resolvedScheme) WebhookService.schemesWithoutColumn.set(id, resolvedScheme);
         } else {
           throw err;
         }
@@ -303,6 +286,7 @@ export class WebhookService {
             verifier: fallbackVerifier,
             created_at: now,
           });
+          if (resolvedScheme) WebhookService.schemesWithoutColumn.set(id, resolvedScheme);
         } else {
           throw err;
         }
@@ -358,12 +342,34 @@ export class WebhookService {
   }
 
   /**
+   * The connection a subscription names: one of its own workspace, else one the project shares. A connection of another
+   * workspace, or of another project when the app knows its own, is not found.
+   */
+  private async findConnection(
+    ref: string,
+    workspaceId: string,
+    projectId: string | undefined,
+  ): Promise<{ ciphertext_b64: string; iv_b64: string; status: string } | null> {
+    const project = projectId?.trim();
+    for (const workspace of new Set([workspaceId, SHARED_CONNECTION_WORKSPACE])) {
+      const row = await scoped(this.db, workspace).first<{ ciphertext_b64: string; iv_b64: string; status: string }>(
+        "px_connections",
+        project ? "ref = ? AND project_id = ?" : "ref = ?",
+        project ? [ref, project] : [ref],
+      );
+      if (row) return row;
+    }
+    return null;
+  }
+
+  /**
    * Ingests an inbound webhook for `/api/webhooks/in/:subscriptionId` (AD-S20):
    * 1. Looks up `subscriptionId` in `wh_subscriptions`.
    * 2. Unseals signing secret from `px_connections` (`PX_CONN_KEY`) or subscription's `signing_secret`.
    * 3. Verifies signature using configured scheme or preset, or shared-secret.
-   * 4. Deduplicates by `(subscription_id, provider_event_id)` in `px_webhook_deliveries`.
-   * 5. Starts bound `GraphWorkflow` and emits `trigger.fired` telemetry on novel deliveries.
+   * 4. Deduplicates by `(subscription_id, provider_event_id)` in `px_webhook_deliveries`; the id comes from the body.
+   * 5. Asks `admit` (the routes' rate limit) whether a new event is let in, and stores it.
+   * 6. Calls the adapter's `onTriggerWorkflow`. Without one nothing starts, and `runId` is null.
    */
   async ingestSubscriptionWebhook(
     subscriptionId: string,
@@ -372,6 +378,11 @@ export class WebhookService {
     options: {
       connKey?: string;
       adapter?: WebhookGatewayAdapter;
+      /** The app's project (PX_PROJECT_ID), when it knows it. */
+      projectId?: string;
+      /** The environment a log line names. Default: preview. */
+      envName?: string;
+      admit?: WebhookAdmission;
     } = {},
   ): Promise<
     | {
@@ -390,6 +401,7 @@ export class WebhookService {
         error: string;
         reason?: string;
       }
+    | { ok: false; status: 429; error: string; limited: RateLimitResult }
   > {
     const subscription = await this.getSubscription(subscriptionId);
     if (!subscription) {
@@ -421,8 +433,7 @@ export class WebhookService {
     let resolvedSecret: string | null = subscription.signing_secret;
 
     if (subscription.connection_ref) {
-      const sys = systemScope(this.db, "unseal webhook signing secret from px_connections");
-      const connRow = await sys.first<{ ciphertext_b64: string; iv_b64: string; status: string }>("px_connections", "ref = ?", [subscription.connection_ref]);
+      const connRow = await this.findConnection(subscription.connection_ref, subscription.workspace_id, options.projectId);
 
       if (connRow && connRow.status !== "revoked") {
         try {
@@ -440,10 +451,9 @@ export class WebhookService {
       }
     }
 
-    let scheme: WebhookSignatureScheme | undefined =
-      this.subscriptionSchemes.get(subscription.id) ?? WebhookService.globalSubscriptionSchemes.get(subscription.id);
+    let scheme: WebhookSignatureScheme | undefined = subscription.scheme_json ? undefined : WebhookService.schemesWithoutColumn.get(subscription.id);
 
-    if (!scheme && subscription.scheme_json) {
+    if (subscription.scheme_json) {
       try {
         const parsed = JSON.parse(subscription.scheme_json);
         if (parsed.preset) {
@@ -530,6 +540,10 @@ export class WebhookService {
 
       if (scheme) {
         if (scheme.algorithm === "ed25519" && scheme.timestampHeader && !getHeaderCaseInsensitive(headers, scheme.timestampHeader)) {
+          // A sender that signs no time signs only the body. A body that begins with a number may be a time and a body together.
+          if (scheme.signedPayload !== "{timestamp}{body}" || /^\s*\d/.test(rawBody)) {
+            return { ok: false, status: 401, error: "WEBHOOK_TIMESTAMP_MISSING", reason: "WEBHOOK_TIMESTAMP_MISSING" };
+          }
           scheme = {
             ...scheme,
             signedPayload: "{body}",
@@ -593,40 +607,23 @@ export class WebhookService {
       parsedPayload = { rawBody };
     }
 
-    const dotPathId = subscription.event_id_path ? extractByDotPath(parsedPayload, subscription.event_id_path) : null;
-
-    const headerDeliveryId =
-      getHeaderCaseInsensitive(headers, "x-webhook-delivery") ??
-      getHeaderCaseInsensitive(headers, "x-delivery-id") ??
-      getHeaderCaseInsensitive(headers, "x-event-id") ??
-      getHeaderCaseInsensitive(headers, "x-request-id");
-
-    const sigHeaderName = scheme?.signatureHeader || subscription.signature_header || "x-hub-signature-256";
-    const sigHeaderVal =
-      getHeaderCaseInsensitive(headers, sigHeaderName) ??
-      getHeaderCaseInsensitive(headers, "x-signature-ed25519") ??
-      getHeaderCaseInsensitive(headers, "x-signature") ??
-      getHeaderCaseInsensitive(headers, "x-hub-signature-256") ??
-      "";
-
-    let extractedId: string;
-    if (dotPathId && String(dotPathId).trim()) {
-      extractedId = String(dotPathId).trim();
-    } else if (headerDeliveryId && headerDeliveryId.trim()) {
-      extractedId = headerDeliveryId.trim();
-    } else {
-      // When no provider event id is found, use sig: + sha256Hex(signatureHeaderValue)
-      const sigHash = await sha256HexString(sigHeaderVal || rawBody);
-      extractedId = `sig:${sigHash}`;
-    }
+    const { eventId, earlierIds } = await webhookEventId({
+      payload: parsedPayload,
+      rawBody,
+      headers,
+      eventIdPath: subscription.event_id_path,
+      signatureHeader: scheme && subscription.verifier !== "none" ? scheme.signatureHeader : null,
+    });
 
     const s = scoped(this.db, subscription.workspace_id);
 
     // Check deduplication in px_webhook_deliveries
-    const existingDelivery = await s.first<{ id: string; run_id: string | null }>("px_webhook_deliveries", "subscription_id = ? AND provider_event_id = ?", [
-      subscription.id,
-      extractedId,
-    ]);
+    const knownIds = [eventId, ...earlierIds];
+    const existingDelivery = await s.first<{ id: string; run_id: string | null }>(
+      "px_webhook_deliveries",
+      `subscription_id = ? AND provider_event_id IN (${knownIds.map(() => "?").join(", ")})`,
+      [subscription.id, ...knownIds],
+    );
 
     if (existingDelivery) {
       return {
@@ -635,24 +632,27 @@ export class WebhookService {
         received: true,
         deduplicated: true,
         subscriptionId: subscription.id,
-        eventId: extractedId,
+        eventId,
         workflowId: subscription.workflow_id,
         runId: existingDelivery.run_id,
       };
     }
 
+    const admitted = await options.admit?.();
+    if (admitted && !admitted.allowed) return { ok: false, status: 429, error: "Too many requests", limited: admitted };
+
     const deliveryId = `pxwhd_${crypto.randomUUID().replace(/-/g, "")}`;
     const nowIso = new Date().toISOString();
-    let runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    let runId: string | null = null;
 
     // Insert delivery record first with UNIQUE(subscription_id, provider_event_id)
     try {
       await s.insert("px_webhook_deliveries", {
         id: deliveryId,
         subscription_id: subscription.id,
-        provider_event_id: extractedId,
+        provider_event_id: eventId,
         workflow_id: subscription.workflow_id,
-        run_id: runId,
+        run_id: null,
         status: "processed",
         received_at: nowIso,
       });
@@ -665,7 +665,7 @@ export class WebhookService {
           received: true,
           deduplicated: true,
           subscriptionId: subscription.id,
-          eventId: extractedId,
+          eventId,
           workflowId: subscription.workflow_id,
           runId: null,
         };
@@ -673,20 +673,29 @@ export class WebhookService {
       throw err;
     }
 
+    const started = Boolean(options.adapter?.onTriggerWorkflow);
     if (options.adapter?.onTriggerWorkflow) {
-      const triggerRes = await options.adapter.onTriggerWorkflow({
+      const dispatch: WebhookTriggerDispatchContext = {
         subscriptionId: subscription.id,
         workspaceId: subscription.workspace_id,
         workflowId: subscription.workflow_id,
         app: subscription.app,
         triggerId: subscription.trigger_id,
-        eventId: extractedId,
-        providerEventId: extractedId,
+        eventId,
+        providerEventId: eventId,
         payload: parsedPayload,
         eventPayload: parsedPayload,
         rawBody,
         headers,
-      });
+      };
+      let triggerRes: { runId?: string } | void;
+      try {
+        triggerRes = await options.adapter.onTriggerWorkflow(dispatch);
+      } catch (err) {
+        // Nothing was started: without the row, the sender's retry is a new event.
+        await s.delete("px_webhook_deliveries", "id = ?", [deliveryId]);
+        throw err;
+      }
       if (triggerRes && typeof triggerRes.runId === "string" && triggerRes.runId) {
         runId = triggerRes.runId;
         await s.update("px_webhook_deliveries", { run_id: runId }, "id = ?", [deliveryId]);
@@ -701,16 +710,14 @@ export class WebhookService {
       workspaceId: subscription.workspace_id,
       app: subscription.app,
       triggerId: subscription.trigger_id,
-      eventId: extractedId,
-      providerEventId: extractedId,
+      eventId,
+      providerEventId: eventId,
       runId,
       timestamp: nowIso,
     };
-    if (options.adapter?.onTelemetryEvent) {
-      await options.adapter.onTelemetryEvent(telemetryEvt);
-    }
-    if (options.adapter?.onEmitTelemetry) {
-      await options.adapter.onEmitTelemetry(telemetryEvt);
+    if (started) {
+      await options.adapter?.onTelemetryEvent?.(telemetryEvt);
+      await options.adapter?.onEmitTelemetry?.(telemetryEvt);
     }
 
     if (subscription.verifier === "none" && this.allowUnsignedForDev) {
@@ -722,8 +729,8 @@ export class WebhookService {
         workspaceId: subscription.workspace_id,
         app: subscription.app,
         triggerId: subscription.trigger_id,
-        eventId: extractedId,
-        providerEventId: extractedId,
+        eventId,
+        providerEventId: eventId,
         runId,
         timestamp: nowIso,
       };
@@ -735,36 +742,7 @@ export class WebhookService {
       }
     }
 
-    // Also record trigger.fired in px_logs if telemetry table is present
-    try {
-      await this.db
-        .prepare(
-          `INSERT INTO px_logs (
-            id, timestamp, level, message, brick_id, workflow_id, run_id, node_id, workspace_id, px_env, data_json
-          ) VALUES (?, ?, 'info', ?, 'webhook-gateway', ?, ?, ?, ?, 'preview', ?)`,
-        )
-        .bind(
-          `log_trig_${deliveryId}`,
-          nowIso,
-          `trigger.fired: Inbound webhook ${subscription.app}.${subscription.trigger_id} (${extractedId}) started workflow ${subscription.workflow_id}`,
-          subscription.workflow_id,
-          runId,
-          subscription.trigger_id,
-          subscription.workspace_id,
-          JSON.stringify({
-            event: "trigger.fired",
-            subscriptionId: subscription.id,
-            app: subscription.app,
-            triggerId: subscription.trigger_id,
-            eventId: extractedId,
-            workflowId: subscription.workflow_id,
-            runId,
-          }),
-        )
-        .run();
-    } catch {
-      // Ignore if px_logs table does not exist in standalone brick unit test DB
-    }
+    await this.logDelivery(subscription, { deliveryId, eventId, runId, started, at: nowIso, envName: options.envName });
 
     return {
       ok: true,
@@ -772,10 +750,48 @@ export class WebhookService {
       received: true,
       deduplicated: false,
       subscriptionId: subscription.id,
-      eventId: extractedId,
+      eventId,
       workflowId: subscription.workflow_id,
       runId,
     };
+  }
+
+  /**
+   * One line in the app's log (`px_logs`), or in the Worker's own log when the database has no such table. It never holds the
+   * body, a header or a secret. A line that can't be written does not fail the delivery, which is stored.
+   */
+  private async logDelivery(
+    subscription: WebhookSubscriptionRecord,
+    delivery: { deliveryId: string; eventId: string; runId: string | null; started: boolean; at: string; envName?: string },
+  ): Promise<void> {
+    const event = delivery.started ? "trigger.fired" : "webhook.received";
+    const fields = JSON.stringify({
+      event,
+      subscriptionId: subscription.id,
+      app: subscription.app,
+      triggerId: subscription.trigger_id,
+      eventId: delivery.eventId,
+      workflowId: subscription.workflow_id,
+      runId: delivery.runId,
+    });
+    const what = delivery.started ? "was handed to" : "was stored; nothing starts";
+    try {
+      await scoped(this.db, subscription.workspace_id).insert("px_logs", {
+        log_id: `log_trig_${delivery.deliveryId}`,
+        ts: delivery.at,
+        level: "info",
+        message: `${event}: a webhook of ${subscription.app} (${subscription.trigger_id}) ${what} workflow ${subscription.workflow_id}`,
+        workflow_id: subscription.workflow_id,
+        run_id: delivery.runId,
+        brick_id: "webhook-gateway",
+        fields_json: fields,
+        env_name: delivery.envName === "production" ? "production" : "preview",
+      });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      if (reason.includes("no such table")) console.info(`webhook-gateway: ${event} ${fields}`);
+      else console.error(`webhook-gateway: could not write to px_logs (delivery ${delivery.deliveryId}): ${reason}`);
+    }
   }
 
   /**
@@ -926,7 +942,8 @@ export class WebhookService {
     payloadText: string,
     headers: Record<string, string>,
     signatureHeader?: string,
-  ): Promise<{ ok: true; deliveryId: string; status: number } | { ok: false; error: string; status: number }> {
+    options: { admit?: WebhookAdmission } = {},
+  ): Promise<{ ok: true; deliveryId: string; status: number } | { ok: false; error: string; status: number; limited?: RateLimitResult }> {
     const startTime = Date.now();
 
     interface IngestRow {
@@ -975,6 +992,9 @@ export class WebhookService {
     if (!verified && !this.allowUnsignedForDev) {
       return { ok: false, error: "Invalid webhook HMAC signature", status: 401 };
     }
+
+    const admitted = await options.admit?.();
+    if (admitted && !admitted.allowed) return { ok: false, error: "Too many requests", status: 429, limited: admitted };
 
     const statusCode = 200;
     const durationMs = Date.now() - startTime;

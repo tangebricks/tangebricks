@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "1ea5452d8bf4c351b3b0b67eb0879e1aabbe31d4b00e621a3e198c2890b46e18",
+  "catalogVersion": "79667d1fc6b2374bedf8ab6d7e7061087a99403f47aa575555e67b2baac5ffcd",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -11172,7 +11172,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "webhook-gateway",
-        "version": "1.0.2",
+        "version": "2.0.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -11241,7 +11241,8 @@ export const catalog: Catalog = {
             "bucket": "webhook-in",
             "limit": 300,
             "windowSeconds": 60,
-            "key": "param:subscriptionId"
+            "key": "param:subscriptionId",
+            "countedBy": "brick"
           },
           {
             "method": "POST",
@@ -11249,7 +11250,8 @@ export const catalog: Catalog = {
             "bucket": "webhook-ingress",
             "limit": 300,
             "windowSeconds": 60,
-            "key": "param:slug"
+            "key": "param:slug",
+            "countedBy": "brick"
           }
         ],
         "privacy": {

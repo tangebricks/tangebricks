@@ -9,6 +9,40 @@ By default, the gateway enforces cryptographic verification on all inbound webho
 - `hmac-sha256`: Constant-time HMAC-SHA256 verification using secret keys (`X-Hub-Signature-256`, `X-Signature-SHA256`).
 - `shared-secret`: Constant-time string comparison for token-authenticated endpoints (`X-Webhook-Secret`, custom headers).
 
+### What counts as one event
+
+Each delivery to `/api/webhooks/in/:subscriptionId` is stored once per event id, and a repeat is answered with
+`deduplicated: true`. The id comes from the body:
+
+1. the field named by the subscription's `eventIdPath` (default `id`), when it is a text or a whole number;
+2. otherwise `body:` and the SHA-256 of the whole body.
+
+Headers never give the id, because signature schemes do not cover them. So when there is no id in the body, two events with exactly
+the same body are one event, also days apart. If your sender repeats a body on purpose, have it put an id or a time in it.
+
+With `shared-secret` nothing in the request is signed: the secret proves who is calling, not that the body is unchanged. Whoever
+has the secret can send any body with any id. Use a signature scheme when the sender has one. With `none` (development only)
+nothing is checked at all. In both, event ids only keep an honest sender's retries apart from new events.
+
+### Limits
+
+- A body is at most 256 KB (413 `PAYLOAD_TOO_LARGE`), whether or not the request says how long it is.
+- 300 new events a minute for each subscription and each endpoint (429 `RATE_LIMITED`; change it with `PX_RATE_LIMITS`, buckets
+  `webhook-in` and `webhook-ingress`). A call is counted after its signature is checked, so calls by others do not use up the
+  sender's allowance, and write nothing to the database.
+
+### The signing secret
+
+A subscription has its own `signingSecret`, or names a stored connection with `connectionRef`. The connection must belong to the
+subscription's workspace or be shared by the project (workspace `default`). Any other is treated as one that does not exist.
+
+### Starting a workflow
+
+The brick stores deliveries. It starts a workflow only through the `onTriggerWorkflow` of an adapter that your own code passes to
+`createWebhookRoutes`; the assembled app passes none, and then `runId` in the answer is `null`. When the adapter throws, the delivery
+is not kept and the sender's retry calls it again, so throw only when nothing was started. If the Worker stops between storing
+the delivery and starting the workflow, the delivery stays stored without a run.
+
 ### Development Flag (`PX_WEBHOOK_ALLOW_UNSIGNED`)
 
 Unsigned webhooks (`verifier: "none"`) are **forbidden by default** across all environments:
