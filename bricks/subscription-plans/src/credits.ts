@@ -1,5 +1,5 @@
 import type { D1Like } from "@tangebricks/sdk";
-import { findWorkspaceState, scoped } from "@tangebricks/sdk";
+import { hasWorkspaceRegistry, scoped, systemScope } from "@tangebricks/sdk";
 
 /**
  * Story 1.20: plan credits. A plan (tier) grants a number of whole credits to the workspace's wallet once per credit
@@ -210,9 +210,6 @@ export async function grantPlanCredits(db: D1Like, config: PlanCreditsConfig, su
   const milli = credits * 1000;
   // The marker is only set after a real grant (or a duplicate of one) for this plan and period: nothing to do.
   if (sub.credits_granted_period === period) return { status: "already_granted", period, milli };
-  // A suspended workspace gets nothing while it is, also when it has a wallet already; a deleted one never does.
-  const state = await findWorkspaceState(db, sub.workspace_id);
-  if (!state || state.suspended) return { status: "wallet_not_found", period };
   const result = await config.charger.grant(
     db,
     sub.workspace_id,
@@ -396,9 +393,19 @@ export async function runPlanCreditSweep(context: PlanCreditSweepContext): Promi
   // few such rows can never fill every run's window.
   const retryLater = (row: SubscriptionForCredits) =>
     scoped(db, row.workspace_id).update("sub_subscriptions", { credits_retry_after: retryAt }, "plan_id = ?", [row.plan_id]);
+  const live = await liveWorkspaces(
+    db,
+    rows.map((row) => row.workspace_id),
+  );
   for (const row of rows) {
     result.scanned += 1;
     try {
+      // A suspended workspace gets nothing while it is, also when it has a wallet already.
+      if (live && !live.has(row.workspace_id)) {
+        result.failed += 1;
+        await retryLater(row);
+        continue;
+      }
       const outcome = await grantPlanCredits(db, config, row, nowMs);
       if (outcome.status === "granted") result.granted += 1;
       else if (outcome.status === "already_granted") result.alreadyGranted += 1;
@@ -416,6 +423,15 @@ export async function runPlanCreditSweep(context: PlanCreditSweepContext): Promi
   }
   result.refills = await retryPaidRefills(db, config, nowMs);
   return result;
+}
+
+/** Which of these workspaces exist and are not suspended, in one query for all; null in an app without a workspace registry. */
+async function liveWorkspaces(db: D1Like, ids: string[]): Promise<Set<string> | null> {
+  if (ids.length === 0 || !(await hasWorkspaceRegistry(db))) return null;
+  const found = await systemScope(db, "plan credit sweep")
+    .raw(`SELECT id FROM mw_workspaces WHERE suspended = 0 AND id IN (${ids.map(() => "?").join(", ")})`, ids)
+    .all<{ id: string }>();
+  return new Set(found.results.map((row) => row.id));
 }
 
 /**
