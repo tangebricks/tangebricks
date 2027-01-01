@@ -11,6 +11,7 @@ import { sessionReviewerRefusal } from "../approvals.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import type { AcceptProposalInput, ApplyOpsInput, RejectProposalInput, StudioApiEnv } from "../blueprint-do.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
+import { askBlueprint } from "../head-state.ts";
 import { resolveConnectionRequests } from "../connection-requests.ts";
 import {
   IMPORT_JSON_MAX_BYTES,
@@ -459,21 +460,14 @@ export function createChangeRoutes({ catalog, appOptions }: ChangeRoutesOptions)
     const status = c.req.query("status");
     const proposalId = c.req.query("proposalId");
     const stub = getBlueprintStub(c.env, project);
-    const targetUrl = new URL("http://blueprint-do/proposals");
-    targetUrl.searchParams.set("project", project);
-    if (status) {
-      targetUrl.searchParams.set("status", status);
-    }
-    if (proposalId) {
-      targetUrl.searchParams.set("proposalId", proposalId);
-    }
     // Story 8.2: an old proposal is described (and backfilled) with the real live-production answer when it is known.
     const live = await liveProductionForDescription(c.env, authz.orgId, project);
-    if (live !== null) targetUrl.searchParams.set("liveProduction", live ? "1" : "0");
-
-    const response = await stub.fetch(targetUrl.toString(), { method: "GET" });
-    const body = (await response.json()) as Record<string, unknown>;
-    return c.json(body, response.status as 200 | 400 | 404);
+    const { status: answered, body } = await askBlueprint(stub, project, "/proposals", {
+      status: status || undefined,
+      proposalId: proposalId || undefined,
+      liveProduction: live === null ? undefined : live ? "1" : "0",
+    });
+    return c.json(body, answered as 200 | 400 | 404);
   });
 
   router.post("/api/projects/:project/proposals", async (c) => {

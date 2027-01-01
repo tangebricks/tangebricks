@@ -14,7 +14,7 @@ import type { PinnedNodeOutput, StudioApiEnv } from "../blueprint-do.ts";
 import { openVaultValue } from "../root-keys.ts";
 import { liveKeyInRequest, liveKeyInRun } from "../live-payment-check.ts";
 import { secretsForRun } from "../run-secrets.ts";
-import { readHeadState } from "../head-state.ts";
+import { askBlueprint, readHeadState } from "../head-state.ts";
 import { secretInFieldName, storedConnectionsFor } from "../run-connections.ts";
 import { stepsForRun } from "../step-connections.ts";
 import { recordStudioOnboardingEvent } from "../security/token-vault.ts";
@@ -269,7 +269,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
       env: rehearsalEnv,
       // Story 11.25: stored connections are Studio's (STUDIO_DB), not rows of the project's data store.
       ...stored.options,
-      connectionDb: await signing.telemetryDb(),
+      connectionDb: await stored.forSteps(await signing.telemetryDb()),
       ...(connections ? { connections } : {}),
       pxEnv: targetEnv,
       telemetrySecret,
@@ -390,15 +390,12 @@ export function createPinRoutes() {
     }
 
     const stub = getBlueprintStub(c.env, project);
-    const pinsRes = await stub.fetch(`http://blueprint-do/pins?project=${encodeURIComponent(project)}&workflowId=${encodeURIComponent(workflowId)}`, {
-      method: "GET",
-    });
-    const body = (await pinsRes.json()) as {
+    const { status, body } = await askBlueprint<{
       project: string;
       workflowId: string;
       pinnedOutputs: Record<string, PinnedNodeOutput>;
-    };
-    return c.json(body, 200);
+    }>(stub, project, "/pins", { workflowId });
+    return c.json(body, status as 200 | 400);
   });
 
   router.put("/api/projects/:project/workflows/:workflowId/nodes/:nodeId/pin", async (c) => {

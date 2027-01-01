@@ -7,6 +7,7 @@ import type { StudioOrgRole } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
+import { askBlueprint } from "../head-state.ts";
 import { needsWithSavedConnections } from "../step-connections.ts";
 import { listStarterTemplates } from "../templates.ts";
 import { organizationSuspended } from "../suspensions.ts";
@@ -183,17 +184,10 @@ export function createProjectListRoutes({ catalog, app }: ProjectListRoutesOptio
 
     const revisionQuery = c.req.query("revision");
     const stub = getBlueprintStub(c.env, project);
-    const targetUrl = new URL("http://blueprint-do/state");
-    targetUrl.searchParams.set("project", project);
-    if (revisionQuery !== undefined) {
-      targetUrl.searchParams.set("revision", revisionQuery);
-    }
-
-    const response = await stub.fetch(targetUrl.toString(), { method: "GET" });
-    const body = (await response.json()) as Record<string, unknown>;
+    const { status, body } = await askBlueprint(stub, project, "/state", { revision: revisionQuery });
 
     if (
-      response.status === 200 &&
+      status === 200 &&
       revisionQuery === undefined &&
       typeof body.readiness === "object" &&
       body.readiness !== null &&
@@ -204,7 +198,7 @@ export function createProjectListRoutes({ catalog, app }: ProjectListRoutesOptio
       body.readiness = { ...readiness, ready: needs.length === 0, needs };
     }
 
-    return c.json(body, response.status as 200 | 400 | 404);
+    return c.json(body, status as 200 | 400 | 404);
   });
 
   return router;

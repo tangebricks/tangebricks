@@ -1,25 +1,40 @@
-// Story 14.15: a project's blueprint as it is now, or a refusal that says it could not be read.
+// Story 14.15: what a project's blueprint answers to a read, or a refusal that says it could not be read.
 import type { ProjectStatePayload } from "./blueprint-do.ts";
 import { projectStateUnavailable } from "./project-data-store.ts";
 
 type Stub = { fetch(url: string, init?: RequestInit): Promise<Response> };
 
-/** The answer's blueprint, null for a revision that is not kept; throws PROJECT_STATE_UNAVAILABLE (503) for anything else. */
-async function read(stub: Stub, project: string, revision?: number): Promise<ProjectStatePayload | null> {
+/**
+ * The blueprint's answer to a read: what was asked for, or why there is none (4xx, as a revision that is not kept). Throws
+ * PROJECT_STATE_UNAVAILABLE (503) when it does not answer or answers with anything else. What is undefined is not sent.
+ */
+export async function askBlueprint<T = Record<string, unknown>>(
+  stub: Stub,
+  project: string,
+  path: string,
+  query: Record<string, string | undefined> = {},
+): Promise<{ status: number; body: T }> {
   try {
-    const at = revision === undefined ? "" : `&revision=${revision}`;
-    const res = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}${at}`, { method: "GET" });
-    if (revision !== undefined && res.status >= 400 && res.status < 500) return null;
-    if (!res.ok) throw new Error(`the blueprint answered ${res.status}`);
-    return (await res.json()) as ProjectStatePayload;
+    const asked = Object.entries({ project, ...query }).filter((entry): entry is [string, string] => entry[1] !== undefined);
+    const res = await stub.fetch(`http://blueprint-do${path}?${new URLSearchParams(asked)}`, { method: "GET" });
+    if (!res.ok && !(res.status >= 400 && res.status < 500)) throw new Error(`the blueprint answered ${res.status}`);
+    return { status: res.status, body: (await res.json()) as T };
   } catch (cause) {
     console.error(`the blueprint of ${project} could not be read:`, cause instanceof Error ? cause.message : cause);
     throw projectStateUnavailable();
   }
 }
 
-/** Throws PROJECT_STATE_UNAVAILABLE (503) when the blueprint does not answer or answers with an error. */
-export const readHeadState = async (stub: Stub, project: string): Promise<ProjectStatePayload> => (await read(stub, project))!;
+/** The blueprint as it is now. Throws PROJECT_STATE_UNAVAILABLE (503) when it does not answer or answers with an error. */
+export async function readHeadState(stub: Stub, project: string): Promise<ProjectStatePayload> {
+  const { status, body } = await askBlueprint<ProjectStatePayload>(stub, project, "/state");
+  if (status === 200) return body;
+  console.error(`the blueprint of ${project} could not be read: it answered ${status}`);
+  throw projectStateUnavailable();
+}
 
 /** The same for one revision; null when it is not kept. */
-export const readRevision = (stub: Stub, project: string, revision: number): Promise<ProjectStatePayload | null> => read(stub, project, revision);
+export async function readRevision(stub: Stub, project: string, revision: number): Promise<ProjectStatePayload | null> {
+  const { status, body } = await askBlueprint<ProjectStatePayload>(stub, project, "/state", { revision: String(revision) });
+  return status === 200 ? body : null;
+}

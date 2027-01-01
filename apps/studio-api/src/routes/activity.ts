@@ -8,6 +8,7 @@ import { authorizeProjectAccess, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { RevisionHistoryPayload, StudioApiEnv } from "../blueprint-do.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
+import { askBlueprint } from "../head-state.ts";
 import { DEPLOYMENT_OF_PROJECT_ORG } from "../project-org.ts";
 
 export interface ActivityFeedEventPayload {
@@ -149,10 +150,9 @@ export function createActivityRoutes() {
     const stub = getBlueprintStub(c.env, project);
 
     // 1. Committed Revisions
-    const revRes = await stub.fetch(`http://blueprint-do/revisions?project=${encodeURIComponent(project)}&limit=200`, { method: "GET" });
-    if (revRes.ok) {
-      const revData = (await revRes.json()) as RevisionHistoryPayload;
-      for (const rev of revData.revisions ?? []) {
+    const history = await askBlueprint<Partial<RevisionHistoryPayload>>(stub, project, "/revisions", { limit: "200" });
+    if (history.status === 200) {
+      for (const rev of history.body.revisions ?? []) {
         const actor = formatActivityActor(rev.author);
         events.push({
           id: `rev_${rev.revision}`,
@@ -178,12 +178,9 @@ export function createActivityRoutes() {
     }
 
     // 2. Proposals (created + reviewed)
-    const propRes = await stub.fetch(`http://blueprint-do/proposals?project=${encodeURIComponent(project)}`, { method: "GET" });
-    if (propRes.ok) {
-      const propData = (await propRes.json()) as {
-        proposals?: ProposalRecord[];
-      };
-      for (const prop of propData.proposals ?? []) {
+    const suggested = await askBlueprint<{ proposals?: ProposalRecord[] }>(stub, project, "/proposals");
+    if (suggested.status === 200) {
+      for (const prop of suggested.body.proposals ?? []) {
         const createdActor = formatActivityActor(prop.actor);
         events.push({
           id: `prop_created_${prop.proposalId}`,

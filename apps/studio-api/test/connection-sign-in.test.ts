@@ -431,6 +431,13 @@ describe("a new value while re-authorizing follows the rules of saving", () => {
     const refused = await back(wider.body.state as string, w.owner, { app: "stripe" });
     expect([refused.status, refused.body.error?.code]).toEqual([403, "SANDBOX_LIVE_PAYMENTS_BLOCKED"]);
     expect(await kept()).toEqual(before);
+    // What a person reads in the browser after such a sign-in says what they can do instead.
+    const again = await at(w, w.owner, "connections/oauth/stripe/start", { ref: "sec_pay", envScope: "all" });
+    const page = await back(again.body.state as string, w.owner, { app: "stripe", headers: { accept: "text/html" } });
+    expect(page.status).toBe(403);
+    expect(page.text).toContain("This account takes real payments");
+    expect(page.text).toContain("A sandbox can only use test keys. Connect a test account, or connect this one for production only.");
+    expect(page.text).not.toContain(LIVE_KEY);
   });
 
   it("refuses a live payment key for a connection saved for the sandbox, with no sandbox active", async () => {

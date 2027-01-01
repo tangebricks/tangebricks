@@ -632,6 +632,10 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     sentence: "A test run can't be rerun.",
     fix: "Start a new test from Test.",
   },
+  RUN_REVISION_NOT_KEPT: {
+    sentence: "The version this run used isn't kept any more, so nothing was run.",
+    fix: "Run it again with the workflow as it is now.",
+  },
   TRIGGER_DATA_UNAVAILABLE: {
     sentence: "Studio didn't keep all the data this run started with, so nothing was run.",
     fix: "Run the whole workflow again with that data.",
