@@ -219,15 +219,24 @@ describe("rate limits on auth, money and fan-out paths of the assembled max-comp
     });
     expect(otherWorkspace.status, "deduct in workspace B").not.toBe(429);
 
-    // 4. Inbound webhook, one subscription (webhook-in 3). Unknown subscriptions are refused by the route; the limiter
-    //    counts in front of it either way.
-    for (let i = 0; i < 3; i += 1) {
-      const res = await call(app!, "POST", "/api/webhooks/in/sub_flooded", { body: { n: i }, env: lowered });
-      expect(res.status, `webhook ${i + 1}`).not.toBe(429);
+    // 4. Inbound webhook, one subscription (webhook-in 3). The brick counts genuine new events only (story 14.15): calls with
+    //    a wrong secret, and calls for an unknown subscription, are refused and leave no counter.
+    const secret = "flooded-subscription-secret-0123456789";
+    for (const id of ["sub_flooded", "sub_quiet"]) {
+      const body = { id, workflowId: "wf", app: "custom", triggerId: "event", verifier: "shared-secret", signingSecret: secret };
+      expect((await call(app!, "POST", "/api/webhooks/subscriptions", { user: "alice", ws: wsA, body, env: lowered })).status, id).toBe(201);
     }
-    expectRateLimited(await call(app!, "POST", "/api/webhooks/in/sub_flooded", { body: { n: 4 }, env: lowered }), "4th webhook for one subscription");
-    const otherSub = await call(app!, "POST", "/api/webhooks/in/sub_quiet", { body: { n: 1 }, env: lowered });
-    expect(otherSub.status, "another subscription").not.toBe(429);
+    const counters = async () => (await db.prepare("SELECT COUNT(*) AS n FROM px_rate_limits WHERE key LIKE 'webhook-in:%'").first<{ n: number }>())?.n;
+    const webhook = (id: string, n: number, sent: string) =>
+      call(app!, "POST", `/api/webhooks/in/${id}`, { body: { id: n }, headers: { "x-webhook-secret": sent }, env: lowered });
+    for (let i = 0; i < 5; i += 1) {
+      expect((await webhook("sub_flooded", i, "wrong")).status, `wrong secret ${i + 1}`).toBe(401);
+      expect((await webhook("sub_unknown", i, secret)).status, `unknown subscription ${i + 1}`).toBe(404);
+    }
+    expect(await counters(), "counters after refused calls").toBe(0);
+    for (let i = 0; i < 3; i += 1) expect((await webhook("sub_flooded", i, secret)).status, `webhook ${i + 1}`).toBe(200);
+    expectRateLimited(await webhook("sub_flooded", 4, secret), "4th webhook for one subscription");
+    expect((await webhook("sub_quiet", 1, secret)).status, "another subscription").toBe(200);
 
     // Nothing raw is stored.
     const keys = (await db.prepare("SELECT key FROM px_rate_limits").all<{ key: string }>()).results.map((r) => r.key);

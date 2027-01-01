@@ -81,6 +81,8 @@ const APP_CONFIG_ENV_VARS: Record<string, readonly string[]> = {
   "core-auth": ["PX_APP_BASE_URL"],
   // Story 3.3: the deployment's access key, which every deploy binds; it opens the outbox read route.
   "omnichannel-outbound": ["POC_ACCESS_KEY"],
+  // Story 14.15: the app's project and environment, which a deploy binds; optional, unset = any project, and "preview".
+  "webhook-gateway": ["PX_ENV", "PX_ENVIRONMENT", "PX_PROJECT_ID"],
 };
 
 function listTsSourceFiles(dir: string): string[] {

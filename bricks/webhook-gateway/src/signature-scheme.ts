@@ -33,12 +33,25 @@ function getHeader(headers: Record<string, string | string[] | undefined> | Head
   return undefined;
 }
 
+/**
+ * The text a scheme signs. One pass with a function: what a token stands for goes in as it is, also when it looks like a token
+ * or has a `$` in it.
+ */
+export function renderSignedPayload(scheme: WebhookSignatureScheme, request: WebhookVerifyRequest, timestamp: string): string {
+  const id = scheme.idHeader ? getHeader(request.headers, scheme.idHeader) : undefined;
+  const tokens: Record<string, string> = { body: request.rawBody, timestamp, url: request.url ?? "", id: id ?? "" };
+  return scheme.signedPayload.replace(/\{(body|timestamp|url|id)\}/g, (_token, name: string) => tokens[name]!);
+}
+
 export async function verifyWithScheme(
   scheme: WebhookSignatureScheme,
   request: WebhookVerifyRequest,
   secret: string,
   nowSeconds?: number,
 ): Promise<WebhookVerifyResult> {
+  // A scheme stored before the schema asked for it: a signature that does not cover the body proves nothing about it.
+  if (!scheme.signedPayload.includes("{body}")) return { ok: false, reason: "WEBHOOK_SIGNATURE_MALFORMED" };
+
   // 1. Locate signature header
   const rawSigHeader = getHeader(request.headers, scheme.signatureHeader);
   if (!rawSigHeader || !rawSigHeader.trim()) {
@@ -159,18 +172,7 @@ export async function verifyWithScheme(
   }
 
   // 6. Build signed payload from template
-  let signedPayload = scheme.signedPayload;
-  signedPayload = signedPayload.replace(/\{body\}/g, request.rawBody);
-  if (signedPayload.includes("{timestamp}")) {
-    signedPayload = signedPayload.replace(/\{timestamp\}/g, timestampStr ?? "");
-  }
-  if (signedPayload.includes("{url}")) {
-    signedPayload = signedPayload.replace(/\{url\}/g, request.url ?? "");
-  }
-  if (signedPayload.includes("{id}")) {
-    const idVal = scheme.idHeader ? getHeader(request.headers, scheme.idHeader) : undefined;
-    signedPayload = signedPayload.replace(/\{id\}/g, idVal ?? "");
-  }
+  const signedPayload = renderSignedPayload(scheme, request, timestampStr ?? "");
 
   // 7. Compute signature using WebCrypto SubtleCrypto
   if (scheme.algorithm === "ed25519") {
