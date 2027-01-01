@@ -663,6 +663,21 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
     expect(JSON.stringify(files({ project: "limited-app", bricks: ["limited-brick", "guard-brick"] }, c).files)).toBe(JSON.stringify(out.files));
   });
 
+  test("story 14.15: a rate limit the brick counts itself is not mounted, and the app still has the px_rate_limits table", () => {
+    const app = (rule: Record<string, unknown>) => {
+      const rateLimits = [{ method: "POST", path: "/hooks/:id", bucket: "hooks", limit: 7, windowSeconds: 60, key: "param:id", ...rule }];
+      const worker = { package: "@x/hooks-brick", routes: [{ factory: "createHooks", mountAt: "/api", options: {} }] };
+      return files(
+        { project: "hooks-app", bricks: ["hooks-brick"] },
+        catalogOf(brick("hooks-brick", { routePrefixes: ["hooks"], rateLimits, worker } as never)),
+      ).files;
+    };
+    expect(app({})["src/index.ts"]).toContain("rateLimit(");
+    const own = app({ countedBy: "brick" });
+    expect(own["src/index.ts"]).not.toContain("rateLimit");
+    expect(Object.keys(own).filter((k) => k.startsWith("migrations/"))).toEqual(["migrations/0001_shell__px_rate_limits.sql"]);
+  });
+
   test("story 0.21: with several routes, every guard of the brick comes before its limiter, and rule paths use the brick's mount", () => {
     const c = catalogOf(
       brick("guard-brick", {
@@ -705,6 +720,7 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
     });
     expect(ManifestSchema.safeParse(manifest({})).success).toBe(true);
     expect(ManifestSchema.safeParse(manifest({ key: "param:id", failClosed: true })).success).toBe(true);
+    expect(ManifestSchema.safeParse(manifest({ countedBy: "brick" })).success).toBe(true);
     for (const rule of [
       { limit: 0 },
       { windowSeconds: -1 },
@@ -713,6 +729,7 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       { path: "things" },
       { path: "/things/../x" },
       { method: "TRACE" },
+      { countedBy: "nobody" },
     ]) {
       expect(ManifestSchema.safeParse(manifest(rule)).success, JSON.stringify(rule)).toBe(false);
     }

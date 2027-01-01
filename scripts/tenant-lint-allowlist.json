@@ -38,10 +38,5 @@
     "file": "bricks/webhook-gateway/src/gateway.ts",
     "table": "wh_endpoints",
     "reason": "An inbound webhook resolves its endpoint by the public slug in its URL, before any workspace is known; the row establishes the workspace."
-  },
-  {
-    "file": "bricks/webhook-gateway/src/gateway.ts",
-    "table": "px_connections",
-    "reason": "Inbound webhook verification unseals the signing secret named by the subscription's connection_ref, a platform-wide primary key. Follow-up: also bind the subscription's workspace_id."
   }
 ]

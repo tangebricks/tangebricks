@@ -3,6 +3,15 @@
 `@tangebricks/assembler` has the version of the tangebricks release it came with. Changes are listed here by story, the newest first; the
 [changelog of the releases](https://github.com/tangebricks/tangebricks/blob/main/CHANGELOG.md) says what each release brought.
 
+## Story 14.15 — a rate limit that the brick counts itself
+
+- An entry of a manifest's `rateLimits` may have `"countedBy": "brick"`: the brick's route counts after it has checked the caller,
+  so the entry mounts no limiter for it. The app still gets the `px_rate_limits` table. webhook-gateway 2.0.0 uses it.
+
+## Story 14.15 — a webhook signature covers the body
+
+- `WebhookSignatureSchemeSchema` refuses a `signedPayload` without `{body}`.
+
 ## Story 14.15 — `/readyz` after a field change
 
 - The generated `/readyz` judges the migration of an entity by the columns of its table, not by its sha256

@@ -1222,11 +1222,13 @@ function importedPackages(ordered: Chosen[]): string[] {
   return [...names].sort();
 }
 
-/** One `app.on(method, path, rateLimit(rule))` line per rate-limited route the brick declares, in manifest order. */
+const mountedRateLimits = (brick: Chosen) => (brick.manifest.rateLimits ?? []).filter((r) => r.countedBy !== "brick");
+
+/** One `app.on(method, path, rateLimit(rule))` line per rate-limited route the brick declares and does not count itself, in manifest order. */
 function renderRateLimits(brick: Chosen): string[] {
   // Rule paths are relative to the brick's mount, as routePrefixes are: the mount of its (first) route.
   const mount = (brick.manifest.worker.routes[0]?.mountAt ?? API_PREFIX).replace(/\/+$/, "");
-  return (brick.manifest.rateLimits ?? []).map((r) => {
+  return mountedRateLimits(brick).map((r) => {
     const rule = {
       bucket: r.bucket,
       limit: r.limit,
@@ -1408,7 +1410,7 @@ function renderEntry(
     });
 
   const body: string[] = [];
-  const hasRateLimits = ordered.some((b) => (b.manifest.rateLimits ?? []).length > 0);
+  const hasRateLimits = ordered.some((b) => mountedRateLimits(b).length > 0);
   for (const brick of ordered) {
     body.push(`// ${brick.id}`);
     const isIsolated = brick.manifest.isolation === "dispatch";
