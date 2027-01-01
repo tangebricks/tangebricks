@@ -142,6 +142,9 @@ another way, set a long random one there and restart `npm run dev`):
 curl "http://localhost:8787/api/message-outbox?recipient=you@example.com" -H "x-poc-key: <your POC_ACCESS_KEY>"
 ```
 
+A deployed app with no email provider keeps its codes there too. To read them, give it a long random key of its own with
+`npx wrangler secret put POC_ACCESS_KEY --env staging`, then use the same command with the app's address and that key.
+
 To send real mail, configure a provider: see [Email](email.md).
 
 ### Users don't get the sign-in email

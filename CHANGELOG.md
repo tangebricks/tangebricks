@@ -625,6 +625,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The starter app's first screen shows what the app does.** An app from `npm create @tangebricks` (the template
+  `reference-ai-saas`) opens on a page that says what is already built. After signing in, a person creates a workspace, asks the AI,
+  sees the credits before and after the answer, and can make a one-day, read-only API key with a `curl` command that uses it.
+  When the AI cannot answer, the page says why and whether anything was charged. It works on a phone, with the keyboard alone
+  and in dark mode. It is plain HTML, CSS and JavaScript in `public/`: start with `public/workspace.js` to make it yours, and
+  set your brand colour at the top of `public/styles.css`. An app you already made keeps its own page.
 - **The Try page can be switched on** (`apps/trial-web` and `apps/trial-api`, still off). It names who is responsible for it, has its own terms and
   privacy notice, records which terms a visitor accepted, and waits up to five minutes for a new address.
   [Putting it live](docs/try-page-go-live.md) has every step. [After you claim your trial app](docs/after-you-claim.md) is for visitors.

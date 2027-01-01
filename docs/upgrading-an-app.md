@@ -60,6 +60,9 @@ npm run upgrade -- --apply
   the wiring a moved brick needs. `src/privacy.generated.ts` gets the same wiring. In an app made before 0.7.0, `/readyz`
   also gets the lines that look at the columns of your tables, unless you changed that part. Nothing else in them changes.
 
+It never writes in `public/`: your page stays as you made it, and a new page that comes with a release is only in apps made
+with that release.
+
 Migrations already in the app are never renumbered: wrangler records them by name, and `/readyz` compares names
 without the number. A migration the app already has with the same SQL is skipped. If the app's copy differs, that
 brick is held back.

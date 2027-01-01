@@ -6,20 +6,34 @@ and a public landing page:
 - **Identity:** core-auth (email sign-up and sign-in, cookie sessions, password reset and email sign-in links). Studio
   generates `BETTER_AUTH_SECRET` on the first approved preview deploy; GitHub sign-in is optional.
 - **Bricks:** multi-workspace, core-auth, audit-trail, omnichannel-outbound, credit-wallet, subscription-plans,
-  metered-usage, vector-memory, public-api-keys, edge-traffic-armor and dynamic-entities, each at production or beta tier.
+  metered-usage, vector-memory, public-api-keys, edge-traffic-armor, dynamic-entities and llm-gateway, each at production or beta tier.
 - **MCP:** another AI agent can operate the app through its own MCP server at `/mcp`, with a scoped API key (below).
-- **Landing page:** `public/` (`index.html`, `app.js`, `styles.css`): sign-up and sign-in forms that call core-auth on the
-  same origin, "forgot password" and "email me a sign-in link" forms, then a "create workspace" form that calls
-  multi-workspace.
+- **First screen:** `public/`. Signed out, it says what the app is and lets a person sign in. Signed in, a person creates a
+  workspace, asks the AI a question, sees the credits before and after the answer, and can create a read-only API key that
+  works for one day, with the `curl` command that uses it. With several workspaces they choose one at the top.
+  - `index.html`: the text and the forms.
+  - `app.js`: signing in and out, two-factor and passkeys.
+  - `workspace.js`: everything a signed-in person sees. Start here to build your own screen.
+  - `common.js`: the API call and the messages that both scripts use.
+  - `styles.css`: the accent colour is at the top, once for light and once for dark.
+
+  Plain HTML, CSS and JavaScript modules, with no build step. Some parts are written for you and not for your customers: the
+  introduction, "What is already built", the notes under "Enter your code" and "Make it yours". Comments in `index.html` mark
+  them; change or remove them before you show the app to people.
 
 ## Plans and credits
 
 subscription-plans declares two plans by configuration (`planCatalog`): `free` (price 0) and `pro` (price 100 in the
 payment currency's minor unit: ₹1 when the currency is INR). A new workspace is on `free` and gets 100 credits once
 (`planCredits`: `free:100,pro:1000`), then 100 more each month. AI generation is still bounded by llm-gateway's daily
-call caps, whatever the credits. Those caps are shared: free workspaces spending their free credits can use up the
-app's global daily cap (`dailyCallCap` 200) for everyone that day; `workspaceDailyCallCap` (50) bounds each one.
-Separate caps per plan are not built yet (story 3.11).
+call caps, whatever the credits: 200 calls a day for the app (`dailyCallCap`), 50 for each workspace
+(`workspaceDailyCallCap`), and 40 shared by all workspaces that have never paid (`unpaidDailyCallCap`, by default 20% of
+the app's). When the 40 are used, every free workspace waits until 00:00 UTC, also one that has asked nothing yet; the
+page tells people so. Raise the caps before you invite more people than that.
+
+A new workspace's 100 credits are there once its plan has been read: `GET /api/subscriptions/current`. The page does that
+first. Code of yours that creates a workspace and then asks the AI without the page should do the same, or the first
+question answers `402 INSUFFICIENT_CREDITS`.
 
 When a `pro` workspace's paid month ends without a renewal (or after it was set to cancel), it is back on `free` from
 its next request; its credits stay.
@@ -71,7 +85,8 @@ is the same request as over HTTP (same status, same body, same checks) and is wr
 
 1. In Studio, create a project from the **Reference AI SaaS** template (or apply `reference-ai-saas.blueprint.json`).
 2. Deploy preview. Studio generates `BETTER_AUTH_SECRET` and uploads the landing page with the Worker.
-3. Open the preview's workers.dev address. The page loads without any access key: sign up, sign in and create a workspace.
+3. Open the preview's workers.dev address. The page loads without any access key: sign in with an emailed code, create a
+   workspace and ask the AI.
 4. Change the page by editing the files under `public/`, then copy them into the blueprint:
 
    ```
@@ -87,7 +102,7 @@ and every `/api` route that needs a user answers 401 to a caller with no session
 graph Workflow trigger), the proof routes and `/readyz` keep the access key. See "Public app mode" in `docs/live-deploy.md`.
 
 The page talks only to its own origin, and the session lives in core-auth's `HttpOnly` cookie. core-auth also returns the
-session token in the sign-up and sign-in JSON (for bearer clients); `app.js` deletes it from each parsed answer and never
+session token in the sign-up and sign-in JSON (for bearer clients); `common.js` deletes it from each parsed answer and never
 keeps or stores it. Every asset is served with `Content-Security-Policy` (own origin only, `frame-ancestors 'none'`),
 `X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin`, so keep script and styles in
 files (no inline code).
