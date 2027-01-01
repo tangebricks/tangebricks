@@ -1603,7 +1603,6 @@ GET /api/projects/:project/openapi.json
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    refuses revRes.status as 404 if revRes.status !== 200 [when revParam !== undefined && revParam.trim() !== ""]
 GET /api/projects/:project/audit-logs
     runs m1 m2 m3 m4 m5 m6 m7
     calls handleGetProjectAuditLogs

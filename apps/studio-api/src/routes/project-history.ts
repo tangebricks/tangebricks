@@ -5,13 +5,14 @@ import { z } from "zod";
 import { sha256Hex } from "@tangebricks/assembler";
 import type { Catalog } from "@tangebricks/assembler";
 import { PROJECT_SLUG_PATTERN, computeSemanticDiff, createEmptyBlueprint, parseBlueprintBundle } from "@tangebricks/blueprint";
-import { createDurableObjectBlueprintClient, summarizeSemanticDiff } from "@tangebricks/mcp-server";
+import { summarizeSemanticDiff } from "@tangebricks/mcp-server";
 import { allowedOriginsFromEnv, checkWebSocketOrigin } from "@tangebricks/sdk";
 import { gateDestructiveAction, revertApprovalBinding } from "../approval-gate.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import type { ImportBundleInput, RevertInput, StudioApiEnv } from "../blueprint-do.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
 import { describeChange } from "../change-approval.ts";
+import { askBlueprint, readProject } from "../head-state.ts";
 import { changeAuditStatus, recordedAfter } from "../recorded-after.ts";
 import { AuthorSchema, resolveEffectiveAuthor } from "../request-author.ts";
 import { recordStudioOnboardingEvent } from "../security/token-vault.ts";
@@ -69,18 +70,8 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
     const limit = c.req.query("limit");
     const beforeRevision = c.req.query("beforeRevision");
     const stub = getBlueprintStub(c.env, project);
-    const targetUrl = new URL("http://blueprint-do/revisions");
-    targetUrl.searchParams.set("project", project);
-    if (limit !== undefined) {
-      targetUrl.searchParams.set("limit", limit);
-    }
-    if (beforeRevision !== undefined) {
-      targetUrl.searchParams.set("beforeRevision", beforeRevision);
-    }
-
-    const response = await stub.fetch(targetUrl.toString(), { method: "GET" });
-    const body = (await response.json()) as Record<string, unknown>;
-    return c.json(body, response.status as 200 | 400);
+    const { status, body } = await askBlueprint(stub, project, "/revisions", { limit, beforeRevision });
+    return c.json(body, status as 200 | 400);
   });
 
   router.get("/api/projects/:project/revisions/:revision", async (c) => {
@@ -109,13 +100,8 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
     }
 
     const stub = getBlueprintStub(c.env, project);
-    const targetUrl = new URL("http://blueprint-do/state");
-    targetUrl.searchParams.set("project", project);
-    targetUrl.searchParams.set("revision", revision);
-
-    const response = await stub.fetch(targetUrl.toString(), { method: "GET" });
-    const body = (await response.json()) as Record<string, unknown>;
-    return c.json(body, response.status as 200 | 400 | 404);
+    const { status, body } = await askBlueprint(stub, project, "/state", { revision });
+    return c.json(body, status as 200 | 400 | 404);
   });
 
   router.get("/api/projects/:project/diff", async (c) => {
@@ -145,18 +131,8 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
     const from = c.req.query("from");
     const to = c.req.query("to");
     const stub = getBlueprintStub(c.env, project);
-    const targetUrl = new URL("http://blueprint-do/diff");
-    targetUrl.searchParams.set("project", project);
-    if (from !== undefined) {
-      targetUrl.searchParams.set("from", from);
-    }
-    if (to !== undefined) {
-      targetUrl.searchParams.set("to", to);
-    }
-
-    const response = await stub.fetch(targetUrl.toString(), { method: "GET" });
-    const body = (await response.json()) as Record<string, unknown>;
-    return c.json(body, response.status as 200 | 400 | 404);
+    const { status, body } = await askBlueprint(stub, project, "/diff", { from, to });
+    return c.json(body, status as 200 | 400 | 404);
   });
 
   router.post("/api/projects/:project/revert", async (c) => {
@@ -339,15 +315,8 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
 
     const revisionQuery = c.req.query("revision");
     const stub = getBlueprintStub(c.env, project);
-    const targetUrl = new URL("http://blueprint-do/export");
-    targetUrl.searchParams.set("project", project);
-    if (revisionQuery !== undefined) {
-      targetUrl.searchParams.set("revision", revisionQuery);
-    }
-
-    const response = await stub.fetch(targetUrl.toString(), { method: "GET" });
-    const body = (await response.json()) as Record<string, unknown>;
-    return c.json(body, response.status as 200 | 400 | 404 | 422);
+    const { status, body } = await askBlueprint(stub, project, "/export", { revision: revisionQuery });
+    return c.json(body, status as 200 | 400 | 404 | 422);
   });
 
   router.post("/api/projects/:project/import", async (c) => {
@@ -480,7 +449,7 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
       };
       const parsedBundle = parseBlueprintBundle(parsedBody.data.bundle, { targetProject: project, catalog });
       if (!parsedBundle.ok) return refuse(422, { code: "VALIDATION_FAILED", issues: parsedBundle.errors });
-      const currentSnapshot = await createDurableObjectBlueprintClient(c.env.BLUEPRINT_DO).getProject(project);
+      const currentSnapshot = await readProject(getBlueprintStub(c.env, project), project);
       const approvedRevision = currentSnapshot?.revision ?? 0;
       if (parsedBody.data.mode === "create" && approvedRevision > 0) {
         return refuse(409, {
@@ -639,11 +608,7 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
     }
 
     const stub = getBlueprintStub(c.env, project);
-    const targetUrl = new URL("http://blueprint-do/snapshots");
-    targetUrl.searchParams.set("project", project);
-
-    const response = await stub.fetch(targetUrl.toString(), { method: "GET" });
-    const body = (await response.json()) as Record<string, unknown>;
+    const { body } = await askBlueprint(stub, project, "/snapshots");
     return c.json(body, 200);
   });
 

@@ -16,7 +16,7 @@ import type { ProjectDataSchemas } from "../project-data-store.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { liveKeyInRequest, liveKeyInRun } from "../live-payment-check.ts";
 import { secretsForRun } from "../run-secrets.ts";
-import { readHeadState, readRevision } from "../head-state.ts";
+import { askBlueprint, readHeadState, readRevision } from "../head-state.ts";
 import { changedSinceListed, connectionStepsOf, invalidConnectionSteps, stepsInGraph, storedConnectionsFor } from "../run-connections.ts";
 import { stepsForRun } from "../step-connections.ts";
 import { recordStudioOnboardingEvent } from "../security/token-vault.ts";
@@ -115,12 +115,14 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
     const projectState = await readHeadState(stub, project);
 
     let workflow = (projectState.state?.workflows ?? []).find((wf) => wf.id === workflowId);
+    /** The revision this run runs, kept with it: a rerun of that revision runs the same workflow. */
+    let revision = projectState.revision;
 
     if (rawBody.useDeployedGraph === true) {
       const envRow = await db
-        .prepare("SELECT deployed_state_json FROM project_environments WHERE project_id = ? AND env_name = ? AND org_id = ? LIMIT 1")
+        .prepare("SELECT deployed_rev, deployed_state_json FROM project_environments WHERE project_id = ? AND env_name = ? AND org_id = ? LIMIT 1")
         .bind(project, targetEnv, authz.orgId)
-        .first<{ deployed_state_json: string | null }>();
+        .first<{ deployed_rev: number | null; deployed_state_json: string | null }>();
       let deployedWorkflow: typeof workflow;
       if (envRow?.deployed_state_json) {
         try {
@@ -144,6 +146,7 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
         );
       }
       workflow = deployedWorkflow;
+      revision = envRow?.deployed_rev ?? 0;
     }
 
     if (!workflow) {
@@ -253,7 +256,7 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
       runId,
       project,
       workflowId,
-      revision: projectState.revision,
+      revision,
       triggerType: testMode ? "test" : typeof rawBody.triggerType === "string" ? rawBody.triggerType : "manual",
       triggerPayload,
       workspaceId: runWorkspace.workspaceId,
@@ -290,7 +293,7 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
       env: runEnv,
       // Story 11.25: stored connections are Studio's (STUDIO_DB), not rows of the project's data store.
       ...stored.options,
-      connectionDb: await signing.telemetryDb(),
+      connectionDb: await stored.forSteps(await signing.telemetryDb()),
       connectionSteps,
       ...(connections ? { connections } : {}),
       pxEnv: targetEnv,
@@ -329,7 +332,7 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
       metadata: {
         runId: resultBody.runId,
         workflowId,
-        revision: projectState.revision,
+        revision,
         env: targetEnv,
       },
       onlyOncePerProject: true,
@@ -347,7 +350,7 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
       details: {
         runId: resultBody.runId,
         workflowId,
-        revision: projectState.revision,
+        revision,
         env: targetEnv,
         mode: resultBody.mode,
         ...(connectionSteps.size > 0 ? { connectionSteps: stepsInGraph(connectionSteps, workflow) } : {}),
@@ -533,14 +536,8 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
 
     const stub = getBlueprintStub(c.env, project);
     if (!run || stepEvents.length === 0) {
-      const doTelRes = await stub.fetch(`http://blueprint-do/telemetry?project=${encodeURIComponent(project)}&runId=${encodeURIComponent(runId)}`, {
-        method: "GET",
-      });
-      if (doTelRes.ok) {
-        const doTel = (await doTelRes.json()) as {
-          runs?: RunRecord[];
-          events?: StepEvent[];
-        };
+      const { status, body: doTel } = await askBlueprint<{ runs?: RunRecord[]; events?: StepEvent[] }>(stub, project, "/telemetry", { runId });
+      if (status === 200) {
         if (!run) {
           run = (doTel.runs ?? []).find((r) => r.runId === runId) ?? null;
         }
@@ -658,14 +655,8 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
 
     const stub = getBlueprintStub(c.env, project);
     if (!sourceRun || sourceStepEvents.length === 0) {
-      const doTelRes = await stub.fetch(`http://blueprint-do/telemetry?project=${encodeURIComponent(project)}&runId=${encodeURIComponent(sourceRunId)}`, {
-        method: "GET",
-      });
-      if (doTelRes.ok) {
-        const doTel = (await doTelRes.json()) as {
-          runs?: RunRecord[];
-          events?: StepEvent[];
-        };
+      const { status, body: doTel } = await askBlueprint<{ runs?: RunRecord[]; events?: StepEvent[] }>(stub, project, "/telemetry", { runId: sourceRunId });
+      if (status === 200) {
         if (!sourceRun) {
           sourceRun = (doTel.runs ?? []).find((r) => r.runId === sourceRunId) ?? null;
         }
@@ -725,14 +716,27 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
     const useCurrentDraftRev = rawBody.useCurrentDraftRev !== false;
     const currentStatePayload = await readHeadState(stub, project);
 
+    // The caller asked for what the run ran: the draft may do something else, so it is never run in its place.
     const targetStatePayload =
-      !useCurrentDraftRev && sourceRun.revision !== currentStatePayload.revision
-        ? ((await readRevision(stub, project, sourceRun.revision)) ?? currentStatePayload)
-        : currentStatePayload;
+      useCurrentDraftRev || sourceRun.revision === currentStatePayload.revision
+        ? currentStatePayload
+        : sourceRun.revision > 0 // 0: recorded without one, as a deployed app reports its runs
+          ? await readRevision(stub, project, sourceRun.revision)
+          : null;
+    if (!targetStatePayload) {
+      await held.check();
+      return c.json(
+        {
+          error: {
+            code: "RUN_REVISION_NOT_KEPT",
+            message: `The version of the workflow that run "${sourceRunId}" ran is not kept, or was not recorded. Nothing was run. Leave out useCurrentDraftRev to rerun it with the draft.`,
+          },
+        },
+        409,
+      );
+    }
 
-    const workflow =
-      (targetStatePayload.state?.workflows ?? []).find((w) => w.id === sourceRun!.workflowId) ??
-      (currentStatePayload.state?.workflows ?? []).find((w) => w.id === sourceRun!.workflowId);
+    const workflow = (targetStatePayload.state?.workflows ?? []).find((w) => w.id === sourceRun!.workflowId);
 
     if (!workflow) {
       await held.check();
@@ -740,7 +744,7 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
         {
           error: {
             code: "WORKFLOW_NOT_FOUND",
-            message: `Workflow "${sourceRun.workflowId}" not found in project "${project}"`,
+            message: `Workflow "${sourceRun.workflowId}" not found in project "${project}" at revision ${targetStatePayload.revision}`,
           },
         },
         404,
@@ -827,7 +831,7 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
       telemetryProjectId: project,
       env: runEnv,
       ...stored.options,
-      connectionDb: await signing.telemetryDb(),
+      connectionDb: await stored.forSteps(await signing.telemetryDb()),
       connectionSteps,
       pxEnv: targetEnv,
       telemetrySecret,

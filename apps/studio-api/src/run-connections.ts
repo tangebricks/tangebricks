@@ -1,10 +1,10 @@
 // Story 14.29: what a Studio run, rerun or Test Step gets from the project's stored connections. One place, so a run is never
 // given more than Test Step: the project's own rows (its workspace's or the shared ones), never one saved for production, and
 // every stored value redacted. A run also names the steps it may use a connection for: the ones the person was shown first.
-import type { D1Like } from "@tangebricks/sdk";
+import type { D1Like, D1Statement } from "@tangebricks/sdk";
 import { ensureConnectionsTable } from "@tangebricks/runtime";
-import { connectionKeyOf, openConnectionForRun } from "./root-keys.ts";
-import { collectSecretStringsFromValue } from "@tangebricks/telemetry";
+import { connectionKeyOf, openConnection, openConnectionForRun } from "./root-keys.ts";
+import { collectSecretStringsFromValue, shareTelemetryTables } from "@tangebricks/telemetry";
 import type { OAuthClientLookup } from "@tangebricks/runtime";
 import type { StudioApiEnv } from "./blueprint-do.ts";
 import type { HeldProject } from "./held-project.ts";
@@ -163,7 +163,8 @@ export function addCredentialValues(credentials: Record<string, unknown>, into: 
  * Makes the project's stored connections ready for one run: adds every stored value to `secretValues`, and answers the host
  * bindings a run opens them with (put these on last, so no secret of the same name replaces one) and the runtime's options.
  * The run reads them from the project's own database (HeldProject), as this does. `live`: why the run can't start, when a
- * connection it could use has a live payment key and it is no production run.
+ * connection it could use has a live payment key and it is no production run. A step reads its connection when it starts, so
+ * one may have been saved since: `forSteps` is the database the steps read it from, and it makes the same check again.
  */
 export async function storedConnectionsFor(
   env: StudioApiEnv,
@@ -174,6 +175,7 @@ export async function storedConnectionsFor(
   bindings: Record<string, unknown>;
   options: { separateProduction: true; savedAddresses: true; oauthClients: OAuthClientLookup };
   live: string | null;
+  forSteps(connectionDb: D1Like): Promise<D1Like>;
 }> {
   const { db, project } = held;
   const connKey = connectionKeyOf(env);
@@ -202,5 +204,37 @@ export async function storedConnectionsFor(
     },
     options: { separateProduction: true, savedAddresses: true, oauthClients: projectOAuthClients(env, held) },
     live: live && `${live} ${FOR_PRODUCTION_ONLY}`,
+    forSteps: async (connectionDb) => {
+      if (targetEnv === "production") return connectionDb;
+      const checked = withoutLivePaymentKeys(env, connectionDb);
+      await shareTelemetryTables(checked, connectionDb);
+      return checked;
+    },
+  };
+}
+
+type ConnectionRow = { ref: string; app: string; label: string; env_name: string; ciphertext_b64: string; iv_b64: string };
+
+/** `db`, but reading one connection that has a live payment key fails and says why. One for production only is refused anyway. */
+function withoutLivePaymentKeys(env: StudioApiEnv, db: D1Like): D1Like {
+  const checked = (statement: D1Statement): D1Statement => ({
+    bind: (...values) => checked(statement.bind(...values)),
+    run: () => statement.run(),
+    all: () => statement.all(),
+    first: async <Row>() => {
+      const row = await statement.first<Row>();
+      const found = row as ConnectionRow | null;
+      if (!found || found.env_name === "production") return row;
+      // One that can't be opened can't be used by the step either, which says so itself.
+      const credentials = await openConnection(env, found).catch(() => null);
+      const live = livePaymentKeyIn(`${found.ref}:${found.app}:${found.label}`, textsIn(credentials));
+      if (live) throw new Error(`${live} ${FOR_PRODUCTION_ONLY} This step was not given it.`);
+      return row;
+    },
+  });
+  return {
+    prepare: (sql) => (/^\s*SELECT \* FROM px_connections\b/i.test(sql) ? checked(db.prepare(sql)) : db.prepare(sql)),
+    batch: (statements) => db.batch(statements),
+    exec: (sql) => db.exec(sql),
   };
 }

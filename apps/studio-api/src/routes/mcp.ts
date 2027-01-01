@@ -14,6 +14,7 @@ import { studioMcpInitializeResult, studioMcpToolList } from "../mcp/connection.
 import { releaseApproval, requireApproval } from "../approvals.ts";
 import { inboxTargetOf } from "../inbox-events.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
+import { askBlueprint } from "../head-state.ts";
 import { FIRST_WRITE_TOOLS } from "../project-claim.ts";
 import { holdRevertTo, revertApprovalBinding } from "../approval-gate.ts";
 import { projectHasLiveProduction } from "../live-production.ts";
@@ -123,13 +124,18 @@ export function createMcpRoutes({ catalog, app }: McpRoutesOptions) {
           return Response.json(refusedCall(id, authz.error), { status: authz.status });
         }
         const stub = getBlueprintStub(c.env, targetProject);
-        const revRes = await stub.fetch(`http://blueprint-do/revisions?project=${encodeURIComponent(targetProject)}`, { method: "GET" });
-        const revBody = await revRes.text();
+        let history: { body: unknown };
+        try {
+          history = await askBlueprint(stub, targetProject, "/revisions");
+        } catch (error) {
+          const failed = await failedCall(id, error, {});
+          return Response.json(failed.body, { status: failed.status });
+        }
         return Response.json({
           jsonrpc: "2.0",
           id,
           result: {
-            content: [{ type: "text", text: revBody }],
+            content: [{ type: "text", text: JSON.stringify(history.body) }],
           },
         });
       }

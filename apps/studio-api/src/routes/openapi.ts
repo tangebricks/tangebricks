@@ -4,7 +4,7 @@ import { assemble, generateOpenApiSpec } from "@tangebricks/assembler";
 import type { Catalog } from "@tangebricks/assembler";
 import { catalogForState, PROJECT_SLUG_PATTERN, toAssemblerBlueprint } from "@tangebricks/blueprint";
 import { getBlueprintStub } from "../blueprint-stub.ts";
-import { readHeadState } from "../head-state.ts";
+import { readHeadState, readRevision } from "../head-state.ts";
 import { authorizeProjectAccess, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
@@ -58,15 +58,11 @@ export function createOpenApiRoutes({ catalog }: OpenApiRoutesOptions) {
           400,
         );
       }
-      const revRes = await stub.fetch(`http://blueprint-do/revisions/${parsedRev}?project=${encodeURIComponent(project)}`, { method: "GET" });
-      if (revRes.status !== 200) {
-        const errBody = await revRes.json().catch(() => ({
-          error: { code: "REVISION_NOT_FOUND", message: `Revision ${parsedRev} not found` },
-        }));
-        return c.json(errBody, revRes.status as 404);
+      const at = await readRevision(stub, project, parsedRev);
+      if (!at) {
+        return c.json({ error: { code: "REVISION_NOT_FOUND", message: `Revision ${parsedRev} not found` } }, 404);
       }
-      const revData = (await revRes.json()) as { state?: ProjectStatePayload["state"] };
-      targetState = revData.state;
+      targetState = at.state;
     } else {
       const current = await readHeadState(stub, project);
       targetState = current.state;
