@@ -1,34 +1,10 @@
-// The reference app's landing page: talks only to its own origin. Sign-up and sign-in go to core-auth
-// (/api/auth/*), which sets an HttpOnly session cookie. Story 6.17: the page asks core-auth which methods are on
-// (GET /api/auth/methods): an emailed code always (sign-up and sign-in), GitHub, Google, Microsoft and Apple when configured, and the password
-// forms only on the "paid" auth profile; story 6.18: passkeys when the browser supports WebAuthn. Every later call sends that cookie (same origin) and
-// core-auth's guard reads it. core-auth also returns the session token in the JSON body (for bearer clients): this
-// page drops it as soon as the answer is parsed and never keeps or stores it; the cookie is all it relies on.
-const $ = (id) => document.getElementById(id);
-const status = (text) => {
-  $("status").textContent = text;
-};
-
-async function api(method, path, body) {
-  const res = await fetch(path, {
-    method,
-    credentials: "same-origin",
-    headers: body === undefined ? {} : { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  let data = null;
-  try {
-    data = await res.json();
-  } catch {
-    data = null;
-  }
-  // Never keep the bearer token core-auth puts in the body: the HttpOnly cookie carries the session.
-  if (data && typeof data === "object") delete data.token;
-  if (data && data.code === "TWO_FACTOR_REQUIRED" && data.twoFactor) challenge = data.twoFactor.challenge;
-  return { ok: res.ok, status: res.status, data };
-}
-
-const fields = (form) => Object.fromEntries(new FormData(form).entries());
+// Signing in and out, and the person's own passkeys. What they see once signed in is in workspace.js. The page talks only to
+// its own origin. Sign-up and sign-in go to core-auth (/api/auth/*), which sets an HttpOnly session cookie that every later
+// call sends. The page asks core-auth which ways to sign in are on (GET /api/auth/methods): an emailed code or link always,
+// GitHub, Google, Microsoft and Apple when configured, passwords only on the "paid" auth profile, and passkeys when the
+// browser supports them.
+import { $, api, errorCode, fields, isLocal, reason, status, whileBusy } from "./common.js";
+import { clearWorkspaces, showWorkspaces } from "./workspace.js";
 
 // Emailed links land here with the token in the fragment (/#reset-token=... or /#magic-token=...), which the browser
 // never sends to the server. The page takes it out of the address bar at once and keeps it only in memory: a reset
@@ -53,19 +29,6 @@ if (refusal) {
         : "That sign-in did not work here. The provider may not have confirmed your email address. Sign in another way, for example with an emailed code.",
   );
 }
-const reason = (res) => (res.data && (res.data.message || (res.data.error && (res.data.error.message || res.data.error)))) || `HTTP ${res.status}`;
-
-async function showWorkspaces() {
-  const res = await api("GET", "/api/workspaces");
-  const list = $("workspaces");
-  list.replaceChildren();
-  for (const ws of (res.ok && res.data && res.data.workspaces) || []) {
-    const item = document.createElement("li");
-    item.textContent = `${ws.name} (${ws.role})`;
-    list.append(item);
-  }
-}
-
 // Story 6.17: what core-auth offers on this app. Until it answers, only the email code form shows.
 // This page loads no third-party script (its CSP allows its own origin only), so it renders no Turnstile widget: an app
 // that turns Turnstile on (TURNSTILE_SECRET_KEY) adds the widget and sends its token as the x-captcha-response header.
@@ -76,12 +39,19 @@ const passkeysOn = () => Boolean(methods.passkeys) && webauthn;
 let codeEmail = null;
 const PROVIDER_NAMES = { github: "GitHub", google: "Google", microsoft: "Microsoft", apple: "Apple" };
 
+/** The email form, with a button for each of the two emails that are on: a code, a link. */
+function showEmailForm() {
+  $("email-code-verify").hidden = true;
+  $("email-code").hidden = !methods.emailOtp && !methods.magicLink;
+  $("code-button").hidden = !methods.emailOtp;
+  $("link-button").hidden = !methods.magicLink;
+}
+
 async function loadMethods() {
   const res = await api("GET", "/api/auth/methods");
   if (res.ok && res.data) methods = res.data;
   $("password-forms").hidden = !methods.passwords;
-  $("email-code").hidden = !methods.emailOtp;
-  $("magic-link").hidden = !methods.magicLink;
+  showEmailForm();
   const buttons = $("social-buttons");
   buttons.replaceChildren();
   for (const provider of methods.social || []) {
@@ -99,42 +69,57 @@ async function loadMethods() {
   $("passkey-sign-in").hidden = !passkeysOn();
 }
 
-async function refresh() {
-  $("reset-password").hidden = !resetToken;
-  $("magic-confirm").hidden = Boolean(resetToken) || !magicToken;
-  $("two-factor").hidden = Boolean(resetToken || magicToken) || !challenge;
-  if (resetToken || magicToken || challenge) {
-    $("signed-out").hidden = true;
-    $("signed-in").hidden = true;
-    return;
-  }
-  const me = await api("GET", "/api/auth/me");
-  const signedIn = me.ok && me.data && me.data.user;
-  $("signed-out").hidden = Boolean(signedIn);
-  $("signed-in").hidden = !signedIn;
-  if (signedIn) {
-    $("who").textContent = me.data.user.email || me.data.user.displayName || me.data.user.id;
-    await showWorkspaces();
-    await showPasskeys();
-  }
+const VIEWS = ["loading", "unreachable", "signed-out", "magic-confirm", "two-factor", "reset-password", "signed-in"];
+
+/** Shows one view of the page. `moveFocus` puts the keyboard and the screen reader at its heading. */
+function show(view, moveFocus) {
+  for (const id of VIEWS) $(id).hidden = id !== view;
+  $("account").hidden = view !== "signed-in";
+  if (moveFocus) $(view).querySelector("h1").focus();
 }
 
-/** Story 14.8: when a sign-in asks for a second step, shows it. */
-async function secondStep() {
-  if (!challenge) return false;
+/** Shows the view that fits: an emailed link's next step, the app, or the sign-in. */
+async function refresh({ moveFocus = true } = {}) {
+  if (resetToken) return show("reset-password", moveFocus);
+  if (magicToken) return show("magic-confirm", moveFocus);
+  if (challenge) return show("two-factor", moveFocus);
+  const me = await api("GET", "/api/auth/me");
+  const user = me.ok && me.data?.user;
+  if (!user && me.status !== 401) {
+    $("unreachable-reason").textContent = `This is what happened: ${reason(me)}`;
+    return show("unreachable", moveFocus);
+  }
+  if (!user) {
+    clearWorkspaces();
+    return show("signed-out", moveFocus);
+  }
+  $("who").textContent = user.email || user.displayName || user.id;
+  await Promise.all([showWorkspaces(), showPasskeys()]);
+  show("signed-in", moveFocus);
+}
+
+/** Story 14.8: when the answer to a sign-in asks for a second step, shows it. */
+async function secondStep(res) {
+  if (errorCode(res) !== "TWO_FACTOR_REQUIRED" || !res.data.twoFactor) return false;
+  challenge = res.data.twoFactor.challenge;
   codeEmail = null;
   $("email-code-verify").reset();
-  $("email-code-verify").hidden = true;
-  $("email-code").hidden = false;
+  showEmailForm();
   status("One more step: enter your code.");
   await refresh();
   return true;
 }
 
-// Story 6.17: sign-up and sign-in by emailed code. The answer is the same for a new and a known email.
-$("email-code").addEventListener("submit", async (event) => {
+// Story 6.17: sign-up and sign-in by email. The answer is the same for a new and a known address.
+$("email-code").addEventListener("submit", (event) => {
   event.preventDefault();
   const { email } = fields(event.target);
+  // Enter in the field counts as the first button, even while that one is hidden.
+  const wantsLink = event.submitter === $("link-button") || !methods.emailOtp;
+  whileBusy($(wantsLink ? "link-button" : "code-button"), () => (wantsLink ? sendLink(email) : sendCode(email)));
+});
+
+async function sendCode(email) {
   const res = await api("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" });
   if (!res.ok) {
     status(`Could not send a code: ${reason(res)}`);
@@ -142,32 +127,42 @@ $("email-code").addEventListener("submit", async (event) => {
   }
   codeEmail = email;
   $("code-email").textContent = email;
+  $("code-help-local").hidden = !isLocal;
+  $("code-help-deployed").hidden = isLocal;
   $("email-code").hidden = true;
   $("email-code-verify").hidden = false;
-  status("Check your email for the code.");
-});
+  $("code").focus();
+  // Under npm run dev nothing is emailed; the form itself says where the code is.
+  status(isLocal ? "" : "Check your email for the code.");
+}
+
+async function sendLink(email) {
+  const res = await api("POST", "/api/auth/sign-in/magic-link", { email, callbackURL: "/" });
+  status(res.ok ? "If that email has an account, a sign-in link is on its way." : `Could not ask for a sign-in link: ${reason(res)}`);
+}
 
 $("email-code-verify").addEventListener("submit", async (event) => {
   event.preventDefault();
   const { otp, name } = fields(event.target);
   const res = await api("POST", "/api/auth/sign-in/email-otp", { email: codeEmail, otp, ...(name ? { name } : {}) });
   // Story 6.18: after a code sign-in the page offers a passkey (the signed-in panel's "Add a passkey").
-  if (await secondStep()) return;
-  status(res.ok ? (passkeysOn() ? "Signed in. Add a passkey below to sign in faster next time." : "Signed in.") : `That code did not work: ${reason(res)}`);
+  if (await secondStep(res)) return;
+  status(
+    res.ok ? (passkeysOn() ? "Signed in. Add a passkey on this page to sign in faster next time." : "Signed in.") : `That code did not work: ${reason(res)}`,
+  );
   if (res.ok) {
     event.target.reset();
     codeEmail = null;
-    $("email-code-verify").hidden = true;
-    $("email-code").hidden = false;
+    showEmailForm();
     await refresh();
   }
 });
 
 $("code-back").addEventListener("click", () => {
   codeEmail = null;
-  $("email-code-verify").hidden = true;
-  $("email-code").hidden = false;
+  showEmailForm();
   status("");
+  $("email").focus();
 });
 
 $("sign-up").addEventListener("submit", async (event) => {
@@ -180,7 +175,7 @@ $("sign-up").addEventListener("submit", async (event) => {
 $("sign-in").addEventListener("submit", async (event) => {
   event.preventDefault();
   const res = await api("POST", "/api/auth/sign-in/email", fields(event.target));
-  if (await secondStep()) return;
+  if (await secondStep(res)) return;
   status(res.ok ? "Signed in." : `Sign-in failed: ${reason(res)}`);
   if (res.ok) await refresh();
 });
@@ -190,12 +185,6 @@ $("forgot-password").addEventListener("submit", async (event) => {
   event.preventDefault();
   const res = await api("POST", "/api/auth/request-password-reset", { ...fields(event.target), redirectTo: "/" });
   status(res.ok ? "If that email has an account, a reset link is on its way." : `Could not ask for a reset link: ${reason(res)}`);
-});
-
-$("magic-link").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const res = await api("POST", "/api/auth/sign-in/magic-link", { ...fields(event.target), callbackURL: "/" });
-  status(res.ok ? "If that email has an account, a sign-in link is on its way." : `Could not ask for a sign-in link: ${reason(res)}`);
 });
 
 $("new-password").addEventListener("submit", async (event) => {
@@ -211,7 +200,7 @@ $("new-password").addEventListener("submit", async (event) => {
 $("magic-confirm-button").addEventListener("click", async () => {
   const res = await api("POST", "/api/auth/magic-link/confirm", { token: magicToken });
   magicToken = null;
-  if (await secondStep()) return;
+  if (await secondStep(res)) return;
   status(res.ok ? "Signed in." : "That sign-in link has expired or was already used. Ask for a new one.");
   await refresh();
 });
@@ -353,23 +342,18 @@ $("passkey-sign-in-button").addEventListener("click", async () => {
   if (res.ok) await refresh();
 });
 
-$("create-workspace").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const res = await api("POST", "/api/workspaces", fields(event.target));
-  status(res.ok ? `Workspace "${res.data.workspace.name}" created.` : `Could not create the workspace: ${reason(res)}`);
-  if (res.ok) {
-    event.target.reset();
-    await showWorkspaces();
-  }
-});
-
 $("sign-out").addEventListener("click", async () => {
-  await api("POST", "/api/auth/sign-out", {});
-  status("Signed out.");
+  const res = await api("POST", "/api/auth/sign-out", {});
+  status(res.ok ? "Signed out." : `Could not sign you out: ${reason(res)}`);
   await refresh();
 });
 
-loadMethods()
-  .catch(() => undefined)
-  .then(refresh)
-  .catch(() => status("Could not reach the API."));
+async function start() {
+  await loadMethods();
+  // The page has just opened: focus stays where the browser put it.
+  await refresh({ moveFocus: false });
+}
+
+$("retry").addEventListener("click", (event) => whileBusy(event.currentTarget, start));
+
+await start();

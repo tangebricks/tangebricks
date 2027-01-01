@@ -6,102 +6,295 @@
     <meta name="referrer" content="no-referrer" />
     <title>Your AI SaaS</title>
     <link rel="stylesheet" href="/styles.css" />
+    <script src="/app.js" type="module"></script>
   </head>
   <body>
-    <header>
-      <h1>Your AI SaaS</h1>
-      <p>Sign up with an emailed code, sign in and create your first workspace. Credits, plans and usage metering are wired in behind the API.</p>
+    <header class="topbar">
+      <p class="brand">Your AI SaaS</p>
+      <p id="account" class="account" hidden><span id="who"></span> <button id="sign-out" class="quiet" type="button">Sign out</button></p>
     </header>
+
     <main>
-      <section id="signed-out">
-        <form id="email-code" autocomplete="on">
-          <h2>Sign up or sign in</h2>
-          <p>We email you a 6-digit code. New here? The code creates your account.</p>
-          <label>Email <input name="email" type="email" required autocomplete="email" /></label>
-          <button type="submit">Email me a code</button>
-        </form>
-        <form id="email-code-verify" autocomplete="off" hidden>
-          <h2>Enter your code</h2>
-          <p>Sent to <strong id="code-email"></strong>. It works once, for 5 minutes.</p>
-          <label>Code <input name="otp" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" /></label>
-          <label>Your name (new accounts) <input name="name" maxlength="100" autocomplete="name" /></label>
-          <button type="submit">Sign in</button>
-          <button id="code-back" type="button">Use another email</button>
-        </form>
-        <div id="passkey-sign-in" hidden>
-          <h2>Or use a passkey</h2>
-          <button id="passkey-sign-in-button" type="button">Sign in with a passkey</button>
-        </div>
-        <div id="social" hidden>
-          <h2>Or continue with</h2>
-          <p id="social-buttons"></p>
-        </div>
-        <div id="password-forms" hidden>
-          <form id="sign-up" autocomplete="on">
-            <h2>Create an account</h2>
-            <label>Name <input name="name" required maxlength="100" autocomplete="name" /></label>
-            <label>Email <input name="email" type="email" required autocomplete="email" /></label>
-            <label>Password <input name="password" type="password" required minlength="8" autocomplete="new-password" /></label>
-            <button type="submit">Sign up</button>
-          </form>
-          <form id="sign-in" autocomplete="on">
-            <h2>Sign in</h2>
-            <label>Email <input name="email" type="email" required autocomplete="email" /></label>
-            <label>Password <input name="password" type="password" required autocomplete="current-password" /></label>
-            <button type="submit">Sign in</button>
-          </form>
-          <form id="forgot-password" autocomplete="on">
-            <h2>Forgot your password?</h2>
-            <label>Email <input name="email" type="email" required autocomplete="email" /></label>
-            <button type="submit">Email me a reset link</button>
-          </form>
-        </div>
-        <form id="magic-link" autocomplete="on">
-          <h2>Or sign in with a link</h2>
-          <label>Email <input name="email" type="email" required autocomplete="email" /></label>
-          <button type="submit">Email me a sign-in link</button>
-        </form>
+      <p id="status" class="status" role="status"></p>
+
+      <!-- app.js shows one of these views at a time. -->
+      <section id="loading">
+        <h1 tabindex="-1">Loading…</h1>
+        <noscript><p>This page needs JavaScript. Turn it on and reload.</p></noscript>
       </section>
-      <section id="magic-confirm" hidden>
-        <h2>Finish signing in</h2>
+
+      <section id="unreachable" class="narrow" hidden>
+        <h1 tabindex="-1">The app did not answer</h1>
+        <p id="unreachable-reason"></p>
+        <button id="retry" type="button">Try again</button>
+      </section>
+
+      <section id="signed-out" class="welcome" hidden>
+        <div class="pitch">
+          <h1 tabindex="-1">A starter for an AI product that people pay for</h1>
+          <p class="lead">
+            People sign in, ask the AI, and pay for each answer with credits. That part is built and running here. You add what makes it yours.
+          </p>
+        </div>
+
+        <div class="panel sign-in">
+          <form id="email-code" autocomplete="on">
+            <h2>Sign in to try it</h2>
+            <p>New here? This also creates your account. No password needed.</p>
+            <label for="email">Email</label>
+            <input id="email" name="email" type="email" required autocomplete="email" />
+            <div class="actions">
+              <button id="code-button" type="submit">Email me a code</button>
+              <button id="link-button" class="quiet" type="submit" hidden>Email me a link instead</button>
+            </div>
+          </form>
+
+          <form id="email-code-verify" autocomplete="off" hidden>
+            <h2>Enter your code</h2>
+            <p>The code for <strong id="code-email"></strong> works once and lasts 5 minutes.</p>
+            <!-- For you, the developer. Remove both notes once your app sends real email. -->
+            <p id="code-help-local" class="note">You are running this locally, so nothing is emailed. The code is in the terminal where you started the app.</p>
+            <p id="code-help-deployed" class="note" hidden>
+              No email? A new app keeps its emails in its own outbox until you connect an email service.
+              <a href="https://github.com/tangebricks/tangebricks/blob/main/docs/troubleshooting.md#where-is-my-sign-in-code">Where to find the code</a>
+            </p>
+            <label for="code">6-digit code</label>
+            <input id="code" name="otp" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" />
+            <label for="code-name">Your name <span class="optional">(optional, for a new account)</span></label>
+            <input id="code-name" name="name" maxlength="100" autocomplete="name" />
+            <div class="actions">
+              <button type="submit">Sign in</button>
+              <button id="code-back" class="quiet" type="button">Use another email</button>
+            </div>
+          </form>
+
+          <div id="passkey-sign-in" class="other-way" hidden>
+            <button id="passkey-sign-in-button" class="secondary" type="button">Sign in with a passkey</button>
+          </div>
+
+          <div id="social" class="other-way" hidden>
+            <h3>Or continue with</h3>
+            <p id="social-buttons" class="actions"></p>
+          </div>
+
+          <div id="password-forms" class="other-way" hidden>
+            <form id="sign-in" autocomplete="on">
+              <h3>Or use your password</h3>
+              <label for="sign-in-email">Email</label>
+              <input id="sign-in-email" name="email" type="email" required autocomplete="email" />
+              <label for="sign-in-password">Password</label>
+              <input id="sign-in-password" name="password" type="password" required autocomplete="current-password" />
+              <button class="secondary" type="submit">Sign in with password</button>
+            </form>
+            <details>
+              <summary>Create an account with a password</summary>
+              <form id="sign-up" autocomplete="on">
+                <label for="sign-up-name">Name</label>
+                <input id="sign-up-name" name="name" required maxlength="100" autocomplete="name" />
+                <label for="sign-up-email">Email</label>
+                <input id="sign-up-email" name="email" type="email" required autocomplete="email" />
+                <label for="sign-up-password">Password <span class="optional">(8 characters or more)</span></label>
+                <input id="sign-up-password" name="password" type="password" required minlength="8" autocomplete="new-password" />
+                <button class="secondary" type="submit">Create account</button>
+              </form>
+            </details>
+            <details>
+              <summary>Forgot your password?</summary>
+              <form id="forgot-password" autocomplete="on">
+                <label for="forgot-email">Email</label>
+                <input id="forgot-email" name="email" type="email" required autocomplete="email" />
+                <button class="secondary" type="submit">Email me a reset link</button>
+              </form>
+            </details>
+          </div>
+        </div>
+
+        <div class="built-in">
+          <h2>What is already built</h2>
+          <dl>
+            <div>
+              <dt><a href="https://github.com/tangebricks/tangebricks/blob/main/bricks/core-auth/README.md">Sign-in</a></dt>
+              <dd>Emailed codes and links, passkeys and two-factor. Add your keys for Google, GitHub, Microsoft or Apple.</dd>
+            </div>
+            <div>
+              <dt><a href="https://github.com/tangebricks/tangebricks/blob/main/bricks/multi-workspace/README.md">Workspaces</a></dt>
+              <dd>Each customer gets a separate space for their data, with owners, admins, members and invites.</dd>
+            </div>
+            <div>
+              <dt><a href="https://github.com/tangebricks/tangebricks/blob/main/bricks/llm-gateway/README.md">AI answers</a></dt>
+              <dd>A model on Cloudflare Workers AI, paid for in credits, with daily limits on calls that keep your costs down.</dd>
+            </div>
+            <div>
+              <dt><a href="https://github.com/tangebricks/tangebricks/blob/main/bricks/subscription-plans/README.md">Credits and plans</a></dt>
+              <dd>A free plan with credits every month and a paid plan, ready for when you connect a payment provider.</dd>
+            </div>
+            <div>
+              <dt><a href="https://github.com/tangebricks/tangebricks/blob/main/docs/mcp-on-your-app.md">An API for code and agents</a></dt>
+              <dd>API keys for each workspace, and an MCP server so AI agents can use the app too.</dd>
+            </div>
+            <div>
+              <dt><a href="https://github.com/tangebricks/tangebricks/blob/main/bricks/audit-trail/README.md">Audit log</a></dt>
+              <dd>A record of who did what in each workspace.</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section id="magic-confirm" class="narrow" hidden>
+        <h1 tabindex="-1">Finish signing in</h1>
         <p>Only continue if you asked for this sign-in link yourself.</p>
-        <button id="magic-confirm-button" type="button">Sign in</button>
-        <button id="magic-cancel-button" type="button">Cancel</button>
+        <div class="actions">
+          <button id="magic-confirm-button" type="button">Sign in</button>
+          <button id="magic-cancel-button" class="quiet" type="button">Cancel</button>
+        </div>
       </section>
-      <section id="two-factor" hidden>
+
+      <section id="two-factor" class="narrow" hidden>
+        <h1 tabindex="-1">One more step</h1>
         <form id="two-factor-form" autocomplete="off">
-          <h2>One more step</h2>
           <p>Enter the code from your authenticator app, or one of your recovery codes.</p>
-          <label>Code <input name="code" required minlength="6" maxlength="40" autocomplete="one-time-code" /></label>
-          <button type="submit">Sign in</button>
-          <button id="two-factor-cancel" type="button">Cancel</button>
+          <label for="two-factor-code">Code</label>
+          <input id="two-factor-code" name="code" required minlength="6" maxlength="40" autocomplete="one-time-code" />
+          <div class="actions">
+            <button type="submit">Sign in</button>
+            <button id="two-factor-cancel" class="quiet" type="button">Cancel</button>
+          </div>
         </form>
       </section>
-      <section id="reset-password" hidden>
+
+      <section id="reset-password" class="narrow" hidden>
+        <h1 tabindex="-1">Choose a new password</h1>
         <form id="new-password">
-          <h2>Choose a new password</h2>
-          <label>New password <input name="newPassword" type="password" required minlength="8" autocomplete="new-password" /></label>
+          <label for="new-password-input">New password <span class="optional">(8 characters or more)</span></label>
+          <input id="new-password-input" name="newPassword" type="password" required minlength="8" autocomplete="new-password" />
           <button type="submit">Set password</button>
         </form>
       </section>
-      <section id="signed-in" hidden>
-        <p>Signed in as <strong id="who"></strong>. <button id="sign-out" type="button">Sign out</button></p>
-        <form id="create-workspace">
-          <h2>Create a workspace</h2>
-          <label>Workspace name <input name="name" required maxlength="100" /></label>
-          <button type="submit">Create workspace</button>
-        </form>
-        <h2>Your workspaces</h2>
-        <ul id="workspaces"></ul>
-        <div id="passkeys" hidden>
-          <h2>Passkeys</h2>
-          <p>Sign in next time with your fingerprint, face or device PIN instead of a code. Lost the device? Sign in with an emailed code.</p>
-          <button id="add-passkey" type="button">Add a passkey</button>
-          <ul id="passkey-list"></ul>
+
+      <!-- workspace.js runs this view, except the passkeys. -->
+      <section id="signed-in" class="app" hidden>
+        <h1 class="visually-hidden" tabindex="-1">Your workspace</h1>
+
+        <div class="app-main">
+          <form id="create-workspace" class="panel" hidden>
+            <h2 id="create-title">First, create a workspace</h2>
+            <p>A workspace holds one customer's people, data and credits. It starts on the free plan, with credits to try the AI.</p>
+            <label for="workspace-name">Name</label>
+            <input id="workspace-name" name="name" required maxlength="100" value="My workspace" />
+            <div class="actions">
+              <button id="create-button" type="submit">Create workspace</button>
+              <button id="create-cancel" class="quiet" type="button">Cancel</button>
+            </div>
+          </form>
+
+          <div id="workspace" hidden>
+            <div class="workspace-bar">
+              <div>
+                <label for="workspace-select">Workspace</label>
+                <div class="actions">
+                  <select id="workspace-select"></select>
+                  <button id="create-another" class="quiet" type="button">New workspace</button>
+                </div>
+              </div>
+              <dl class="facts">
+                <div>
+                  <dt>Your role</dt>
+                  <dd id="role"></dd>
+                </div>
+                <div>
+                  <dt>Plan</dt>
+                  <dd id="plan"></dd>
+                </div>
+                <div>
+                  <dt>Balance</dt>
+                  <dd id="credits"></dd>
+                </div>
+              </dl>
+            </div>
+
+            <form id="ask" class="panel">
+              <h2>Ask the AI</h2>
+              <p id="ask-help">The answer is paid for with this workspace's credits. It costs at least 1.</p>
+              <label for="prompt">Your question</label>
+              <textarea id="prompt" name="prompt" rows="3" required maxlength="4000" aria-describedby="ask-help">
+Suggest three names for an online shop that sells houseplants.</textarea>
+              <button id="ask-button" type="submit">Ask</button>
+              <div aria-live="polite">
+                <p id="ask-message" class="message"></p>
+                <div id="answer" hidden>
+                  <h3>Answer</h3>
+                  <p id="answer-text" class="answer-text"></p>
+                  <dl class="facts">
+                    <div>
+                      <dt>Before</dt>
+                      <dd id="credits-before"></dd>
+                    </div>
+                    <div>
+                      <dt>This answer</dt>
+                      <dd id="answer-cost"></dd>
+                    </div>
+                    <div>
+                      <dt>After</dt>
+                      <dd id="credits-after"></dd>
+                    </div>
+                  </dl>
+                  <p class="fine">Model: <span id="answer-model"></span></p>
+                </div>
+              </div>
+            </form>
+
+            <div class="panel">
+              <h2>Call it from your terminal</h2>
+              <p>Everything on this page uses the app's own API, and your code can too. Create a key and read this workspace's balance with it.</p>
+              <div id="key-start">
+                <button id="key-create" class="secondary" type="button">Create an API key</button>
+                <p class="fine">It can read this workspace, not change it, and stops working after one day.</p>
+              </div>
+              <div id="key-result" hidden>
+                <pre tabindex="0" aria-label="The command, with your API key"><code id="key-command"></code></pre>
+                <div class="actions">
+                  <button id="key-copy" class="secondary" type="button">Copy command</button>
+                  <button id="key-delete" class="quiet" type="button">Delete this key</button>
+                </div>
+                <p class="fine">In Windows PowerShell, type curl.exe instead of curl.</p>
+              </div>
+              <p id="key-message" class="message" role="status"></p>
+            </div>
+          </div>
         </div>
+
+        <aside class="app-side">
+          <h2>Make it yours</h2>
+          <!-- For you, the developer. Remove this part before you show the app to customers. -->
+          <dl class="files">
+            <div>
+              <dt><code>public/</code></dt>
+              <dd>This page. What you see after signing in is in <code>workspace.js</code>, and the accent colour is at the top of <code>styles.css</code>.</dd>
+            </div>
+            <div>
+              <dt><code>src/index.ts</code></dt>
+              <dd>The API. Add your own routes here.</dd>
+            </div>
+            <div>
+              <dt><a href="https://github.com/tangebricks/tangebricks/blob/main/presets/reference-ai-saas.blueprint.json">The blueprint</a></dt>
+              <dd>The list of parts and settings this app was made from.</dd>
+            </div>
+            <div>
+              <dt><a href="https://github.com/tangebricks/tangebricks/blob/main/docs/quick-start.md">The guide</a></dt>
+              <dd>Add a table, test the app and deploy it.</dd>
+            </div>
+          </dl>
+
+          <div id="passkeys" hidden>
+            <h2>Passkeys</h2>
+            <p>Sign in next time with your fingerprint, face or device PIN instead of a code. If you lose the device, an emailed code still works.</p>
+            <button id="add-passkey" class="secondary" type="button">Add a passkey</button>
+            <ul id="passkey-list"></ul>
+          </div>
+        </aside>
       </section>
-      <p id="status" role="status" aria-live="polite"></p>
     </main>
-    <script src="/app.js" defer></script>
+
+    <footer>Built with <a href="https://github.com/tangebricks/tangebricks">tangebricks</a></footer>
   </body>
 </html>

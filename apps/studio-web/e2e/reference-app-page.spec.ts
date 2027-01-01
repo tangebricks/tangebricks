@@ -35,7 +35,7 @@ test("a form the page has hidden is not shown, and shows when it is its turn", a
   await expect(page.locator("#email-code-verify")).toBeHidden();
   expect(await page.locator("[hidden]:visible").count()).toBe(0);
   await page.locator("#email-code input[type=email]").fill("ada@example.com");
-  await page.locator("#email-code button[type=submit]").click();
+  await page.getByRole("button", { name: "Email me a code" }).click();
   await expect(page.locator("#email-code-verify")).toBeVisible();
   await expect(page.locator("#email-code")).toBeHidden();
 });

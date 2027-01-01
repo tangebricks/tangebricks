@@ -56,7 +56,7 @@ afterAll(async () => {
 describe("the reference app's bundle", () => {
   test("is built in public mode and carries the public/ folder as assets, with a hash", () => {
     expect(bundle.publicMode).toBe(true);
-    expect(bundle.assets?.map((a) => a.path).sort()).toEqual(["/app.js", "/index.html", "/styles.css"]);
+    expect(bundle.assets?.map((a) => a.path).sort()).toEqual(["/app.js", "/common.js", "/index.html", "/styles.css", "/workspace.js"]);
     expect(bundle.assetsHash).toMatch(/^[0-9a-f]{64}$/);
     expect(bundle.compatibilityFlags).toEqual(["nodejs_compat", "global_fetch_strictly_public"]);
     expect(bundle.code).toContain("publicMode: true");
@@ -210,11 +210,13 @@ describe("the reference app's static assets, served by the bundled gate (workerd
     );
     try {
       const template = referenceBlueprint.assets as Record<string, string>;
-      expect(Object.keys(template).sort()).toEqual(["app.js", "index.html", "styles.css"]);
+      expect(Object.keys(template).sort()).toEqual(["app.js", "common.js", "index.html", "styles.css", "workspace.js"]);
       for (const [path, type, text] of [
         ["/", /^text\/html/, template["index.html"]],
         ["/index.html", /^text\/html/, template["index.html"]],
         ["/app.js", /javascript/, template["app.js"]],
+        ["/common.js", /javascript/, template["common.js"]],
+        ["/workspace.js", /javascript/, template["workspace.js"]],
         ["/styles.css", /^text\/css/, template["styles.css"]],
       ] as const) {
         const res = (await served.dispatchFetch(`http://deployed.invalid${path}`, {

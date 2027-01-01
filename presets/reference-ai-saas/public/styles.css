@@ -1,41 +1,413 @@
+/* Change the accent colour here. --on-accent is the text on top of it: keep the two easy to tell apart. */
 :root {
+  --accent: #17663f;
+  --on-accent: #ffffff;
+
+  --page: #f6f7f6;
+  --surface: #ffffff;
+  --text: #1a1f1c;
+  --muted: #56605a;
+  --line: #d8ddd9;
+  --field-line: #7c8780;
+
+  --radius: 6px;
   color-scheme: light dark;
   font-family: system-ui, sans-serif;
-  line-height: 1.5;
+  line-height: 1.55;
 }
-body {
-  margin: 0 auto;
-  max-width: 44rem;
-  padding: 2rem 1rem;
+@media (prefers-color-scheme: dark) {
+  :root {
+    --accent: #7fd0a2;
+    --on-accent: #0c1f15;
+
+    --page: #131614;
+    --surface: #1b1f1d;
+    --text: #e8ece9;
+    --muted: #a3ada7;
+    --line: #323935;
+    --field-line: #77827b;
+  }
 }
-header p {
-  opacity: 0.8;
+
+* {
+  box-sizing: border-box;
 }
-form {
-  display: grid;
-  gap: 0.5rem;
-  margin: 1.5rem 0;
-  padding: 1rem;
-  border: 1px solid #8884;
-  border-radius: 0.5rem;
-}
-/* `display` above would show a form the page has hidden. */
+/* Any `display` below would show what the page has hidden. */
 [hidden] {
   display: none !important;
 }
-label {
+body {
+  margin: 0 auto;
+  max-width: 70rem;
+  padding: 0 1.25rem;
+  background: var(--page);
+  color: var(--text);
+}
+
+/* Text */
+h1,
+h2,
+h3,
+p,
+dl,
+dd,
+ul,
+pre {
+  margin: 0;
+}
+h1 {
+  font-size: clamp(1.75rem, 1.3rem + 2vw, 2.75rem);
+  font-weight: 650;
+  line-height: 1.12;
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+}
+h2 {
+  font-size: 1.1875rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+h3 {
+  font-size: 1rem;
+  font-weight: 650;
+}
+a {
+  color: var(--accent);
+  text-underline-offset: 0.2em;
+}
+code {
+  font-family: ui-monospace, "Cascadia Mono", Menlo, monospace;
+  font-size: 0.875em;
+}
+.lead {
+  max-width: 34rem;
+  font-size: 1.1875rem;
+  color: var(--muted);
+}
+.fine,
+.optional {
+  font-size: 0.875rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* Forms and buttons */
+form,
+.panel {
   display: grid;
-  gap: 0.25rem;
+  gap: 0.75rem;
+  justify-items: start;
+}
+label {
+  margin-bottom: -0.375rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
 }
 input,
+select,
+textarea,
 button {
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: inherit;
   font: inherit;
-  padding: 0.4rem 0.6rem;
+}
+input,
+textarea {
+  width: 100%;
+}
+textarea {
+  resize: vertical;
+}
+select {
+  max-width: 100%;
 }
 button {
+  padding-inline: 1.125rem;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
   cursor: pointer;
-  justify-self: start;
 }
-#status {
-  min-height: 1.5rem;
+button.secondary {
+  background: transparent;
+  color: var(--accent);
+}
+button.quiet {
+  padding-inline: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+button:hover {
+  filter: brightness(1.12);
+}
+button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
+}
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+h1:focus-visible {
+  outline: none;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+summary {
+  padding-block: 0.5rem;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+/* Blocks used in more than one place */
+.panel {
+  padding: 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.note {
+  padding-left: 0.875rem;
+  border-left: 3px solid var(--accent);
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 2rem;
+}
+.facts dt {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.facts dd {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+#role {
+  text-transform: capitalize;
+}
+.message:empty,
+.status:empty {
+  display: none;
+}
+
+/* The top and the bottom of the page */
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 1.5rem;
+  min-height: 4rem;
+  border-bottom: 1px solid var(--line);
+}
+.brand {
+  font-weight: 650;
+}
+.account {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  color: var(--muted);
+}
+.account span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account button {
+  flex: none;
+}
+main {
+  padding-block: clamp(2rem, 6vw, 4.5rem);
+}
+footer {
+  padding-block: 1.25rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.status {
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 1.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+/* Small views: an emailed link's next step, or no answer from the app */
+#loading h1 {
+  font-size: 1.1875rem;
+  color: var(--muted);
+}
+.narrow {
+  display: grid;
+  gap: 1rem;
+  justify-items: start;
+  max-width: 26rem;
+}
+.narrow form {
+  width: 100%;
+}
+
+/* Signed out: on a phone, the sign-in comes right after the introduction. */
+.welcome {
+  display: grid;
+  gap: 2.5rem;
+}
+.pitch {
+  display: grid;
+  gap: 1rem;
+}
+.sign-in {
+  justify-items: stretch;
+  gap: 1.25rem;
+}
+.other-way,
+.other-way form {
+  display: grid;
+  gap: 0.75rem;
+}
+.other-way {
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
+}
+.built-in h2 {
+  padding-bottom: 0.75rem;
+}
+.built-in dl > div {
+  display: grid;
+  gap: 0.125rem 1.5rem;
+  padding-block: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+.built-in dt {
+  font-weight: 600;
+}
+.built-in dd,
+.files dd {
+  color: var(--muted);
+}
+
+/* Signed in */
+.app,
+#workspace {
+  display: grid;
+  gap: 1.5rem;
+}
+.app-main,
+.app-side {
+  min-width: 0;
+}
+.workspace-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+}
+.workspace-bar > div {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.answer-text {
+  max-width: 40rem;
+  padding-block: 0.5rem 1rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#answer {
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+#answer .fine {
+  padding-top: 0.75rem;
+  overflow-wrap: anywhere;
+}
+#ask > div {
+  width: 100%;
+}
+#key-start,
+#key-result {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+  width: 100%;
+}
+pre {
+  width: 100%;
+  padding: 0.875rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--page);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.app-side,
+#passkeys {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+}
+#passkeys {
+  justify-items: start;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--line);
+}
+#passkey-list {
+  padding: 0;
+  list-style: none;
+}
+.files {
+  display: grid;
+  gap: 0.875rem;
+}
+
+@media (min-width: 30rem) {
+  .built-in dl > div {
+    grid-template-columns: 11rem 1fr;
+  }
+}
+@media (min-width: 60rem) {
+  .welcome {
+    grid-template: "pitch sign-in" auto "built-in sign-in" 1fr / minmax(0, 1fr) 24rem;
+    gap: 3rem 5rem;
+  }
+  .pitch {
+    grid-area: pitch;
+  }
+  .sign-in {
+    grid-area: sign-in;
+    align-self: start;
+  }
+  .built-in {
+    grid-area: built-in;
+  }
+  .app {
+    grid-template-columns: minmax(0, 1fr) 18rem;
+    gap: 4rem;
+  }
 }
