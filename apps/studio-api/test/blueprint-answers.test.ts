@@ -24,6 +24,8 @@ const TESTING = LIVE.replace("live", "test");
 /** The template of each step that ran, and what it was given of the connection, or why it got none. */
 const ran: string[] = [];
 const given: string[] = [];
+/** How a step asks for the connection. */
+let asked: string | { app: string } = "sec_pay";
 /** What happens in the middle of a run: in the step "n_first". */
 let meanwhile: (() => Promise<unknown>) | null = null;
 const step =
@@ -34,7 +36,7 @@ const step =
     if (template === "first") await meanwhile?.();
     given.push(
       await Promise.resolve()
-        .then(() => ctx.connection!("sec_pay") as Promise<unknown>)
+        .then(() => ctx.connection!(asked) as Promise<unknown>)
         .then(
           (found) => JSON.stringify(found),
           (error: unknown) => String(error),
@@ -113,6 +115,7 @@ beforeEach(() => {
   ran.length = 0;
   given.length = 0;
   meanwhile = null;
+  asked = "sec_pay";
 });
 
 /** Runs `inside` while the blueprint's answers to `which` are an error, or none at all. */
@@ -191,6 +194,32 @@ describe("reading a project", () => {
       );
       expect([part, half.status]).toEqual([part, 503]);
     }
+  });
+
+  it("an agent's change and its imports change nothing when the blueprint can't be read", async () => {
+    const w = await world();
+    const issued = await call(`/api/orgs/${w.orgId}/mcp-tokens`, {
+      ...w,
+      body: { clientName: "agent", projectId: w.project, scopes: ["read", "edit"] },
+    });
+    const agent = { ...w, token: issued.body.token as string };
+    const bundle = (await read(w, "/export")).body;
+    const op = { opId: "op-agent", type: "enable_brick", brickId: "dynamic-entities", config: {} };
+    await unreadable(
+      "an error",
+      (url) => url.includes("/state?"),
+      async () => {
+        for (const [path, body] of [
+          ["ops", { ops: [op], mode: "apply" }],
+          ["import", { bundle, mode: "replace" }],
+          ["integrations/import/preview", { app: "weather", source: { kind: "url", url: "https://specs.example/weather.yaml" } }],
+        ] as const) {
+          const answer = await post(agent, path, body);
+          expect([path, answer.status, answer.body.error?.code], answer.text).toEqual([path, 503, "PROJECT_STATE_UNAVAILABLE"]);
+        }
+      },
+    );
+    expect((await read(w, "")).body.revision).toBe(w.first);
   });
 
   it("answers 404 for an unknown project and for a revision that is not kept, and 400 for one that is no number", async () => {
@@ -309,6 +338,21 @@ describe("a connection saved while a run is going", () => {
     expect(given.length).toBe(2);
     for (const said of given) expect(said).toMatch(/production only/);
     expect(given.join() + done.text).not.toContain(LIVE);
+  });
+
+  it("is not given either to a step that asks for the app's connection, nor to a step tested on its own", async () => {
+    const w = await world();
+    await deployed(w);
+    await save(w, TESTING);
+    meanwhile = () => save(w, LIVE);
+    asked = { app: "stripe" };
+    await run(w, steps);
+    await save(w, TESTING);
+    const tested = await post(w, "workflows/wf_main/nodes/n_first/test-step", { input: {} });
+    expect(tested.status, tested.text).toBe(200);
+    expect(given.length).toBe(3);
+    for (const said of given) expect(said).toMatch(/production only/);
+    expect(given.join() + tested.text).not.toContain(LIVE);
   });
 
   it("is given to a later step when it has a test key, and one saved for production is not", async () => {

@@ -33,6 +33,12 @@ export async function readHeadState(stub: Stub, project: string): Promise<Projec
   throw projectStateUnavailable();
 }
 
+/** The same; null for a project whose blueprint was never written. */
+export async function readProject(stub: Stub, project: string): Promise<ProjectStatePayload | null> {
+  const head = await readHeadState(stub, project);
+  return head.revision === 0 && !head.exists ? null : head;
+}
+
 /** The same for one revision; null when it is not kept. */
 export async function readRevision(stub: Stub, project: string, revision: number): Promise<ProjectStatePayload | null> {
   const { status, body } = await askBlueprint<ProjectStatePayload>(stub, project, "/state", { revision: String(revision) });

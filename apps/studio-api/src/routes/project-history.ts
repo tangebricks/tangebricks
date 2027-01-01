@@ -5,14 +5,14 @@ import { z } from "zod";
 import { sha256Hex } from "@tangebricks/assembler";
 import type { Catalog } from "@tangebricks/assembler";
 import { PROJECT_SLUG_PATTERN, computeSemanticDiff, createEmptyBlueprint, parseBlueprintBundle } from "@tangebricks/blueprint";
-import { createDurableObjectBlueprintClient, summarizeSemanticDiff } from "@tangebricks/mcp-server";
+import { summarizeSemanticDiff } from "@tangebricks/mcp-server";
 import { allowedOriginsFromEnv, checkWebSocketOrigin } from "@tangebricks/sdk";
 import { gateDestructiveAction, revertApprovalBinding } from "../approval-gate.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import type { ImportBundleInput, RevertInput, StudioApiEnv } from "../blueprint-do.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
 import { describeChange } from "../change-approval.ts";
-import { askBlueprint } from "../head-state.ts";
+import { askBlueprint, readProject } from "../head-state.ts";
 import { changeAuditStatus, recordedAfter } from "../recorded-after.ts";
 import { AuthorSchema, resolveEffectiveAuthor } from "../request-author.ts";
 import { recordStudioOnboardingEvent } from "../security/token-vault.ts";
@@ -449,7 +449,7 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
       };
       const parsedBundle = parseBlueprintBundle(parsedBody.data.bundle, { targetProject: project, catalog });
       if (!parsedBundle.ok) return refuse(422, { code: "VALIDATION_FAILED", issues: parsedBundle.errors });
-      const currentSnapshot = await createDurableObjectBlueprintClient(c.env.BLUEPRINT_DO).getProject(project);
+      const currentSnapshot = await readProject(getBlueprintStub(c.env, project), project);
       const approvedRevision = currentSnapshot?.revision ?? 0;
       if (parsedBody.data.mode === "create" && approvedRevision > 0) {
         return refuse(409, {

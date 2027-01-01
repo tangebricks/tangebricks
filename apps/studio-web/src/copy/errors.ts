@@ -633,7 +633,7 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     fix: "Start a new test from Test.",
   },
   RUN_REVISION_NOT_KEPT: {
-    sentence: "The version this run used isn't kept any more, so nothing was run.",
+    sentence: "Studio doesn't have the version this run used, so nothing was run.",
     fix: "Run it again with the workflow as it is now.",
   },
   TRIGGER_DATA_UNAVAILABLE: {

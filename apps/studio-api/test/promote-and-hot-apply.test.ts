@@ -334,10 +334,14 @@ describe("Story 5.4 — Content-Addressed Build Cache, Preview-to-Production Pro
     });
     expect(runV1Res.status).toBe(200);
     const runV1Body = (await runV1Res.json()) as {
+      runId: string;
       ok: boolean;
       outputs: Record<string, Record<string, unknown>>;
     };
     expect(runV1Body.ok).toBe(true);
+    const recordedRevision = async (runId: string) =>
+      (await studioDb.prepare("SELECT revision FROM px_runs WHERE run_id = ?").bind(runId).first<{ revision: number }>())?.revision;
+    expect(await recordedRevision(runV1Body.runId)).toBe(previewDeploy1.revision);
     expect((runV1Body.outputs.n_debit?.out as { debited?: number } | undefined)?.debited).toBe(15);
 
     // 4. Edit ONLY the workflow node in the next revision -> codeHash stays identical, graphHash changes
@@ -410,10 +414,12 @@ describe("Story 5.4 — Content-Addressed Build Cache, Preview-to-Production Pro
     });
     expect(runV2Res.status).toBe(200);
     const runV2Body = (await runV2Res.json()) as {
+      runId: string;
       ok: boolean;
       outputs: Record<string, Record<string, unknown>>;
     };
     expect(runV2Body.ok).toBe(true);
+    expect(await recordedRevision(runV2Body.runId)).toBe(hotApplyBody.revision);
     expect((runV2Body.outputs.n_debit?.out as { debited?: number } | undefined)?.debited).toBe(40);
   });
 });

@@ -6,12 +6,12 @@ import { z } from "zod";
 import type { Catalog } from "@tangebricks/assembler";
 import { PROJECT_SLUG_PATTERN, classifyApplyRisk } from "@tangebricks/blueprint";
 import type { ProposalRecord } from "@tangebricks/blueprint";
-import { createDurableObjectBlueprintClient, proposalRequiredError } from "@tangebricks/mcp-server";
+import { proposalRequiredError } from "@tangebricks/mcp-server";
 import { sessionReviewerRefusal } from "../approvals.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import type { AcceptProposalInput, ApplyOpsInput, RejectProposalInput, StudioApiEnv } from "../blueprint-do.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
-import { askBlueprint } from "../head-state.ts";
+import { askBlueprint, readProject } from "../head-state.ts";
 import { resolveConnectionRequests } from "../connection-requests.ts";
 import {
   IMPORT_JSON_MAX_BYTES,
@@ -167,7 +167,7 @@ export function createChangeRoutes({ catalog, appOptions }: ChangeRoutesOptions)
     if (isAgentCaller && effectiveMode === "apply") {
       // The current blueprint: a `set_metadata` with replace drops its pinned catalogVersion (a brick upgrade), and an
       // edit inside a workflow that holds a money node is a money change.
-      const currentState = (await createDurableObjectBlueprintClient(c.env.BLUEPRINT_DO).getProject(project))?.state ?? null;
+      const currentState = (await readProject(getBlueprintStub(c.env, project), project))?.state ?? null;
       const risk = classifyApplyRisk(
         parsedBody.data.ops.filter((op): op is Record<string, unknown> => typeof op === "object" && op !== null),
         {
@@ -355,7 +355,7 @@ export function createChangeRoutes({ catalog, appOptions }: ChangeRoutesOptions)
         422,
       );
     const body = parsed.data;
-    const current = await createDurableObjectBlueprintClient(c.env.BLUEPRINT_DO).getProject(project);
+    const current = await readProject(getBlueprintStub(c.env, project), project);
     const request: ImportRequest = {
       app: body.app,
       source:

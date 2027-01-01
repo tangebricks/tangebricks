@@ -146,7 +146,7 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
         );
       }
       workflow = deployedWorkflow;
-      revision = envRow?.deployed_rev ?? revision;
+      revision = envRow?.deployed_rev ?? 0;
     }
 
     if (!workflow) {
@@ -720,7 +720,7 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
     const targetStatePayload =
       useCurrentDraftRev || sourceRun.revision === currentStatePayload.revision
         ? currentStatePayload
-        : sourceRun.revision > 0 // 0: an older run that kept none
+        : sourceRun.revision > 0 // 0: recorded without one, as a deployed app reports its runs
           ? await readRevision(stub, project, sourceRun.revision)
           : null;
     if (!targetStatePayload) {
@@ -729,7 +729,7 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
         {
           error: {
             code: "RUN_REVISION_NOT_KEPT",
-            message: `The version of the workflow that run "${sourceRunId}" ran is not kept. Nothing was run. Leave out useCurrentDraftRev to rerun it with the draft.`,
+            message: `The version of the workflow that run "${sourceRunId}" ran is not kept, or was not recorded. Nothing was run. Leave out useCurrentDraftRev to rerun it with the draft.`,
           },
         },
         409,

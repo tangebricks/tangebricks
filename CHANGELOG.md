@@ -159,12 +159,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **When Studio can't read a project's blueprint, more of it says so**: 503 `PROJECT_STATE_UNAVAILABLE`, in place of an error without a reason
   or an answer as if the project were empty. This holds for deploys and their plan, the environments, runs and Test Step, builds,
   the secrets and connections lists, the upgrades review and the OpenAPI file, and for reading a project, its versions, their
-  differences, its export, suggestions, pins and activity. A drift check also refuses a body it can't read (400
+  differences, its export, suggestions, pins and activity, and for a change an
+  agent applies, an import by an agent and an API import, which then change nothing. A drift check also refuses a body it can't read (400
   `INVALID_DEPLOY_BODY`).
 - **Running a run again with the version it ran (`useCurrentDraftRev: false`) runs that version or nothing.** When that version is not
-  kept, or an older Studio did not record it, the answer is 409 `RUN_REVISION_NOT_KEPT`. When it has no such workflow, it is 404
+  kept, or the run was recorded without one, as the runs a deployed app reports are, the answer is 409 `RUN_REVISION_NOT_KEPT`. When it has no such workflow, it is 404
   `WORKFLOW_NOT_FOUND`. A rerun from Studio's page runs the draft, as before.
 - **A run of the deployed workflow (`useDeployedGraph`) is kept with the deployed version**, no longer with the draft's.
+  Runs recorded before keep the draft's version of that time.
 - **The OpenAPI file of one version can be downloaded again.** `GET /api/projects/<project>/openapi.json?rev=<n>` answered 404 for every version.
 - **Studio's MCP endpoint follows the protocol more closely.**
   - A refusal's `error.code` is now an integer. Studio's own code, such as `FORBIDDEN_PROJECT`, is in `error.data.code`.
