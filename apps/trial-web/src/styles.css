@@ -87,6 +87,32 @@
   main {
     padding-block: 56px 96px;
   }
+  .foot {
+    max-width: calc(var(--spacing-page-max) + 2 * var(--spacing-10));
+    margin-inline: auto;
+    padding: 0 var(--spacing-10) var(--spacing-10);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--spacing-4);
+    overflow-wrap: anywhere;
+  }
+  .foot a + a {
+    margin-left: var(--spacing-4);
+  }
+  .legal > * {
+    max-width: 660px;
+    overflow-wrap: break-word;
+  }
+  .legal > * + * {
+    margin-top: var(--spacing-4);
+  }
+  .legal > h2 {
+    margin-top: var(--spacing-10);
+  }
+  .legal > h2 + p {
+    margin-top: var(--spacing-2);
+  }
   .heading {
     max-width: 660px;
     margin-bottom: var(--spacing-10);
@@ -495,6 +521,7 @@
 
   @media (max-width: 900px) {
     .top,
+    .foot,
     main {
       padding-inline: var(--spacing-4);
     }

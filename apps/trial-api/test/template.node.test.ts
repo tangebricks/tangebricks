@@ -1,8 +1,13 @@
 // The template itself: built from this repository, sent through the whole trial, then run in workerd from exactly what the
 // (fake) account received. A person signs in with the code the trial shows.
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { catalog } from "@tangebricks/assembler/catalog";
+import { planEject } from "@tangebricks/cli";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { expect, it } from "vitest";
 import { buildTemplate } from "../scripts/build-template.ts";
+import { CRON, TEMPLATE, WORKER } from "../../trial-web/src/copy.ts";
 import { newKey, startBackend } from "./support/harness.ts";
 
 it("the deployed template serves its page and signs a person in with the code the trial shows", async () => {
@@ -63,3 +68,17 @@ it("the deployed template serves its page and signs a person in with the code th
     await b.dispose();
   }
 }, 90_000);
+
+it("the steps after a claim name the template's own scheduled job, and the document has them all", () => {
+  const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
+  const blueprint = JSON.parse(readFileSync(`${repoRoot}presets/${TEMPLATE}.blueprint.json`, "utf8")) as unknown;
+  const plan = planEject({ blueprint, catalog, repoRoot, date: "2026-01-01", mode: "registry" });
+  if (!plan.ok) throw new Error(plan.errors.join("; "));
+  expect(/"crons": (\[[^\]]*\])/.exec(plan.files["wrangler.jsonc"]!)![1]!.replace(/\s+/g, " ")).toBe(`[ "${CRON}" ]`);
+  const jobs = /jobs: \[([\s\S]*?)\n {4}\]/.exec(plan.files["src/index.ts"]!)![1]!;
+  expect([...jobs.matchAll(/brickId: "([^"]+)", id: "([^"]+)"/g)].map((m) => m.slice(1))).toEqual([["subscription-plans", "plan-credits"]]);
+  const guide = readFileSync(`${repoRoot}docs/after-you-claim.md`, "utf8");
+  for (const text of [CRON, WORKER, "POC_ACCESS_KEY", "BETTER_AUTH_SECRET", "No access", "pencil", "Trigger events", "Free plan"])
+    expect(guide).toContain(text);
+  expect(guide.indexOf("secret put POC_ACCESS_KEY")).toBeLessThan(guide.indexOf("secret put BETTER_AUTH_SECRET"));
+});

@@ -4,6 +4,8 @@ import { Start } from "./Start.tsx";
 import { TrialScreen } from "./Trial.tsx";
 import { loadSession, saveSession } from "./session.ts";
 import type { Session } from "./session.ts";
+import { SITE } from "./api.ts";
+import { contactLink } from "./legal.ts";
 import { Announce, Out, Warning } from "./ui.tsx";
 
 export function App() {
@@ -45,6 +47,14 @@ export function App() {
           <Start refused={refused} onStart={remember} />
         )}
       </main>
+      <footer className="foot">
+        <p>
+          {SITE.operator.name}, {SITE.operator.country}, runs this page. Contact: <a href={contactLink(SITE.operator.contact)}>{SITE.operator.contact}</a>
+        </p>
+        <p>
+          <Out href="/terms">Terms</Out> <Out href="/privacy">Privacy notice</Out>
+        </p>
+      </footer>
       {/* Added one by one and read one by one: two things said at once must not replace each other. */}
       <div role="status" aria-atomic="false" className="sr-only">
         {said.map(({ text, at }) => (

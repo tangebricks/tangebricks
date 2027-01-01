@@ -1,6 +1,7 @@
 // The trial backend's HTTP interface, as apps/trial-api/README.md documents it.
 import type { SiteConfig } from "../site-config.ts";
 import type { StepId } from "./copy.ts";
+import { TERMS_VERSION } from "./legal.ts";
 
 declare const __SITE__: SiteConfig;
 export const SITE = __SITE__;
@@ -56,7 +57,7 @@ async function call<T>(method: "GET" | "POST", path: string, key?: string, body?
 
 export const getConfig = () => call<Config>("GET", "/v1/config");
 export const startTrial = (key: string, template: string, turnstileToken: string) =>
-  call<Trial>("POST", "/v1/trial", key, { template, turnstileToken, acceptCloudflareTerms: true });
+  call<Trial>("POST", "/v1/trial", key, { template, turnstileToken, acceptCloudflareTerms: true, acceptTrialTerms: TERMS_VERSION });
 export const getTrial = (key: string) => call<Trial>("GET", "/v1/trial", key);
 export const getCodes = (key: string) => call<{ codes: Code[] }>("GET", "/v1/trial/codes", key);
 export const forgetTrial = (key: string) => call<Trial>("POST", "/v1/trial/forget", key);
