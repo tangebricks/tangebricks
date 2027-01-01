@@ -13,19 +13,21 @@ export interface Reservation {
   trial: string;
   termsOfService: string;
   privacyPolicy: string;
+  /** The version of our own terms. */
+  trialTerms: string;
 }
 
 /**
  * The one counter of new trials. There is a single object, and `reserve` reads, decides and writes in one synchronous
- * transaction, so requests that arrive together are counted one after another. The visitor's acceptance of Cloudflare's
- * terms is written in the same transaction: no slot, and so no account, exists without it. A slot is never given back.
+ * transaction, so requests that arrive together are counted one after another. The visitor's acceptance of our terms
+ * and Cloudflare's is written in the same transaction: no slot, and so no account, exists without it. A slot is never given back.
  */
 export class TrialGateDO extends DurableObject<TrialEnv> {
   constructor(ctx: DurableObjectState, env: TrialEnv) {
     super(ctx, env);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS slots (at INTEGER NOT NULL, address TEXT NOT NULL)");
     ctx.storage.sql.exec(
-      "CREATE TABLE IF NOT EXISTS acceptances (trial TEXT PRIMARY KEY, at INTEGER NOT NULL, terms_of_service TEXT NOT NULL, privacy_policy TEXT NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS acceptances (trial TEXT PRIMARY KEY, at INTEGER NOT NULL, terms_of_service TEXT NOT NULL, privacy_policy TEXT NOT NULL, trial_terms TEXT NOT NULL)",
     );
   }
 
@@ -44,11 +46,12 @@ export class TrialGateDO extends DurableObject<TrialEnv> {
       if (count("") >= perHour) return "hourly_limit" as const;
       sql.exec("INSERT INTO slots (at, address) VALUES (?, ?)", now, input.address);
       sql.exec(
-        "INSERT INTO acceptances (trial, at, terms_of_service, privacy_policy) VALUES (?, ?, ?, ?)",
+        "INSERT INTO acceptances (trial, at, terms_of_service, privacy_policy, trial_terms) VALUES (?, ?, ?, ?, ?)",
         input.trial,
         now,
         input.termsOfService,
         input.privacyPolicy,
+        input.trialTerms,
       );
       return "ok" as const;
     });

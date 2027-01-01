@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { SITE, getConfig, httpsUrl, startTrial } from "./api.ts";
+import { getConfig, httpsUrl, startTrial } from "./api.ts";
 import type { Config } from "./api.ts";
 import { BotCheck } from "./BotCheck.tsx";
 import { PRIVACY, PRIVACY_APP, PRIVACY_INTRO, REFUSED, TEMPLATE } from "./copy.ts";
@@ -124,7 +124,7 @@ function Form(props: { config: Config; refused?: string | undefined; onStart(ses
     <>
       <Heading
         tab="Try a real app"
-        lead="We set up a working app for you in a temporary Cloudflare account. It takes about a minute. The app is yours for up to 60 minutes, and you can keep it if you like it."
+        lead="We set up a working app for you in a temporary Cloudflare account. It takes one to two minutes. The app is yours for up to 60 minutes, and you can keep it if you like it."
       >
         Try a real app, no account needed
       </Heading>
@@ -156,14 +156,9 @@ function Form(props: { config: Config; refused?: string | undefined; onStart(ses
                   }}
                 />
                 <span>
-                  I have read and accept Cloudflare's <Out href={config.cloudflareTerms.termsOfService}>terms of service</Out> and{" "}
-                  <Out href={config.cloudflareTerms.privacyPolicy}>privacy policy</Out>
-                  {SITE.termsUrl && (
-                    <>
-                      , and the <Out href={SITE.termsUrl}>tangebricks trial terms</Out>
-                    </>
-                  )}
-                  .
+                  I have read and accept the <Out href="/terms">trial terms</Out> of this page, and Cloudflare's{" "}
+                  <Out href={config.cloudflareTerms.termsOfService}>terms of service</Out> and{" "}
+                  <Out href={config.cloudflareTerms.privacyPolicy}>privacy policy</Out>.
                 </span>
               </label>
               {wanted ? (
@@ -183,7 +178,7 @@ function Form(props: { config: Config; refused?: string | undefined; onStart(ses
                 {busy ? "Starting…" : "Start my app"}
               </button>
               <p id="why-not" className="why-not" role="alert">
-                {missing === "terms" && "Tick the box to accept Cloudflare's documents first."}
+                {missing === "terms" && "Tick the box to accept our terms and Cloudflare's documents first."}
                 {missing === "bot" && !token && "Wait for the bot check to finish, then press this again."}
               </p>
             </div>
@@ -203,6 +198,9 @@ function Form(props: { config: Config; refused?: string | undefined; onStart(ses
               ))}
             </dl>
             <p>{PRIVACY_APP}</p>
+            <p>
+              The full <Out href="/privacy">privacy notice</Out> also says who else gets data and how to reach us.
+            </p>
           </section>
         </div>
         <aside>

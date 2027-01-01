@@ -625,6 +625,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The Try page can be switched on** (`apps/trial-web` and `apps/trial-api`, still off). It names who is responsible for it, has its own terms and
+  privacy notice, records which terms a visitor accepted, and waits up to five minutes for a new address.
+  [Putting it live](docs/try-page-go-live.md) has every step. [After you claim your trial app](docs/after-you-claim.md) is for visitors.
 - **People connect an MCP client to your app by signing in** (the new brick mcp-oauth, beta). Until now an agent needed an API key. The
   person signs in to the app, sees what the client asks for and allows it for one workspace, to read or to read and write, and can
   end it at any time. Add `mcp-oauth` to the app's bricks and set `MCP_OAUTH_SECRET`; API keys keep working. See

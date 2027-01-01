@@ -1,6 +1,8 @@
 import { nameOf } from "../../trial-api/test/support/harness.ts";
 import { SECRET } from "../../trial-api/test/support/fake-cloudflare.ts";
 import { STEP_IDS, WORKER } from "../src/copy.ts";
+import { LOCAL_OPERATOR } from "../site-config.ts";
+import { TERMS_VERSION } from "../src/legal.ts";
 import { API, PAGE } from "./addresses.ts";
 import { expect, heading, inspect, keyOf, start, test } from "./support.ts";
 
@@ -19,7 +21,7 @@ test("start: both Cloudflare documents, an empty box, the bot check only after i
 
   // Without the box: refused in words, on the box, and nothing is sent anywhere.
   await page.getByRole("button", { name: "Start my app" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Tick the box to accept Cloudflare's documents first.");
+  await expect(page.getByRole("alert")).toHaveText("Tick the box to accept our terms and Cloudflare's documents first.");
   await expect(box).toBeFocused();
   expect(trial.requests.filter((r) => ![PAGE, API].includes(new URL(r.url()).origin))).toEqual([]);
 
@@ -31,6 +33,31 @@ test("start: both Cloudflare documents, an empty box, the bot check only after i
   await expect(page.getByRole("alert")).toHaveText("Wait for the bot check to finish, then press this again.");
   expect(trial.requests.filter((r) => r.method() === "POST")).toEqual([]);
   expect(trial.cloudflare.seen.creates).toBe(0);
+});
+
+test("who is responsible, our terms and the privacy notice: on the page's own address, without a script, out of search engines", async ({ page, trial }) => {
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: /^trial terms/ })).toHaveAttribute("href", "/terms");
+  await expect(page.getByRole("contentinfo")).toContainText(LOCAL_OPERATOR.name);
+  await expect(page.getByRole("contentinfo").getByRole("link", { name: LOCAL_OPERATOR.contact })).toHaveAttribute("href", `mailto:${LOCAL_OPERATOR.contact}`);
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, nofollow");
+  for (const [path, title] of [
+    ["/terms", "Terms for the Try page"],
+    ["/privacy", "Privacy notice for the Try page"],
+  ] as const) {
+    const response = await page.goto(path);
+    expect(response!.headers()["x-robots-tag"]).toBe("noindex, nofollow");
+    expect(response!.headers()["content-security-policy"]).toContain("default-src 'none'");
+    await expect(heading(page, title)).toBeVisible();
+    await expect(page.locator("main")).toContainText(LOCAL_OPERATOR.name);
+    await expect(page.locator("script")).toHaveCount(0);
+    await inspect(page, path.slice(1));
+  }
+  await page.goto("/terms");
+  await expect(page.locator("main")).toContainText(`Version ${TERMS_VERSION}.`);
+  await page.getByRole("link", { name: "Back to the Try page" }).click();
+  await expect(heading(page, "Try a real app, no account needed")).toBeVisible();
+  expect(new Set(trial.requests.map((r) => new URL(r.url()).origin))).toEqual(new Set([PAGE, API]));
 });
 
 test("working, a reload, ready, claimed: the whole trial", async ({ page, trial }) => {
@@ -109,6 +136,8 @@ test("working, a reload, ready, claimed: the whole trial", async ({ page, trial 
     "npx wrangler secret put BETTER_AUTH_SECRET --name tangebricks-trial",
     `curl "${APP_URL}/api/message-outbox?limit=5" -H "x-poc-key: YOUR-FIRST-VALUE"`,
   ]);
+  await expect(page.getByRole("link", { name: /^this guide/ })).toHaveAttribute("href", /\/docs\/after-you-claim\.md$/);
+  await expect(page.getByText("Click the pencil beside POC_ACCESS_KEY, not the red bin")).toBeVisible();
   const secrets = trial.cloudflare.seen.uploads
     .at(-1)!
     .bindings.filter((b) => b.type === "secret_text")

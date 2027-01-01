@@ -3,6 +3,10 @@
   "name": "tangebricks-trial-api",
   "main": "src/worker.ts",
   "compatibility_date": "2026-10-01",
+  // Its one address. Nothing answers on workers.dev: the rate limiting rule protects only this domain.
+  "routes": [{ "pattern": "try-api.tangebricks.com", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
   // Same reason as studio-api: a fetch of a workers.dev address must go out over the public internet.
   "compatibility_flags": ["global_fetch_strictly_public"],
   // The proof of work is about 2 s of CPU at today's difficulty and up to about 35 s at the documented ceiling. This needs
@@ -13,12 +17,14 @@
   // The template (`pnpm run template` writes it). Read through the binding only: every request runs the Worker first.
   "assets": { "directory": "./template-assets", "binding": "TEMPLATES", "run_worker_first": true },
   "vars": {
-    // The switch. Only the exact text "true" turns trials on; anything else refuses every new trial.
+    // The switch. Only the exact text "true" turns trials on; anything else refuses every new trial. It stays "false" here:
+    // docs/try-page-go-live.md turns it on with `--var`, so a plain deploy always switches trials off.
     "TRIALS_ENABLED": "false",
     "TRIALS_PER_HOUR": "10",
     "TRIALS_PER_ADDRESS_PER_HOUR": "2",
     // The Try page's origins, separated by commas. Empty refuses every browser.
-    "ALLOWED_ORIGINS": "",
+    "ALLOWED_ORIGINS": "https://try.tangebricks.com",
+    // Given with `--var` too. Public, but it belongs to one Cloudflare account.
     "TURNSTILE_SITE_KEY": ""
     // Secrets, set with `wrangler secret put`: TRIAL_SEAL_KEY (32 or more random characters) and TURNSTILE_SECRET_KEY.
   },
