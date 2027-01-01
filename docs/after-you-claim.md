@@ -67,10 +67,10 @@ an empty folder.
 ## Sign in again
 
 The app still cannot send email. Ask it for a code, then read the code with your own key. Put your app's address and your first
-value in this command:
+value in this command, without the `<` and `>`:
 
 ```sh
-curl "https://YOUR-APP-ADDRESS/api/message-outbox?limit=5" -H "x-poc-key: YOUR-FIRST-VALUE"
+curl "https://YOUR-APP-ADDRESS/api/message-outbox?limit=5" -H "x-poc-key: <your POC_ACCESS_KEY>"
 ```
 
 ## Turn on what the trial left out
